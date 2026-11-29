@@ -252,8 +252,42 @@ val _ = let
                                (computeLib.copy cs0)
   val th = computeLib.CBV_CONV cs “g5 result1”
 in
-  if aconv (rhs (concl th)) F then OK()
+  if aconv (rhs (concl th)) F andalso unchanged_by cs0 “result1 = result2”
+     andalso aconv (rhs (concl (computeLib.CBV_CONV cs0 “g5 result1”)))
+                   “result1 = result2”
+  then OK()
   else die ("got " ^ thm_to_string th)
+end
+
+(* A copy maps its rules to its own refs only when it first uses them, so
+   it must still use the rules as they were when it was made. *)
+val g5_rule = mk_thm ([], “g5 x = (x = result2)”)
+val r12_rule = mk_thm ([], “(result1 = result2) <=> F”)
+fun g5_result1 cs = rhs (concl (computeLib.CBV_CONV cs “g5 result1”))
+
+val _ = tprint "Checking a copy doesn't see rules added to its source later"
+val _ = let
+  val cs0 = computeLib.new_compset [g5_rule]
+  val cs = computeLib.copy cs0
+  val cs0' = computeLib.add_thms [r12_rule] cs0
+in
+  if aconv (g5_result1 cs0') F andalso
+     aconv (g5_result1 cs) “result1 = result2”
+  then OK()
+  else die ("got " ^ term_to_string (g5_result1 cs))
+end
+
+val _ = tprint "Checking a copy of a copy uses rules added to it"
+val _ = let
+  val cs0 = computeLib.new_compset [g5_rule]
+  val cs1 = computeLib.copy cs0
+  val cs2 = computeLib.add_thms [r12_rule] (computeLib.copy cs1)
+in
+  if aconv (g5_result1 cs2) F andalso
+     aconv (g5_result1 cs1) “result1 = result2” andalso
+     aconv (g5_result1 cs0) “result1 = result2”
+  then OK()
+  else die ("got " ^ term_to_string (g5_result1 cs2))
 end
 
 (* Registered conversions: a conversion that makes no progress must fall

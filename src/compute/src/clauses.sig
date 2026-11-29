@@ -6,6 +6,7 @@ sig
            Pvar of int
          | Papp of { Head : term, Args : pattern list}
 
+  type 'a entry
   datatype 'a fterm = (* order of Args: outermost ahead *)
       CST of { Head : term,
                Args : (term * 'a fterm) list,
@@ -16,7 +17,7 @@ sig
   and 'a dterm =
       Bv of int
     | Fv
-    | Cst of term * ('a * int option) ref
+    | Cst of term * 'a entry ref
     | App of 'a dterm * 'a dterm list  (* order: outermost ahead *)
     | Abs of 'a dterm
 
@@ -42,6 +43,8 @@ sig
               npv: int,            (* number of distinct pat vars in lhs *)
               rhs: db dterm,
               thm: Thm.thm };      (* thm we use for rewriting *)
+
+  val read_entry : db entry ref -> db * int option
 
   type compset
   val empty_rws : compset

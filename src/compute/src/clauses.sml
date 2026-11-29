@@ -86,6 +86,17 @@ fun check_arg_form trm =
    Presumably means “focused term” based on [Barras2000] (reference given in
    computeLib.sml).
 *)
+(*
+   The contents of a compset's per-constant ref: the constant's rules and its
+   skip value. A copy of a compset starts with `Pending` entries holding the
+   source's rules, whose shadow terms still point at the source's refs, and
+   the function that maps those refs to the copy's (see `copy`). An entry is
+   made `Ready` by mapping its rules the first time it is read or written.
+*)
+datatype 'a entry
+    = Ready of 'a * int option
+    | Pending of 'a * int option * (term * 'a entry ref -> 'a entry ref)
+
 datatype 'a fterm
     = (* order of Args: outermost ahead *)
       CST of { Head : term,
@@ -114,7 +125,7 @@ datatype 'a fterm
 and 'a dterm
     = Bv of int
     | Fv
-    | Cst of term * ('a * int option) ref
+    | Cst of term * 'a entry ref
     | App of 'a dterm * 'a dterm list  (* order: outermost ahead *)
     | Abs of 'a dterm;
 
@@ -217,30 +228,17 @@ end)
 
 datatype compset
    = Compset of { sealed: bool,
-                  dict: (db * int option) ref SSPairTab.table };
+                  dict: db entry ref SSPairTab.table };
 
 val empty_rws = Compset { sealed = true, dict = SSPairTab.empty };
 
 (* Seal a compset, preventing mutation of existing constant entries. *)
 fun seal (Compset {dict, ...}) = Compset {sealed = true, dict = dict}
 
-(* Create an unsealed copy of a compset with fresh refs for all constants.
-   Use this when you need to extend rules for existing constants.
-   The rules' shadow terms are made to point at the fresh refs too, so rules
-   added to the copy are seen inside the copy's existing rules, and none of
-   them reaches the original. *)
-fun copy (Compset {dict, ...}) =
+(* The rules of a constant with its shadow terms' refs mapped by `f`. *)
+fun map_db f d =
   let
-    val fresh = SSPairTab.map (fn _ => fn r => ref (!r)) dict
-    fun new_ref c r =
-      let val {Name,Thy,...} = dest_thy_const c
-      in
-        case SSPairTab.lookup dict (Name,Thy) of
-          SOME r0 => if r0 = r then valOf (SSPairTab.lookup fresh (Name,Thy))
-                     else r
-        | NONE => r
-      end
-    fun dterm (Cst (c, r)) = Cst (c, new_ref c r)
+    fun dterm (Cst (c, r)) = Cst (c, f (c, r))
       | dterm (App (h, l)) = App (dterm h, map dterm l)
       | dterm (Abs b) = Abs (dterm b)
       | dterm t = t
@@ -253,9 +251,49 @@ fun copy (Compset {dict, ...}) =
       | db (NeedArg d) = NeedArg (db d)
       | db (Try {Hcst, Rws, Tail}) =
           Try {Hcst = Hcst, Rws = action Rws, Tail = db Tail}
-    fun update (_, r) () = let val (d, sk) = !r in r := (db d, sk) end
   in
-    SSPairTab.fold update fresh ();
+    db d
+  end
+
+(* The rules and skip value of a constant's entry, making it `Ready`. *)
+fun read_entry r =
+  case !r of
+    Ready e => e
+  | Pending (d, sk, f) => let val e = (map_db f d, sk)
+                          in r := Ready e; e end
+
+(* The rules and skip value of an entry, without mapping its refs: enough for
+   what does not look at shadow terms. *)
+fun peek_entry r =
+  case !r of
+    Ready e => e
+  | Pending (d, sk, _) => (d, sk)
+
+(* Create an unsealed copy of a compset with fresh refs for all constants.
+   Use this when you need to extend rules for existing constants.
+   The rules' shadow terms are made to point at the fresh refs too, so rules
+   added to the copy are seen inside the copy's existing rules, and none of
+   them reaches the original. That mapping is done for each constant when
+   the copy first reads or writes its entry, so a copy costs memory for the
+   constants it uses, not for all of them. *)
+fun copy (Compset {dict, ...}) =
+  let
+    val fresh = SSPairTab.map (fn _ => fn _ => ref (Ready (EndDb, NONE))) dict
+    fun new_ref (c, r) =
+      let val {Name,Thy,...} = dest_thy_const c
+      in
+        case SSPairTab.lookup dict (Name,Thy) of
+          SOME r0 => if r0 = r then valOf (SSPairTab.lookup fresh (Name,Thy))
+                     else r
+        | NONE => r
+      end
+    fun pending (Ready (EndDb, sk)) = Ready (EndDb, sk)
+      | pending (Ready (d, sk)) = Pending (d, sk, new_ref)
+      | pending (Pending (d, sk, f)) =
+          Pending (d, sk, fn (c, r) => new_ref (c, f (c, r)))
+    fun init (k, r) () = valOf (SSPairTab.lookup fresh k) := pending (!r)
+  in
+    SSPairTab.fold init dict ();
     Compset {sealed = false, dict = fresh}
   end
 
@@ -273,7 +311,7 @@ fun unshare (cs as Compset {sealed, ...}) =
 fun assoc_clause (Compset {sealed, dict}) cst =
   case SSPairTab.lookup dict cst
    of SOME rl => (Compset {sealed=sealed, dict=dict}, rl)
-    | NONE => let val mt = ref (EndDb, NONE)
+    | NONE => let val mt = ref (Ready (EndDb, NONE))
               in (Compset {sealed=false,
                            dict=SSPairTab.update (cst,mt) dict}, mt)
               end;
@@ -284,7 +322,7 @@ fun assoc_clause (Compset {sealed, dict}) cst =
 fun is_sealed_existing (Compset {sealed, dict}) cst =
   sealed andalso
   (case SSPairTab.lookup dict cst of
-     SOME r => (case !r of (EndDb, _) => false | _ => true)
+     SOME r => (case peek_entry r of (EndDb, _) => false | _ => true)
    | NONE => false)
 
 fun add_in_db (n,cst,act,EndDb) =
@@ -308,8 +346,8 @@ fun add_in_db_upd compset (name,arity,hcst) action =
                    " in sealed compset; use copy to create an unsealed copy")
               else ()
       val (compset', rl) = assoc_clause compset name
-      val (db, sk) = !rl
-  in rl := (add_in_db (arity,hcst,action,db), sk)
+      val (db, sk) = read_entry rl
+  in rl := Ready (add_in_db (arity,hcst,action,db), sk)
    ; compset'
   end;
 
@@ -322,8 +360,8 @@ fun set_skip compset0 p sk =
                    " in sealed compset; use copy to create an unsealed copy")
               else ()
       val (compset', rl) = assoc_clause compset p
-      val (db,_) = !rl
-  in rl := (db,sk)
+      val (db,_) = read_entry rl
+  in rl := Ready (db,sk)
    ; compset'
   end;
 
@@ -525,7 +563,7 @@ fun scrub_thms lthm compset =
 
 fun rws_of (Compset {dict, ...}) =
  let val thinglist = SSPairTab.dest dict
-     fun db_of_entry (ss, r) = let val (db,opt) = !r in db end
+     fun db_of_entry (ss, r) = let val (db,opt) = peek_entry r in db end
      val dblist = List.map db_of_entry thinglist
      fun get_actions db =
       case db
@@ -554,7 +592,7 @@ datatype transform
 (*---------------------------------------------------------------------------*)
 fun deplist (Compset {dict, ...}) =
  let val thinglist = SSPairTab.dest dict
-     fun db_of_entry (ss, r) = let val (db,opt) = !r in (ss,db) end
+     fun db_of_entry (ss, r) = let val (db,opt) = peek_entry r in (ss,db) end
      val dblist = List.map db_of_entry thinglist
      fun get_actions db =
       case db
