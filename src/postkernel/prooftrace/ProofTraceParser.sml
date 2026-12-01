@@ -23,11 +23,13 @@ type root = unit
    recoder in Tracing.sml directly, without inflating the 32-bit form into
    a 64-bit byte vector. Each variant carries the raw decompressed bytes
    plus a vector of object-start byte offsets. *)
-type heap_data = Word8Vector.vector * int vector
+(* The bool is true for raw trace version 2, whose theorems hold their proof
+   directly instead of through a ref cell. *)
+type heap_data = Word8Vector.vector * int vector * bool
 datatype heap = Heap64 of heap_data | Heap32 of heap_data
 
-fun heapSize (Heap64 (_, ptrs)) = Vector.length ptrs
-  | heapSize (Heap32 (_, ptrs)) = Vector.length ptrs
+fun heapSize (Heap64 (_, ptrs, _)) = Vector.length ptrs
+  | heapSize (Heap32 (_, ptrs, _)) = Vector.length ptrs
 
 val castPtr = I
 fun isPtr w = Word64.andb(w, 0w1) = 0w0
@@ -66,7 +68,7 @@ fun is_32bit_magic raw =
 (* Parse: detects the magic byte, builds a ptrs vector with the right word
    size, and returns the appropriate heap variant. Both variants share the
    same public API — sh* functions dispatch internally. *)
-fun parse filename = let
+fun parse_raw filename = let
   val raw = decompressGzip filename
 in
   if is_32bit_magic raw then let
@@ -79,7 +81,7 @@ in
             process (start + 4 * (get24 vec start + 1)))
     val () = process 8   (* skip 8-byte magic at start *)
     val rootPtr = get32 vec root
-  in (rootPtr, Heap32 (vec, DArray.vector out)) end
+  in (rootPtr, Heap32 (vec, DArray.vector out, false)) end
   else let
     val vec = raw
     val root = Word8Vector.length vec - 8
@@ -90,7 +92,7 @@ in
             process (start + 8 * (get56 vec start + 1)))
     val () = process 0
     val rootPtr = get64 vec root
-  in (rootPtr, Heap64 (vec, DArray.vector out)) end
+  in (rootPtr, Heap64 (vec, DArray.vector out, false)) end
 
 end
 
@@ -101,12 +103,12 @@ datatype flags = FBytes of int | FObj of int | FOther
    The int returned is in the variant's own word unit (8-byte words for
    Heap64, 4-byte words for Heap32). *)
 fun flags_of h start = case h of
-    Heap64 (vec, _) =>
+    Heap64 (vec, _, _) =>
       (case Word8.andb(Word8Vector.sub (vec, start + 7), 0w3) of
          0w0 => FObj (get56 vec start)
        | 0w1 => FBytes (get56 vec start)
        | _ => FOther)
-  | Heap32 (vec, _) =>
+  | Heap32 (vec, _, _) =>
       (case Word8.andb(Word8Vector.sub (vec, start + 3), 0w3) of
          0w0 => FObj (get24 vec start)
        | 0w1 => FBytes (get24 vec start)
@@ -121,7 +123,7 @@ datatype 'a any = Int of int | Bytes of Word8VectorSlice.slice | Obj of 'a list 
 fun any h p w =
   if Word64.andb (w, 0w1) = 0w1 then Int (int w)
   else case h of
-    Heap64 (vec, ptrs) => let
+    Heap64 (vec, ptrs, _) => let
       val start = Vector.sub (ptrs, ptr w)
     in case flags_of h start of
          FBytes n => Bytes (Word8VectorSlice.slice (vec, start + 8, SOME (8*n)))
@@ -131,7 +133,7 @@ fun any h p w =
                  else case i - 8 of j => build (j, p (get64 vec j) :: acc)
            in Obj (build (start + 8 * (n+1), [])) end
     end
-  | Heap32 (vec, ptrs) => let
+  | Heap32 (vec, ptrs, _) => let
       val start = Vector.sub (ptrs, ptr w)
     in case flags_of h start of
          FBytes n => Bytes (Word8VectorSlice.slice (vec, start + 4, SOME (4*n)))
@@ -146,12 +148,12 @@ fun any h p w =
    return (data_start, n_words) where data_start is the byte offset just
    past the header. *)
 fun obj' h p = case h of
-    Heap64 (vec, ptrs) =>
+    Heap64 (vec, ptrs, _) =>
       (case Vector.sub (ptrs, p) of start =>
        case flags_of h start of
          FObj n => (start + 8, n)
        | _ => raise Fail "parse error")
-  | Heap32 (vec, ptrs) =>
+  | Heap32 (vec, ptrs, _) =>
       (case Vector.sub (ptrs, p) of start =>
        case flags_of h start of
          FObj n => (start + 4, n)
@@ -164,9 +166,24 @@ fun obj h w = obj' h (ptr w)
 fun arg h w =
   let val (start, _) = obj h w in
   case h of
-    Heap64 (vec, _) => (fn n => get64 vec (start + 8*n))
-  | Heap32 (vec, _) => (fn n => get32 vec (start + 4*n))
+    Heap64 (vec, _, _) => (fn n => get64 vec (start + 8*n))
+  | Heap32 (vec, _, _) => (fn n => get32 vec (start + 4*n))
   end
+
+fun direct_proofs (Heap64 (_, _, d)) = d
+  | direct_proofs (Heap32 (_, _, d)) = d
+
+(* The root envelope's first field is the raw trace version (tagged int:
+   0w3 = 1, 0w5 = 2). Read it once per archive to choose the theorem layout. *)
+fun parse filename = let
+  val (root, h) = parse_raw filename
+  val direct = isPtr root andalso #2 (obj h root) = 6 andalso
+               arg h root 0 = 0w5
+in
+  (root, case h of
+           Heap64 (v, p, _) => Heap64 (v, p, direct)
+         | Heap32 (v, p, _) => Heap32 (v, p, direct))
+end
 
 fun scan_widths h = let
   val max_ptr = ref 0
@@ -174,8 +191,8 @@ fun scan_widths h = let
   val max_obj_len = ref 0
   val (vec, ptrs, word_bytes, read_word_at, read_len_at, flags_byte) =
     case h of
-      Heap64 (v, p) => (v, p, 8, get64 v, get56 v, 7)
-    | Heap32 (v, p) => (v, p, 4, get32 v, get24 v, 3)
+      Heap64 (v, p, _) => (v, p, 8, get64 v, get56 v, 7)
+    | Heap32 (v, p, _) => (v, p, 4, get32 v, get24 v, 3)
   val sz = Vector.length ptrs
   fun loop k =
     if k >= sz then () else let
@@ -210,8 +227,8 @@ end
 fun shVariant h w = let
   val (start, n) = obj h w
   val (word_bytes, read) = case h of
-      Heap64 (vec, _) => (8, get64 vec)
-    | Heap32 (vec, _) => (4, get32 vec)
+      Heap64 (vec, _, _) => (8, get64 vec)
+    | Heap32 (vec, _, _) => (4, get32 vec)
   fun build (i, acc) =
     if i = start then (int (read i), acc)
     else build (i - word_bytes, read i :: acc)
@@ -222,8 +239,8 @@ local
   fun tuple h p w =
     let val (start, _) = obj h w in
     case h of
-      Heap64 (vec, _) => p (start, 8, get64 vec)
-    | Heap32 (vec, _) => p (start, 4, get32 vec)
+      Heap64 (vec, _, _) => p (start, 8, get64 vec)
+    | Heap32 (vec, _, _) => p (start, 4, get32 vec)
     end
   fun (p <> q) (i, wb, rd) = (p (rd i), q (i + wb, wb, rd))
   fun t1 p (i, wb, rd) = p (rd i)
@@ -257,8 +274,8 @@ fun appSet c go w = let
 fun str h w = let
   val pidx = ptr w
   val (vec, start, data_off) = case h of
-      Heap64 (v, p) => (v, Vector.sub (p, pidx), 8)
-    | Heap32 (v, p) => (v, Vector.sub (p, pidx), 4)
+      Heap64 (v, p, _) => (v, Vector.sub (p, pidx), 8)
+    | Heap32 (v, p, _) => (v, Vector.sub (p, pidx), 4)
   val _ = case flags_of h start of FBytes _ => () | _ => raise Fail "str: parse error"
   val n = Word64.toInt (get64 vec (start + data_off))
   open Word8VectorSlice
@@ -318,14 +335,16 @@ fun shSubs c w = case arg c w of f =>
   | _ => raise Fail "shSubs: parse error"
 
 type proof = unit
-fun shThm c w = case arg c w of f => (f 1, f 2, arg c (f 3) 0)
+fun shThm c w = case arg c w of f =>
+  (f 1, f 2, if direct_proofs c then f 3 else arg c (f 3) 0)
 
 fun shRoot c w = let
   val (_, n) = obj c w
   val envelope = arg c w
-  val () = if n = 6 andalso envelope 0 = 0w3 then () else
+  val () = if n = 6 andalso (envelope 0 = 0w3 orelse envelope 0 = 0w5)
+    then () else
     raise Fail ("ProofTraceParser: expected six-field identity-aware raw " ^
-                "trace version 1; regenerate raw traces with this producer")
+                "trace version 1 or 2; regenerate raw traces with this producer")
   val f = arg c (envelope 5)
 in
   { const_ids = envelope 1,

@@ -55,7 +55,7 @@ val empty_tag = Tag.empty_tag
 
 datatype thm_id = SavedName of string | SavedAnon of int
 
-datatype thm = THM of Tag.tag * term HOLset.set * term * proof ref
+datatype thm = THM of Tag.tag * term HOLset.set * term * proof
 and proof =
   Axiom_prf
 | Disk_prf of string * thm_id
@@ -118,20 +118,10 @@ withtype compute_args =
     num_type   : hol_type,
     char_eqns  : (string * thm) list }
 
-fun proof (THM(_,_,_,p)) = !p
-fun delete_proof (THM(_,_,_,p)) =
-  (case !p of
-     save_dep_prf (THM(_,_,_,inner))   => inner := deleted_prf
-   | Mark_prf (_, THM(_,_,_,inner))    => inner := deleted_prf
-   | _ => ();
-   p := deleted_prf)
-
-fun set_exported (THM(_,_,_,p)) (file, id) =
-  (case !p of
-     save_dep_prf (THM(_,_,_,inner))   => inner := deleted_prf
-   | Mark_prf (_, THM(_,_,_,inner))    => inner := deleted_prf
-   | _ => ();
-   p := Exported_prf (file, id))
+fun proof (THM(_,_,_,p)) = p
+(* Proofs are immutable in this experimental kernel. *)
+fun delete_proof _ = raise Fail "Thm.delete_proof: immutable proofs"
+fun set_exported _ _ = raise Fail "Thm.set_exported: immutable proofs"
 
 fun single_hyp tm = HOLset.singleton Term.compare tm
 val empty_hyp = Term.empty_tmset
@@ -358,16 +348,16 @@ fun dest_thm(t as THM(_,asl,w,_)) = (hyplist t,w)
 
 fun sdest_thm(THM(_,asl,w,_)) = (asl,w)
 (* internal only. When TraceMode is NoTrace, the supplied proof variant is
-   discarded and the thm's proof ref is initialized to deleted_prf instead.
+   discarded and the thm's proof is the shared deleted_prf constant.
    The proof argument is still constructed by the caller (one tuple alloc
    that immediately becomes nursery garbage), but the inference tree it
    references is never retained. *)
 fun make_thm R (x,y,z,p) = (
   Count.inc_count R;
   THM (x,y,z,
-       ref (case !TraceMode.mode of
-              TraceMode.NoTrace => deleted_prf
-            | _                 => p)))
+       case !TraceMode.mode of
+         TraceMode.NoTrace => deleted_prf
+       | _                 => p))
 
 fun thm_frees (t as THM(_,asl,c,_)) = free_varsl (c::hyplist t);
 
@@ -1655,14 +1645,14 @@ fun save_dep thy (th as (THM(t,h,c,p))) =
     val dep = DEP_SAVED(did,dl)
   in
     thm_order := (!thm_order) + 1;
-    THM(Tag.set_dep dep t,h,c,ref(save_dep_prf th))
+    THM(Tag.set_dep dep t,h,c,save_dep_prf th)
   end
 
 (* mark: no-op inference wrapper. Preserves tag/hyps/concl; leaves a named
-   Mark_prf in the proof ref so the marker is visible in the trace. Does
+   Mark_prf as the proof so the marker is visible in the trace. Does
    not touch the Count counters because it is logically an identity rule. *)
 fun mark label (th as THM(t,h,c,_)) =
-  THM(t, h, c, ref (Mark_prf (label, th)))
+  THM(t, h, c, Mark_prf (label, th))
 
 (* Some OpenTheory kernel rules *)
 fun deductAntisym (th1 as THM(o1,a1,c1,p1)) (th2 as THM(o2,a2,c2,p2)) = let

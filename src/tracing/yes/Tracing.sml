@@ -79,7 +79,7 @@ fun trace_theory name args = let
       (Redblackmap.listItems (!origins)))
 in
   export (concat[".hol/objs/",name,".tr.gz"],
-          (1, const_ids, type_ids,
+          (2, const_ids, type_ids,
            entries const_origins, entries type_origins, args))
 end
 
