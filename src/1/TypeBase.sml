@@ -128,6 +128,8 @@ val fullresult as {DB = thy_typebase, get_global_value = theTypeBase,
       }
     end
 
+val record_parents = #record_parents fullresult
+
 fun write tyis = update_global_value (rev_itlist apply_to_global tyis)
 fun export tyis = (write tyis; List.app record_delta tyis)
 

@@ -329,7 +329,27 @@ in
   fun the_compset_of ctxt = Context.Data.get compset_slot ctxt
   fun the_compset () = the_compset_of (Context.snapshot())
   val put_compset = Context.Data.write compset_slot
-  val upd_compset = Context.Data.modify compset_slot
+  val upd_compset_raw = Context.Data.modify compset_slot
+end
+
+(* The compset updates libraries make while they load (not theories: their
+   own data records theirs, and the loading paths below use
+   upd_compset_raw), oldest first, each under the library that made it,
+   for DeclaredTables to replay. *)
+local
+  val library_log_slot
+      : (string * (compset -> compset)) list Context.Data.slot =
+      Context.Data.new {name = "computeLib.library_log", empty = [],
+                        pp = fn _ => "<computeLib.library_log>"}
+in
+  fun library_compset_updates () =
+      List.rev (Context.Data.get library_log_slot (Context.snapshot()))
+  fun upd_compset f =
+      ((case Portable.loading_library () of
+            NONE => ()
+          | SOME lib =>
+              Context.Data.modify library_log_slot (fn l => (lib, f) :: l));
+       upd_compset_raw f)
 end
 
 fun add_funs thms = upd_compset (add_thms thms)
@@ -410,6 +430,15 @@ in
         upd_compset (fn cs => add_datatype_info cs tyi)
 end
 
+(* TypeBase.register_update_fn does not apply the new function to data
+   already loaded, so the datatypes in the TypeBase at this point never
+   reach the global compset; compset_of_ancestry skips them too. *)
+val types_before_datatype_hook =
+    Binaryset.addList
+      (Binaryset.empty (pair_compare (String.compare, String.compare)),
+       map TypeBasePure.ty_name_of
+           (TypeBasePure.listItems (TypeBase.theTypeBase ())))
+
 val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
 
 (*---------------------------------------------------------------------------*)
@@ -420,7 +449,8 @@ open LoadableThyData
 val {export,...} =
     ThmSetData.new_exporter {
       settype = "compute",
-      efns = {add = (fn {named_thm,...} => add_funs [#2 named_thm]),
+      efns = {add = (fn {named_thm,...} =>
+                        upd_compset_raw (add_thms [#2 named_thm])),
               remove = fn _ => ()}
     }
 val add_persistent_funs = app export
@@ -452,16 +482,18 @@ fun decdelta d =
                 CLD_set_skip) d
     end
 
-fun apply_delta cld () =
+fun apply_cld cld cs =
     case cld of
-        CLD_set_skip (t, iopt) =>
-          upd_compset (fn cs => set_skip cs t iopt)
-      | CLD_delconst t => del_consts [t]
+        CLD_set_skip (t, iopt) => set_skip cs t iopt
+      | CLD_delconst t => scrub_const cs t
+
+fun apply_delta cld () = upd_compset_raw (apply_cld cld)
 
 (* The per-theory values are unit; only the global compset is updated.  The
    per-theory apply_delta must not touch it: ancestry merges re-apply
    ancestors' deltas, which would undo later add_persistent_funs. *)
-val {record_delta,get_deltas=thy_updates,...} =
+val {record_delta, get_deltas = thy_updates, parents = delta_parents,
+     record_parents = record_compset_parents, ...} =
     AncestryData.fullmake {
       adinfo = {tag = "computeLib.delta",
                 initial_values = [("min", ())],
@@ -477,6 +509,51 @@ fun set_EVAL_skip t i = record_delta (CLD_set_skip(t,i))
 fun temp_set_EVAL_skip t i =
     upd_compset (fn cs => set_skip cs t i)
 fun del_persistent_consts cs = app (fn c => record_delta(CLD_delconst c)) cs
+
+(* thys and their ancestors, each after its parents, in AncestryData's
+   merge order, over the parents the compute deltas record *)
+fun ancestry_order thys =
+    let
+      fun visit (thy, (seen, order)) =
+          if Binaryset.member (seen, thy) then (seen, order)
+          else
+            let val (seen, order) =
+                    foldl visit (Binaryset.add (seen, thy), order)
+                          (delta_parents {thyname = thy})
+            in
+              (seen, thy :: order)
+            end
+    in
+      List.rev (#2 (foldl visit (Binaryset.empty String.compare, []) thys))
+    end
+
+(* The compset loading thys's ancestry gives, whatever else is loaded:
+   from bool_compset, each theory of ancestry_order thys doing what its
+   load hooks do, in their order: its datatypes, its [compute] theorems,
+   then its set_skip and del_consts deltas. *)
+fun compset_of_ancestry thys =
+    let
+      fun add_theory (thy, cs) =
+          let
+            fun new_type tyi =
+                not (Binaryset.member (types_before_datatype_hook,
+                                       TypeBasePure.ty_name_of tyi))
+            val tyis = List.filter new_type
+                                   (TypeBase.thy_updates {thyname = thy})
+            val thms = ThmSetData.added_thms
+                         (ThmSetData.theory_data
+                            {settype = "compute", thy = thy})
+            val cs = foldl (fn (tyi, cs) =>
+                               add_datatype_info cs (TypeBase.tweak_tyi tyi))
+                           cs tyis
+            val cs = foldl (fn (th, cs) => add_thms [th] cs) cs thms
+          in
+            foldl (fn (d, cs) => apply_cld d cs) cs
+                  (thy_updates {thyname = thy})
+          end
+    in
+      foldl add_theory (copy bool_compset) (ancestry_order thys)
+    end
 
 (* ----------------------------------------------------------------------
     compset pretty-printer

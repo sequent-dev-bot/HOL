@@ -425,6 +425,7 @@ type ('delta,'value) fullresult =
        record_delta : 'delta -> unit,
        parents : {thyname : string} -> string list,
        set_parents : string list -> 'value option,
+       record_parents : string list -> unit,
        get_global_value : unit -> 'value,
        get_global_value_of : Context.t -> 'value,
        update_global_value : ('value -> 'value) -> unit,
@@ -532,6 +533,7 @@ fun fullmake {adinfo:('delta,'value)adata_info, sexps, globinfo,
               | NONE => ();
             vopt
           end
+      fun record_parents sl = export_raw_parents (List $ map String sl)
       fun record_delta d = export_raw_delta (ThyDataSexp.List [enc d])
       fun onload s =
           parent_onload parent_extras {thyname = s,
@@ -543,6 +545,7 @@ fun fullmake {adinfo:('delta,'value)adata_info, sexps, globinfo,
        record_delta = record_delta,
        parents = get_parents,
        set_parents = set_ancestry,
+       record_parents = record_parents,
        get_global_value = get_global_value,
        get_global_value_of = get_global_value_of,
        update_global_value = update_global_value,

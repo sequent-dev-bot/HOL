@@ -42,4 +42,14 @@ val _ = use "../tools-poly/Holmake/CompilerSpecific.ML";
 val _ = use "../tools/Holmake/Systeml.sig";
 val _ = use "../tools/Holmake/Systeml.sml";
 
+(* What the loader (poly-init2.ML) is doing, for Portable to report: the
+   modules whose source is being run, innermost first, and each loaded
+   module's direct dependencies (the module names in its .ui/.uo files). *)
+structure HOLLoadTrack =
+struct
+  val running : string list ref = ref []
+  val deps : (string, string list) Binarymap.dict ref =
+      ref (Binarymap.mkDict String.compare)
+end
+
 val polyInitStatus = 1;

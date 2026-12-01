@@ -94,11 +94,14 @@ fun myuseWith sourceUse f =
   let val op ++ = OS.Path.concat
       val file = OS.Path.file f
       val pd = !PolyML.Compiler.printDepth
+      val running = !HOLLoadTrack.running
+      fun restore () = (PolyML.print_depth pd; HOLLoadTrack.running := running)
   in
     PolyML.print_depth 0;
+    HOLLoadTrack.running := OS.Path.base file :: running;
     (quseWith sourceUse f
-       handle e => (PolyML.print_depth pd; PolyML.Exception.reraise e));
-    PolyML.print_depth pd
+       handle e => (restore (); PolyML.Exception.reraise e));
+    restore ()
   end handle OS.Path.Path => die ("Path exception in myuse "^f)
 
 val loadPath : string list ref = ref [OS.Path.concat(HOLDIR, "sigobj")];
@@ -150,6 +153,16 @@ fun loadUo ps use modName uo =
       String.tokens (fn c => c = #"\n") (HFS.inputAll i)
     val _ = HFS.closeIn i
     val _ = checkLoadCase modName files
+    fun isSource f =
+        OS.Path.ext f = SOME "sml" orelse OS.Path.ext f = SOME "sig"
+    val known = getOpt (Binarymap.peek (!HOLLoadTrack.deps, modName), [])
+    fun isNew d = not (List.exists (fn k => k = d) known)
+    val depNames =
+        map (OS.Path.file o holpathdb.subst_pathvars)
+            (List.filter (not o isSource) files)
+    val _ = HOLLoadTrack.deps :=
+              Binarymap.insert (!HOLLoadTrack.deps, modName,
+                                known @ List.filter isNew depNames)
     fun str f = ">" ^ f ^ "< -- " ^ String.concatWith " -- " ps
     fun loadOne f =
       (case OS.Path.ext f of

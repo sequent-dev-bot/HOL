@@ -115,6 +115,12 @@ sig
      given path.  A no-op under Moscow ML. *)
   val save_heap : string -> unit
 
+  (* The library (not a theory or script) whose source the loader is
+     running, innermost, if any; and the modules a loaded module depends
+     on directly.  Poly/ML only: NONE and [] elsewhere. *)
+  val loading_library : unit -> string option
+  val module_deps : string -> string list
+
   val assoc1 : ''a -> (''a * 'b) list -> (''a * 'b) option
   val assoc2 : ''a -> ('b * ''a) list -> ('b * ''a) option
 

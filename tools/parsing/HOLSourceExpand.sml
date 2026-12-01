@@ -618,9 +618,12 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
   | expandDec _ (dec as HOLFilePragmaWith _) = DecExpansion {orig = dec, result = []}
   | expandDec _ (dec as HOLTheory {theory_, id, attrs, elems, ...}) = let
     val bare = ref false
+    val hermetic = ref NONE
     val libBasicProvers = ref false
     val _ = app (fn
         {key = (_, "bare"), bind = NONE} => bare := true
+      | {key = (p, s as "hermetic"), bind = NONE} =>
+          hermetic := SOME (p, p + size s)
       | {key = (_, "no_sig_docs"), bind = NONE} => ()  (* considered in HOLTheoryEnd *)
       | {key = (p, s), ...} => parseError (p, p + size s) "unknown theory attribute"
       ) (case attrs of NONE => [] | SOME v => #args (#attrs v))
@@ -628,6 +631,10 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
        reported `expected identifier` for it, and `new_theory ""` would
        only add a kernel exception saying the same thing less clearly. *)
     val named = #2 id <> ""
+    val _ = case (!hermetic, !bare) of
+                (SOME (l, r), true) =>
+                  parseError (l, r) "a bare theory can't be hermetic"
+              | _ => ()
     (* The file name is the authority on a script's theory name: Holmake
        derives the products it demands from the file (`fooScript.sml`
        must yield `fooTheory.*`), so a header naming a different theory
@@ -645,6 +652,10 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
                  ("theory name \"" ^ #2 id ^ "\" does not match file \"" ^
                   base ^ "\"")
     val grammar = ref (if !bare then [] else [mkString (theory_, "hol")])
+    val defaultLibs = ["Parse", "bossLib", "boolLib", "HolKernel"]
+    (* what the header declares, for a hermetic theory's tables *)
+    val ancestors = ref [mkString (theory_, "hol")]
+    val libs = ref (map (fn s => mkString (theory_, s)) (rev defaultLibs))
     fun finish (NONE, acc) = acc
       | finish (SOME (false, ns), acc) = mkSemi (DecOpen {open_ = theory_, elems = rev ns} :: acc)
       | finish (SOME (true, ns), acc) = let
@@ -686,6 +697,8 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
         val acc = push (!qualified) id' acc
         val _ =
           if isThy andalso not (!ignoreGrammar) then grammar := mkString id :: !grammar else ()
+        val _ = if isThy then ancestors := mkString id :: !ancestors
+                else libs := mkString id :: !libs
         val acc = foldl (fn (tgt, acc) => let
           val stop = idStop tgt
           val s = {id = tgt, constraint = NONE, bind = SOME {eq = stop, strexp = StrIdent id'}}
@@ -694,7 +707,7 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
           in (NONE, d :: finish acc) end) acc (rev (!aliases))
         in processList isThy header_attrs thys ls acc end
     val lhs = if !bare then NONE else SOME (false,
-      map (fn s => (theory_, s)) ["Parse", "bossLib", "boolLib", "HolKernel", "holTheory"])
+      map (fn s => (theory_, s)) (defaultLibs @ ["holTheory"]))
     val acc = []
     val acc = if quietOpen then
       case process elems (lhs, []) of
@@ -719,6 +732,12 @@ and expandDec _ (dec as DecSemi _) = DecExpansion {orig = dec, result = []}
     val acc = if !bare orelse not named then acc else
       valWild theory_ (App (mkIdent (theory_, "Parse.set_grammar_ancestry"),
         mkList (theory_, rev (!grammar)))) :: acc
+    val acc = if not (isSome (!hermetic)) orelse !bare orelse not named
+      then acc else
+      valWild theory_
+        (mkApp (mkIdent (theory_, "DeclaredTables.set_from_declarations"))
+               [mkList (theory_, rev (!ancestors)),
+                mkList (theory_, rev (!libs))]) :: acc
     in DecExpansion {orig = dec, result = rev acc} end
   | expandDec _ (dec as HOLTheoryEnd {theory_, noSigDocs, ...}) = let
     val unit = Unit {left = theory_, right = theory_}

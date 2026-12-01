@@ -63,4 +63,7 @@ fun unique_tmp_suffix () =
 
 fun save_heap (_:string) = ()
 
+fun current_load_module () : string option = NONE
+fun module_deps (_:string) : string list = []
+
 end

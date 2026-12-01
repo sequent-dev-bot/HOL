@@ -1330,26 +1330,49 @@ fun merge_simpsets ps =
         NONE => simpLib.empty_ss
       | SOME sset => sset
 
+(* The simpset updates libraries make while they load (not theories:
+   their own data records theirs), oldest first, each under the library
+   that made it, for DeclaredTables to replay. *)
+local
+  val library_log_slot
+      : (string * (simpset -> simpset)) list Context.Data.slot =
+      Context.Data.new {name = "BasicProvers.library_log", empty = [],
+                        pp = fn _ => "<BasicProvers.library_log>"}
+in
+  fun library_simp_updates () =
+      List.rev (Context.Data.get library_log_slot (Context.snapshot()))
+  fun log_library_update f =
+      case Portable.loading_library () of
+          NONE => ()
+        | SOME lib => Context.Data.modify library_log_slot (cons (lib, f))
+end
+
 fun augment_srw_ss0 ssdl ({sset, initp, upds, ...}:srw_state):srw_state =
     if initp then
       mkstate (foldl (fn (ssd,ss) => ss ++ ssd) sset ssdl, true, [])
     else
       mkstate (sset, false, List.revAppend(map ADD_SSFRAG ssdl, upds))
 
-val augment_srw_ss = update_global_value o augment_srw_ss0
+fun augment_srw_ss ssdl =
+    (log_library_update (fn ss => foldl (fn (ssd,ss) => ss ++ ssd) ss ssdl);
+     update_global_value (augment_srw_ss0 ssdl))
 
 fun diminish_srw_ss0 names st0 =
     let val {sset, ...} = init_state st0
     in
       mkstate (simpLib.remove_ssfrags names sset, true, [])
     end
-val diminish_srw_ss = update_global_value o diminish_srw_ss0
+fun diminish_srw_ss names =
+    (log_library_update (simpLib.remove_ssfrags names);
+     update_global_value (diminish_srw_ss0 names))
 
 fun temp_delsimps0 names ({sset, initp, upds, ...}:srw_state) =
     if initp then mkstate (sset -* names, true, [])
     else
       mkstate (sset, false, List.revAppend (map REMOVE_RWT names, upds))
-val temp_delsimps = update_global_value o temp_delsimps0;
+fun temp_delsimps names =
+    (log_library_update (fn ss => ss -* names);
+     update_global_value (temp_delsimps0 names))
 
 fun tyi_update tyi sset = sset ++ simpLib.tyi_to_ssdata tyi
 fun update_fn tyi =
@@ -1469,7 +1492,8 @@ in
 end
 fun ap_sset f ({sset,initp,upds,...}:srw_state) = mkstate (f sset, initp, upds)
 fun logged_update {thyname} f =
-    (update_global_value (ap_sset f);
+    (log_library_update f;
+     update_global_value (ap_sset f);
      upd_update_log (Symtab.cons_list (thyname,f)))
 
 fun logged_addfrags thy fgs =
@@ -1554,6 +1578,7 @@ fun set_simpset_ancestry sl =
                             \nothing done"
       | SOME _ => update_global_value renorm
 
+val record_simpset_parents = #record_parents adresult
 fun temp_setsimpset ss = update_global_value (K (mkstate (ss, true, [])))
 fun simpset_state () =
     let val {sset,initp,upds,...} = get_global_value()

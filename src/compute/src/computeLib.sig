@@ -34,6 +34,10 @@ sig
   val the_compset     : unit -> compset
   val put_compset     : compset -> unit
   val upd_compset     : (compset -> compset) -> unit
+  val library_compset_updates : unit -> (string * (compset -> compset)) list
+  val ancestry_order  : string list -> string list
+  val compset_of_ancestry : string list -> compset
+  val record_compset_parents : string list -> unit
   val add_funs        : thm list -> unit
   val add_convs       : (term * int * conv) list -> unit
 

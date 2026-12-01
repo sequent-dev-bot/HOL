@@ -529,6 +529,17 @@ val _ = require_msg (check_result (aconv “y < 10” o #2 o hd o #1))
                     (term_to_string o #2 o hd o #1)
                     (runtac (simp[])) ([], “y IN {x | x < 10}”)
 
+(* numeral arithmetic comes from libraries, not theories: without them,
+   LENGTH [a;b;c] stops at SUC (SUC (SUC 0)) *)
+val _ = convtest ("compset rebuilt from list's ancestry evaluates HD",
+                  computeLib.CBV_CONV (computeLib.compset_of_ancestry ["list"]),
+                  “HD [a;b]”, “a:'a”)
+val _ = tprint "A script declaring only the header's defaults sees numSimps"
+val _ = require_msg (check_result (Lib.mem "numSimps"))
+                    (String.concatWith " ")
+                    (DeclaredTables.visible_libraries ["list"])
+                    ["Parse", "bossLib", "boolLib", "HolKernel"]
+
 val _ = tprint "CONG_TAC on a set comprehension with numeral"
 val expected = [([]: term list, “c * d = 10n”)]
 val _ = require_msg (check_result (goals_eq expected o #1))

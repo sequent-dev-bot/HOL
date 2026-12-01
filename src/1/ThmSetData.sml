@@ -313,6 +313,7 @@ fun export_with_ancestry
        get_deltas = get_fulldeltas,
        record_delta = #record_delta fullresult o mk_raw,
        parents = #parents fullresult, set_parents = #set_parents fullresult,
+       record_parents = #record_parents fullresult,
        get_global_value = #get_global_value fullresult,
        get_global_value_of = #get_global_value_of fullresult,
        update_global_value = #update_global_value fullresult,

@@ -16,6 +16,9 @@ sig
    val thy_typebase       : {thyname : string} -> typeBase option
    val thy_updates        : {thyname : string} -> tyinfo list
    val merge_typebases    : string list -> typeBase option
+   val record_parents     : string list -> unit
+   (* what loading a theory does to each of its thy_updates first *)
+   val tweak_tyi          : tyinfo -> tyinfo
    val write              : tyinfo list -> unit
    val export             : tyinfo list -> unit (* includes write action *)
    val fetch              : hol_type -> tyinfo option

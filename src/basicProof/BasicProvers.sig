@@ -52,12 +52,14 @@ sig
   datatype srw_update = ADD_SSFRAG of simpLib.ssfrag | REMOVE_RWT of string
   val simpset_state   : unit -> simpset * bool * srw_update list
   val logged_update   : {thyname : string} -> (simpset -> simpset) -> unit
+  val library_simp_updates : unit -> (string * (simpset -> simpset)) list
   val logged_addfrags : {thyname : string} -> simpLib.ssfrag list -> unit
   val do_logged_updates : {theories : string list} -> unit
   val apply_logged_updates : {theories : string list} -> (simpset -> simpset)
   val augment_with_typebase : TypeBasePure.typeBase -> simpset -> simpset
   val temp_set_simpset_ancestry : string list -> unit
   val set_simpset_ancestry : string list -> unit
+  val record_simpset_parents : string list -> unit
   val recreate_sset_at_parentage : string list -> unit
 
   (* update stateful simpset for duration of function call and then restore;

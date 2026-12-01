@@ -16,6 +16,7 @@ sig
          record_delta : 'delta -> unit,
          parents : {thyname : string} -> string list,
          set_parents : string list -> 'value option,
+         record_parents : string list -> unit,
          get_global_value : unit -> 'value,
          get_global_value_of : Context.t -> 'value,
          update_global_value : ('value -> 'value) -> unit,
@@ -131,7 +132,8 @@ end
           - apply_delta : how a single delta transforms a value.
 
       ('delta, 'value) fullresult = { merge, DB, get_deltas,
-        record_delta, parents, set_parents, get_global_value,
+        record_delta, parents, set_parents, record_parents,
+        get_global_value,
         update_global_value }
         The richer return shape from fullmake.  Callers can:
           - merge thys                : walk the ancestry from the
@@ -151,6 +153,9 @@ end
           - set_parents thys          : rewrite the current theory's
             effective parent list (used to graft together ancestries
             that diverge from Theory.parents).
+          - record_parents thys       : record thys as the current
+            theory's parent list, as set_parents does, but leave the
+            global value and the theory's deltas alone.
           - get_global_value /
             update_global_value       : access the single mutable
             "global" value -- the one visible to user code via the
