@@ -2455,8 +2455,11 @@ structure Refute_Core :> Refute_Core = struct
       body ^ #tag cfg
     end
 
+  (* Formatting prints every counterexample's terms; skip it when the
+     text would not be shown (a quiet call runs at trace level 0). *)
   fun report_outcome (cfg : config) result =
-    Private.say 1 (format_outcome cfg result ^ "\n")
+    if Private.enabled 1 then Private.say 1 (format_outcome cfg result ^ "\n")
+    else ()
 
   fun certainty_rank Genuine = 3
     | certainty_rank (QuasiGenuine _) = 2
