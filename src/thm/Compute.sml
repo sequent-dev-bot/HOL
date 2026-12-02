@@ -75,7 +75,7 @@ datatype uop = Fst | Snd | IsPair;
 datatype cval = Num of num
               | Pair of cval * cval;
 
-datatype cexp = Const of num
+datatype cexp = Const of cval
               | Var of int
               | Monop of (cval -> cval) * cexp
               | Binop of (cval -> cval -> cval) * cexp * cexp
@@ -102,7 +102,7 @@ fun get_code f funs =
 
 fun exec funs env ce =
   case ce of
-    Const n => Num n
+    Const v => v
   | Var n => env_lookup n env
   | Monop (m, x) => m (exec funs env x)
   | Binop (b, x, y) => b (exec funs env x) (exec funs env y)
@@ -263,7 +263,7 @@ in
   fun dest_cexp ct bvs fns tm =
     case partial (ERR "dest_cexp" "term is not a compute value")
          (term_to_token ct) tm of
-      NUM n => Const n
+      NUM n => Const (Num n)
     | VAR nm => Var (index (fn x => x = nm) bvs)
     | LET (s,x,y) => Let (dest_cexp ct bvs fns x, dest_cexp ct (s::bvs) fns y)
     | IF (x,y,z) => If (dest_cexp ct bvs fns x,
@@ -272,8 +272,10 @@ in
     | FST x => mk_monop Fst (dest_cexp ct bvs fns x)
     | SND x => mk_monop Snd (dest_cexp ct bvs fns x)
     | ISPAIR x => mk_monop IsPair (dest_cexp ct bvs fns x)
-    | PAIR (x,y) => mk_binop MkPair (dest_cexp ct bvs fns x)
-                                    (dest_cexp ct bvs fns y)
+    | PAIR (x,y) =>
+        (case (dest_cexp ct bvs fns x, dest_cexp ct bvs fns y) of
+           (Const a, Const b) => Const (Pair (a, b))
+         | (cx, cy) => mk_binop MkPair cx cy)
     | ADD (x,y) => mk_binop Add (dest_cexp ct bvs fns x)
                                 (dest_cexp ct bvs fns y)
     | SUB (x,y) => mk_binop Sub (dest_cexp ct bvs fns x)
