@@ -119,36 +119,45 @@ val _ =
    [with_flag], [genwith_flag] and [finally] built on it, run their
    restore with interrupts deferred: a restore under way when the
    interrupt arrives finishes, and the interrupt is delivered after it.
-   The restores here are slow on purpose, so that the interrupt lands
-   inside them. *)
+   Each restore here holds until the interrupt has been sent, so that it
+   lands inside the restore however the threads are scheduled. *)
 
-fun slow_flag delay =
+val sent = ref false;
+
+fun held_flag () =
   let
     val flag = ref false
-    fun set v = if v then flag := true else (sleep delay; flag := false)
+    val restoring = ref false
+    fun set v = if v then flag := true
+                else (restoring := true; wait_until (fn () => !sent);
+                      flag := false)
   in
-    (flag, {get = fn () => !flag, set = set})
+    (flag, restoring, {get = fn () => !flag, set = set})
   end;
 
-(* [f ()] on a thread that takes one interrupt asynchronously, as
-   [Timeout.apply] runs its tactic, and an interrupt [d] seconds in, as
-   its timer sends *)
-fun timed d f =
+fun until_sent () = wait_until (fn () => !sent);
+
+(* [f ()] on a thread in interrupt state [state], interrupted once
+   [ready ()] holds, as [Timeout.apply] runs its tactic and its timer
+   interrupts it *)
+fun interrupt_when state ready f =
   let
+    val _ = sent := false
     val outcome = ref NONE
     val t = Thread.fork (fn () => outcome := SOME (Exn.capture f ()),
-                         [Thread.InterruptState Thread.InterruptAsynchOnce,
+                         [Thread.InterruptState state,
                           Thread.EnableBroadcastInterrupt false])
-    val _ = sleep d
-    (* the thread may be gone already, if [f] was quick *)
+    val _ = wait_until ready
     val _ = Thread.interrupt t
-            handle e => if Thread.isActive t then raise e else ()
+    val _ = sent := true
     val _ = wait_until (fn () => not (Thread.isActive t))
   in
     case !outcome of
         SOME r => r
       | NONE => die "the thread died before recording its outcome"
   end;
+
+fun timed ready f = interrupt_when Thread.InterruptAsynchOnce ready f;
 
 fun check_timeout what outcome =
   check_interrupt (what ^ ": the interrupt was lost") outcome;
@@ -157,33 +166,26 @@ fun check_restored what flags =
   if List.all (fn f => not (!f)) flags then ok ()
   else die (what ^ ": flag not restored");
 
-val _ = tprint "genwith_flag: deadline in the restore after a normal return";
-val _ =
-  let
-    val (flag, acc) = slow_flag 0.05
-    val r = timed 0.01 (Portable.genwith_flag (acc, true) (fn () => ()))
-  in
-    check_timeout "genwith_flag" r; check_restored "genwith_flag" [flag]
-  end;
-
 val _ = tprint "finally: deadline in the finisher after a normal return";
 val _ =
   let
+    val finishing = ref false
     val finished = ref false
-    val r = timed 0.01 (Portable.finally
-                          (fn () => (sleep 0.05; finished := true))
-                          (fn () => ()))
+    val r = timed (fn () => !finishing)
+                  (Portable.finally
+                     (fn () => (finishing := true; until_sent ();
+                                finished := true))
+                     (fn () => ()))
   in
     check_timeout "finally" r;
     if !finished then ok () else die "finally: finisher cut short"
   end;
 
-val _ = tprint "genwith_flag: interrupted body, slow restore";
+val _ = tprint "genwith_flag: interrupted body";
 val _ =
   let
-    val (flag, acc) = slow_flag 0.05
-    val r = timed 0.01 (Portable.genwith_flag (acc, true)
-                          (fn () => sleep 2.0))
+    val (flag, _, acc) = held_flag ()
+    val r = timed (fn () => !flag) (Portable.genwith_flag (acc, true) until_sent)
   in
     check_timeout "interrupted body" r; check_restored "interrupted body" [flag]
   end;
@@ -191,11 +193,11 @@ val _ =
 val _ = tprint "nested genwith_flag: deadline in the inner body";
 val _ =
   let
-    val (f1, a1) = slow_flag 0.03
-    val (f2, a2) = slow_flag 0.03
-    val r = timed 0.01 (Portable.genwith_flag (a1, true)
-                          (Portable.genwith_flag (a2, true)
-                             (fn () => sleep 2.0)))
+    val (f1, _, a1) = held_flag ()
+    val (f2, _, a2) = held_flag ()
+    val r = timed (fn () => !f2) (Portable.genwith_flag (a1, true)
+                                    (Portable.genwith_flag (a2, true)
+                                       until_sent))
   in
     check_timeout "nested body" r; check_restored "nested body" [f1, f2]
   end;
@@ -203,10 +205,11 @@ val _ =
 val _ = tprint "nested genwith_flag: deadline in the inner restore";
 val _ =
   let
-    val (f1, a1) = slow_flag 0.03
-    val (f2, a2) = slow_flag 0.03
-    val r = timed 0.01 (Portable.genwith_flag (a1, true)
-                          (Portable.genwith_flag (a2, true) (fn () => ())))
+    val (f1, _, a1) = held_flag ()
+    val (f2, r2, a2) = held_flag ()
+    val r = timed (fn () => !r2) (Portable.genwith_flag (a1, true)
+                                    (Portable.genwith_flag (a2, true)
+                                       (fn () => ())))
   in
     check_timeout "nested restore" r; check_restored "nested restore" [f1, f2]
   end;
@@ -229,25 +232,11 @@ val _ =
 fun caller_interrupt name state =
   let
     val _ = tprint ("caller interrupt during the restore (" ^ name ^ ")")
-    val (flag, acc) = slow_flag 0.05
-    val restoring = ref false
-    val acc' = {get = #get acc,
-                set = fn v => (if v then () else restoring := true;
-                               #set acc v)}
-    val outcome = ref NONE
-    fun run () =
-      outcome := SOME (Exn.capture
-                         (Portable.genwith_flag (acc', true) (fn () => ())) ())
-    val t = Thread.fork (run, [Thread.InterruptState state,
-                               Thread.EnableBroadcastInterrupt false])
-    val _ = wait_until (fn () => !restoring)
-    val _ = Thread.interrupt t
-    val _ = wait_until (fn () => not (Thread.isActive t))
+    val (flag, restoring, acc) = held_flag ()
+    val r = interrupt_when state (fn () => !restoring)
+              (Portable.genwith_flag (acc, true) (fn () => ()))
   in
-    case !outcome of
-        SOME r => (check_interrupt (name ^ ": interrupt lost") r;
-                   check_restored name [flag])
-      | NONE => die (name ^ ": restore cut short")
+    check_interrupt (name ^ ": interrupt lost") r; check_restored name [flag]
   end;
 
 val _ = caller_interrupt "AsynchOnce" Thread.InterruptAsynchOnce;
@@ -260,15 +249,18 @@ val _ = tprint "asynch caller: a second interrupt stops a swallowing body";
 val _ =
   let
     val r = ref 0
+    val entered = ref false
     val swallowed = ref false
     val outcome = ref NONE
     fun spin () = (sleep 0.001; spin ())
-    fun body () = ((spin () handle Interrupt => swallowed := true); spin ())
+    fun body () =
+      (((entered := true; spin ()) handle Interrupt => swallowed := true);
+       spin ())
     fun run () =
       outcome := SOME (Exn.capture (Portable.with_flag (r, 1) body) ())
     val t = Thread.fork (run, [Thread.InterruptState Thread.InterruptAsynch,
                                Thread.EnableBroadcastInterrupt false])
-    val _ = sleep 0.02
+    val _ = wait_until (fn () => !entered)
     val _ = Thread.interrupt t
     val _ = wait_until (fn () => !swallowed)
     val _ = sleep 0.02
@@ -291,10 +283,11 @@ val _ = tprint "a one-shot interrupt taken in the body stays spent";
 val _ =
   let
     val r = ref 0
+    val entered = ref false
     val taken = ref false
     val state = ref NONE
     fun spin () = (sleep 0.001; spin ())
-    fun body () = spin () handle Interrupt => taken := true
+    fun body () = (entered := true; spin ()) handle Interrupt => taken := true
     fun run () =
       (Portable.with_flag (r, 1) body ();
        state := SOME (Thread_Attributes.convert_attributes
@@ -302,7 +295,7 @@ val _ =
     val t = Thread.fork (run,
                          [Thread.InterruptState Thread.InterruptAsynchOnce,
                           Thread.EnableBroadcastInterrupt false])
-    val _ = sleep 0.02
+    val _ = wait_until (fn () => !entered)
     val _ = Thread.interrupt t
     val _ = wait_until (fn () => not (Thread.isActive t))
     fun synch (Thread.InterruptState Thread.InterruptSynch) = true
