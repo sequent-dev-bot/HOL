@@ -117,6 +117,9 @@ signature Refute_ModelFinder_HOL = sig
      (* the constants sent with no definition, specification or axiom
         (Refute_ModelFinder_Preproc) *)
      unsent_constants : term list ref,
+     (* the definitions' variables whose box misses values of the slot they
+        are bound at (Refute_ModelFinder_Preproc) *)
+     boxed_definition_variables : term list ref,
      choice_empty_cache : (term, bool) Redblackmap.dict ref,
      choice_predicate_attempts : int ref,
      prefix_origins : (string * hol_type) list ref,
