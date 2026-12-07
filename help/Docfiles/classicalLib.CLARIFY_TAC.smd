@@ -1,0 +1,59 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CLARIFY_TAC`
+
+``` hol4
+classicalLib.CLARIFY_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Repeatedly applies non-branching safe classical-reasoning steps.
+
+`CLARIFY_TAC thms` is [`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC)
+restricted to steps that do not split the goal: the built-in steps other
+than assumption modus ponens, safe rules with at most one premise, and
+two-premise safe rules one of whose new goals closes at once by assumption
+or contradiction. It uses matching only and need not solve the goal. In
+particular it can take apart an implication while leaving a conjunction
+in the conclusion intact.
+
+Rule markers in `thms` change the claset for this call only, and every
+other theorem is first inserted into the goal as an assumption; see
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails if the call leaves the goal unchanged, up to alpha conversion;
+inserting a theorem from `thms` counts as a change. Also fails if a marked
+rule is ill-formed or `thms` contains a marker the classical tactics do not
+accept.
+
+### Example
+
+Here clarification introduces the antecedent and then closes by assumption:
+
+``` hol4
+Theorem clarify_tac_example:
+  p ==> p
+Proof
+  classicalLib.CLARIFY_TAC []
+QED
+```
+
+By contrast, on the goal `p /\ q` with neither conjunct available,
+`CLARIFY_TAC []` fails rather than creating two subgoals; `SAFE_TAC []`
+performs that split.
+
+### See also
+
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.SAFE_STEP_TAC`](#classicalLib.SAFE_STEP_TAC),
+[`classicalLib.CLARIFY_STEP_TAC`](#classicalLib.CLARIFY_STEP_TAC),
+[`clasetLib`](#clasetLib),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.Intro`](#clasetLib.Intro),
+[`clasetLib.SElim`](#clasetLib.SElim),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`clasetLib.Del`](#clasetLib.Del)

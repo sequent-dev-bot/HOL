@@ -1,0 +1,36 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_BLAST_DEPTH_TAC`
+
+``` hol4
+tableauLib.CS_BLAST_DEPTH_TAC :
+  clasetLib.claset -> int -> tactic
+```
+
+------------------------------------------------------------------------
+
+Claset-explicit form of `BLAST_DEPTH_TAC`.
+
+`CS_BLAST_DEPTH_TAC cs n` runs the search of
+[`tableauLib.BLAST_DEPTH_TAC`](#tableauLib.BLAST_DEPTH_TAC) at bound `n`
+with the rules of `cs`, and takes no theorem list. The safe elimination
+rules the tableau needs to take apart a negated implication or a negated
+universal are added to `cs` for the search, so a caller supplies only its
+own rules.
+
+### Failure
+
+Fails unless a tableau proof found within bound `n` replays.
+
+### Example
+
+``` hol4
+val blast =
+  tableauLib.CS_BLAST_DEPTH_TAC (clasetLib.the_claset ()) 4;
+```
+
+### See also
+
+[`tableauLib.BLAST_TAC`](#tableauLib.BLAST_TAC),
+[`tableauLib.BLAST_DEPTH_TAC`](#tableauLib.BLAST_DEPTH_TAC),
+[`classicalLib.CS_DEPTH_SOLVE_TAC`](#classicalLib.CS_DEPTH_SOLVE_TAC),
+[`clasimpLib.AUTO_DEPTH_TAC`](#clasimpLib.AUTO_DEPTH_TAC)

@@ -1,0 +1,31 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `LIFT`
+
+``` hol4
+NTactical.LIFT : tactic -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Turns a tactic into a tactic with a sequence of results.
+
+`LIFT tac` applied to a goal returns the one result of `tac` on it, or
+no result if `tac` raises `HOL_ERR`. The tactic is applied only when
+the sequence is first examined.
+
+### Failure
+
+`LIFT tac` never fails. Exceptions other than `HOL_ERR` raised by
+`tac` propagate when the sequence is examined.
+
+### Example
+
+``` hol4
+val conj = NTactical.LIFT CONJ_TAC;
+```
+
+### See also
+
+[`NTactical`](#NTactical),
+[`NTactical.DETERM`](#NTactical.DETERM),
+[`aesopLib.augment_aesop`](#aesopLib.augment_aesop)

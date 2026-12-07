@@ -1,0 +1,31 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `ORDER_PROVE`
+
+``` hol4
+orderLib.ORDER_PROVE : term -> thm
+```
+
+------------------------------------------------------------------------
+
+Proves a proposition about an order by `ORDER_TAC`.
+
+`ORDER_PROVE tm` applies [`orderLib.ORDER_TAC`](#orderLib.ORDER_TAC) `[]`
+to the goal `([], tm)` and returns the theorem `|- tm`. The order axioms
+and the facts must therefore be antecedents of `tm`.
+
+### Failure
+
+Fails if `ORDER_TAC` cannot prove `tm`.
+
+### Example
+
+``` hol4
+val chain =
+  orderLib.ORDER_PROVE
+    ``!R a b c. transitive R ==> R a b ==> R b c ==> R a c``;
+```
+
+### See also
+
+[`orderLib.ORDER_TAC`](#orderLib.ORDER_TAC),
+[`orderLib.ORDER_CONV`](#orderLib.ORDER_CONV)

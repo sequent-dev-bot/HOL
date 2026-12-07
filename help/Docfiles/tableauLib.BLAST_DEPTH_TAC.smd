@@ -1,0 +1,52 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `BLAST_DEPTH_TAC`
+
+``` hol4
+tableauLib.BLAST_DEPTH_TAC : int -> thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by classical tableau search at one fixed resource bound.
+
+`BLAST_DEPTH_TAC n thms` makes one tableau search with resource bound `n`
+and replays a proof it finds through the kernel; a proof that does not
+replay makes the search backtrack. The bound is not a formula depth: safe
+inferences that instantiate nothing are free, while unsafe and
+instantiating inferences consume it according to the tableau's branching
+penalty. With a negative bound the search finds nothing. The tracing and
+the limitations of the search are as described for
+[`tableauLib.BLAST_TAC`](#tableauLib.BLAST_TAC).
+
+Rule markers in `thms` change the claset for this call only. The other
+theorems are facts: an implication is used as an unsafe destruction rule,
+any other fact is inserted as an assumption, and a fact with type variables
+the goal does not fix is also offered as a safe introduction rule (see
+[`clasetLib`](#clasetLib)).
+
+### Failure
+
+Fails unless a tableau proof found within bound `n` replays. Also fails if
+a marked rule is ill-formed or `thms` contains a marker the tableau tactics
+do not accept.
+
+### Example
+
+``` hol4
+Theorem blast_depth_tac_example:
+  (p \/ q) ==> (p ==> r) ==> (q ==> r) ==> r
+Proof
+  tableauLib.BLAST_DEPTH_TAC 2 []
+QED
+```
+
+### See also
+
+[`tableauLib.BLAST_TAC`](#tableauLib.BLAST_TAC),
+[`tableauLib.CS_BLAST_DEPTH_TAC`](#tableauLib.CS_BLAST_DEPTH_TAC),
+[`blastLib.BBLAST_TAC`](#blastLib.BBLAST_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC),
+[`HOLFlags.set_trace`](#HOLFlags.set_trace)

@@ -1,0 +1,56 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `add_rule`
+
+``` hol4
+clasetLib.add_rule :
+  clasetLib.rulespec -> string * thm -> clasetLib.claset ->
+  clasetLib.claset
+```
+
+------------------------------------------------------------------------
+
+Adds a named rule to a claset.
+
+`add_rule spec (name, th) cs` returns `cs` with `th` declared under
+`name` with the classification `spec`, a record
+`{kind, safe, prio}` of type `clasetRules.rulespec`. The `kind` is one of
+`clasetRules.Intro`, `Elim`, `Dest`, `Forward` and `Norm`, and `safe`
+says whether search may apply the rule without backtracking; see
+[`clasetLib`](#clasetLib) for what each classification means. For an
+unsafe introduction, elimination, destruction or forward rule, `prio` is
+the success percentage Aesop orders its search by, from 1 to 100, and
+`NONE` means 50; for a `Norm` rule it is the penalty, and `NONE` means 0.
+It is ignored on the other safe rules. The theorem is stored in a
+canonical form.
+
+If `name` is already used, or `th` duplicates a rule of the same kind and
+safety, a warning is printed and `cs` is returned unchanged. If `th` is
+already declared with another classification, a warning is printed and the
+rule is added.
+
+### Failure
+
+Fails if `th` cannot be put in the form its kind requires, for example an
+elimination, destruction or forward rule without a premise. The check is
+made when `add_rule` is applied to `spec` and `(name, th)`, before it is
+given a claset, so `augment_claset (add_rule spec (name, th))` fails at
+that call. `prio` is not
+checked here: Aesop rejects an unsafe percentage outside 1 to 100 when it
+uses the rule.
+
+### Example
+
+``` hol4
+val my_cs =
+  clasetLib.add_rule {kind = clasetRules.Dest, safe = false, prio = NONE}
+    ("my_dest", my_dest) (clasetLib.the_claset ());
+```
+
+### See also
+
+[`clasetLib.remove_rule`](#clasetLib.remove_rule),
+[`clasetLib.empty_cs`](#clasetLib.empty_cs),
+[`clasetLib.merge_cs`](#clasetLib.merge_cs),
+[`clasetLib.temp_add_rule`](#clasetLib.temp_add_rule),
+[`clasetLib.export_rule`](#clasetLib.export_rule),
+[`clasetLib`](#clasetLib)

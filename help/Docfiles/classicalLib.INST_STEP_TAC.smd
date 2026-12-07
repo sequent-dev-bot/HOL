@@ -1,0 +1,49 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `INST_STEP_TAC`
+
+``` hol4
+classicalLib.INST_STEP_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Performs one instantiating classical-reasoning step.
+
+`INST_STEP_TAC thms` tries, on the first goal, unifying assumption,
+unifying contradiction, the safe rules without premises and then the
+other safe rules, all applied by unification. Unlike
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC) it does not first
+saturate with safe steps, applies no wrappers and never uses unsafe rules.
+The step may solve the goal or leave goals.
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+Fails if no such step applies. Also fails if a marked rule is ill-formed or
+`thms` contains a marker the classical tactics do not accept.
+
+### Example
+
+A reflexivity rule in the safe zero-premise net closes this goal:
+
+``` hol4
+Theorem inst_step_tac_example:
+  a = a
+Proof
+  classicalLib.INST_STEP_TAC []
+QED
+```
+
+### See also
+
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC),
+[`classicalLib.SLOW_STEP_TAC`](#classicalLib.SLOW_STEP_TAC),
+[`classicalLib.SAFE_STEP_TAC`](#classicalLib.SAFE_STEP_TAC),
+[`classicalLib.CLARIFY_STEP_TAC`](#classicalLib.CLARIFY_STEP_TAC),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

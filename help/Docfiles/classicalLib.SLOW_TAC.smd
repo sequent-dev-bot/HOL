@@ -1,0 +1,46 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SLOW_TAC`
+
+``` hol4
+classicalLib.SLOW_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by depth-first classical search that also tries unsafe rules.
+
+`SLOW_TAC thms` is [`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC) with
+the step of [`classicalLib.SLOW_STEP_TAC`](#classicalLib.SLOW_STEP_TAC):
+unsafe-rule alternatives stay available after instantiating ones. This can
+find proofs that `FAST_TAC` misses, at the cost of a larger search.
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+Fails if the search finds no proof; it may diverge instead. A proof whose
+kernel replay fails is discarded and the search continues. Also fails if a
+marked rule is ill-formed or `thms` contains a marker the classical tactics
+do not accept.
+
+### Example
+
+``` hol4
+Theorem slow_tac_example:
+  (p ==> q) ==> (~q ==> ~p)
+Proof
+  classicalLib.SLOW_TAC []
+QED
+```
+
+### See also
+
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.SLOW_BEST_TAC`](#classicalLib.SLOW_BEST_TAC),
+[`classicalLib.SLOW_ASTAR_TAC`](#classicalLib.SLOW_ASTAR_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.SLOW_STEP_TAC`](#classicalLib.SLOW_STEP_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

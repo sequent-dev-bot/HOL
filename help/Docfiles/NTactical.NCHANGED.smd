@@ -1,0 +1,24 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `NCHANGED`
+
+``` hol4
+NTactical.NCHANGED : NTactical.ntactic -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Drops the results of a tactic that leave the goal unchanged.
+
+`NCHANGED ntac` applied to a goal returns the results of `ntac` in
+order, omitting each result that is a single goal equal to the input
+goal up to alpha conversion. It is the sequence form of `CHANGED_TAC`.
+
+### Failure
+
+Never fails; returns no result if every result of `ntac` leaves the
+goal unchanged.
+
+### See also
+
+[`NTactical`](#NTactical),
+[`Tactical.CHANGED_TAC`](#Tactical.CHANGED_TAC)

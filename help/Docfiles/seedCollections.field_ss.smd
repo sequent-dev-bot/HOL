@@ -1,0 +1,23 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `field_ss`
+
+``` hol4
+seedCollections.field_ss : unit -> simpLib.ssfrag
+```
+
+------------------------------------------------------------------------
+
+Returns the `field_simps` rewrites as a simpset fragment.
+
+`field_ss ()` is as [`algebra_ss`](#seedCollections.algebra_ss) for the
+theorems declared with the attribute `[field_simps]`: the `algebra_simps`
+rules together with division-eliminating rules for `real` and `rat`.
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`seedCollections.algebra_ss`](#seedCollections.algebra_ss),
+[`seedCollections.remove_field_simps`](#seedCollections.remove_field_simps)

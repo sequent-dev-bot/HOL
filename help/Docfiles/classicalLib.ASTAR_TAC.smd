@@ -1,0 +1,48 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `ASTAR_TAC`
+
+``` hol4
+classicalLib.ASTAR_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by A* classical search.
+
+`ASTAR_TAC thms` is [`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC) with
+states ordered by the cost
+
+``` text
+total goal size + 5 * search depth
+```
+
+where the search depth counts expansions from the initial goal.
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+As for `BEST_TAC`.
+
+### Example
+
+``` hol4
+Theorem astar_tac_example:
+  (p ==> q) /\ (q ==> r) ==> p ==> r
+Proof
+  classicalLib.ASTAR_TAC []
+QED
+```
+
+### See also
+
+[`classicalLib.SLOW_ASTAR_TAC`](#classicalLib.SLOW_ASTAR_TAC),
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC),
+[`classicalLib.FIRST_BEST_TAC`](#classicalLib.FIRST_BEST_TAC),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

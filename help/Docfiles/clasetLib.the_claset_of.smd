@@ -1,0 +1,22 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `the_claset_of`
+
+``` hol4
+clasetLib.the_claset_of : Context.t -> clasetLib.claset
+```
+
+------------------------------------------------------------------------
+
+Returns the claset of a given context.
+
+`the_claset_of ctxt` is [`clasetLib.the_claset`](#clasetLib.the_claset)
+for the context `ctxt`, such as the one a tactic is applied in;
+`the_claset ()` is `the_claset_of` the current context.
+
+### Failure
+
+As for [`clasetLib.the_claset`](#clasetLib.the_claset).
+
+### See also
+
+[`clasetLib.the_claset`](#clasetLib.the_claset)

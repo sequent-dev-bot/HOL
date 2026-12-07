@@ -1,0 +1,40 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `ORDER_ss`
+
+``` hol4
+orderLib.ORDER_ss : simpLib.ssfrag
+orderLib.ORDER_ss_budgeted :
+  searchBudget.budget -> simpLib.ssfrag
+```
+
+------------------------------------------------------------------------
+
+Provides the order decision procedure as a simplifier fragment.
+
+The fragment is named `"ORDER"` and contains the reducer `"ORDER_DP"`
+(`orderLib.ORDER_REDUCER`). It decides an atom
+about a relation that the simplifier context says is an order, wherever
+the traversal meets the atom, including the side conditions of
+conditional rewrites. `ORDER_ss_budgeted budget` charges its graph
+search to `budget`.
+
+### Failure
+
+The fragment construction does not fail. Applying the reducer of
+`ORDER_ss_budgeted budget` raises `searchBudget.LimitReached` when
+`budget` is exhausted.
+
+### Example
+
+``` hol4
+val order_ss = simpLib.++
+  (BasicProvers.srw_ss (), orderLib.ORDER_ss);
+```
+
+### See also
+
+[`linarithLib.LINARITH_ss`](#linarithLib.LINARITH_ss),
+[`orderLib.ORDER_ss_budgeted`](#orderLib.ORDER_ss_budgeted),
+[`orderLib.ORDER_TAC`](#orderLib.ORDER_TAC),
+[`orderLib.ORDER_CONV`](#orderLib.ORDER_CONV),
+[`searchBudget`](#searchBudget)

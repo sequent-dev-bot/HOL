@@ -1,0 +1,30 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `temp_add_rule`
+
+``` hol4
+clasetLib.temp_add_rule :
+  clasetLib.rulespec -> string * thm -> unit
+```
+
+------------------------------------------------------------------------
+
+Adds a rule to the global claset for the current session only.
+
+`temp_add_rule spec (name, th)` adds `th` to the global claset as
+[`clasetLib.add_rule`](#clasetLib.add_rule) does, under `name` exactly as
+written. Nothing is recorded in the current theory, so descendant theories
+do not see the rule. A rule attribute with the `local` modifier, as in
+`[intro,local]`, declares a theorem this way.
+
+### Failure
+
+Raises `HOL_ERR` if `th` is ill-formed for `spec`, as
+[`clasetLib.add_rule`](#clasetLib.add_rule) does, also when the global
+claset has not yet been used in the session.
+
+### See also
+
+[`clasetLib.export_rule`](#clasetLib.export_rule),
+[`clasetLib.temp_delrule`](#clasetLib.temp_delrule),
+[`clasetLib.augment_claset`](#clasetLib.augment_claset),
+[`clasetLib.add_rule`](#clasetLib.add_rule)

@@ -1,0 +1,47 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SAFE_STEP_TAC`
+
+``` hol4
+classicalLib.SAFE_STEP_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Performs one safe classical-reasoning step.
+
+`SAFE_STEP_TAC thms` applies the first applicable step of the safe cascade
+of [`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC) once, without
+repeating it. The step may solve the goal or leave one or more goals.
+
+Rule markers in `thms` change the claset for this call only, and every
+other theorem is first inserted into the goal as an assumption; see
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails if no safe step applies. Also fails if a marked rule is ill-formed or
+`thms` contains a marker the classical tactics do not accept.
+
+### Example
+
+On the goal `p ==> p`, one invocation performs implication introduction and
+leaves the goal `{p} ?- p`; a second safe step closes it. `SAFE_TAC []`
+performs both steps in one invocation.
+
+``` hol4
+classicalLib.SAFE_STEP_TAC []
+```
+
+### See also
+
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC),
+[`classicalLib.CLARIFY_STEP_TAC`](#classicalLib.CLARIFY_STEP_TAC),
+[`clasetLib`](#clasetLib),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.Intro`](#clasetLib.Intro),
+[`clasetLib.SElim`](#clasetLib.SElim),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`clasetLib.Del`](#clasetLib.Del)

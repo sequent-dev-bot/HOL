@@ -1,0 +1,32 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `with_claset`
+
+``` hol4
+clasetLib.with_claset : clasetLib.claset -> ('a -> 'b) -> 'a -> 'b
+```
+
+------------------------------------------------------------------------
+
+Evaluates a function with a given claset as the global claset.
+
+`with_claset cs f x` evaluates `f x` with the global claset replaced by
+`cs`, exactly as given, and restores the previous claset afterwards, also
+when `f x` raises an exception. The tactics that take a theorem list read
+the claset of the context they are applied in, so `f x` must run the
+whole proof, as `TAC_PROOF` or `prove` does: applying a tactic to a goal
+alone returns a function of the context that runs after the claset is
+restored.
+
+With [`clasetLib.remove_rule`](#clasetLib.remove_rule) it removes a rule
+derived from `TypeBase` for the duration of a proof, which
+[`clasetLib.delrule`](#clasetLib.delrule) refuses to do.
+
+### Failure
+
+Raises any exception `f x` raises.
+
+### See also
+
+[`clasetLib.the_claset`](#clasetLib.the_claset),
+[`clasetLib.remove_rule`](#clasetLib.remove_rule),
+[`clasetLib.augment_claset`](#clasetLib.augment_claset)

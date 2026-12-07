@@ -1,0 +1,42 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `delrule`
+
+``` hol4
+clasetLib.delrule : string -> unit
+```
+
+------------------------------------------------------------------------
+
+Removes a rule from the global claset, persistently.
+
+`delrule name` removes the declaration named `name` from the global claset
+and records the removal in the current theory, so that descendant theories
+inherit it; the theorem itself stays in the database. The name may be
+written `"Thy$Name"`, `"Thy.Name"` or as a bare name, which is taken in
+the current theory. The removal reaches declarations made by ancestor
+theories and by [`clasetLib.export_rule`](#clasetLib.export_rule) or a
+rule attribute.
+
+The rules derived from `TypeBase` (names beginning `__claset_tyinfo_`)
+always stay in the global claset: on such a name `delrule` prints a
+warning, changes nothing and records nothing. Remove one for a single call
+with [`clasetLib.Del`](#clasetLib.Del), or locally with
+[`clasetLib.remove_rule`](#clasetLib.remove_rule) and
+[`clasetLib.with_claset`](#clasetLib.with_claset).
+
+### Failure
+
+Never fails. Removing a name that no rule has changes nothing.
+
+### Example
+
+``` hol4
+val _ = clasetLib.delrule "myTheory.my_rule";
+```
+
+### See also
+
+[`clasetLib.temp_delrule`](#clasetLib.temp_delrule),
+[`clasetLib.export_rule`](#clasetLib.export_rule),
+[`clasetLib.Del`](#clasetLib.Del),
+[`clasetLib`](#clasetLib)

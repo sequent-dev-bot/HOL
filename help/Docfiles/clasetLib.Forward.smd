@@ -1,0 +1,39 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `Forward`
+
+``` hol4
+clasetLib.Forward : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as an unsafe Aesop forward rule for one tactic invocation.
+
+In the theorem list of an Aesop tactic, `Forward th` adds `th` to that
+call's claset as an unsafe forward rule with the default success
+percentage 50. Applying the rule discharges all its premises from
+assumptions, which are kept, and adds its conclusion as a new assumption.
+The persistent counterpart is the `[forward]` attribute, optionally with a
+success percentage as in `[forward=75]`. Attributes are described in
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Constructing `Forward th` does not validate the rule. A tactic that
+consumes the marker fails if `th` has no premise. The classical, tableau
+and clasimp tactics reject the marker.
+
+### Example
+
+``` hol4
+aesopLib.AESOP_TAC [clasetLib.Forward my_rule]
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.SForward`](#clasetLib.SForward),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`clasetLib.Norm`](#clasetLib.Norm),
+[`clasetLib.Del`](#clasetLib.Del),
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC)

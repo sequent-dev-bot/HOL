@@ -1,0 +1,36 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `tryIt`
+
+``` hol4
+tableauLib.tryIt : int -> thm list -> goal -> tableauLib.try_result
+```
+
+------------------------------------------------------------------------
+
+Runs one fixed-bound tableau search for debugging.
+
+`tryIt n thms goal` runs the search of
+[`tableauLib.BLAST_DEPTH_TAC`](#tableauLib.BLAST_DEPTH_TAC) without
+replaying its result. The returned record's `result` field holds the
+proof found, if any, as recorded by the search (its `script` field lists
+the steps); `fullTrace` holds the branches at each search step. `thms` is
+processed as by `BLAST_DEPTH_TAC`.
+
+### Failure
+
+Search exhaustion gives `result = NONE`. Fails if `thms` is rejected as by
+`BLAST_DEPTH_TAC`.
+
+### Example
+
+``` hol4
+val report = tableauLib.tryIt 2 [] ([], “p ==> p”);
+val visited = #fullTrace report;
+```
+
+### See also
+
+[`tableauLib.BLAST_TAC`](#tableauLib.BLAST_TAC),
+[`tableauLib.BLAST_DEPTH_TAC`](#tableauLib.BLAST_DEPTH_TAC),
+[`tableauLib.depth_limit`](#tableauLib.depth_limit),
+[`HOLFlags.set_trace`](#HOLFlags.set_trace)

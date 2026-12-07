@@ -1,0 +1,43 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `AESOP_SAFE_TAC`
+
+``` hol4
+aesopLib.AESOP_SAFE_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Normalises and safely saturates a goal, returning the remaining goals.
+
+`AESOP_SAFE_TAC thms` runs the normalisation and safe-rule phases of
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC) until no safe rule applies,
+and returns the goals that remain. It never applies unsafe rules.
+
+Rule markers in `thms`, including the Aesop-only `Norm`, `Forward` and
+`SForward`, change the claset for this call; `Simp th` and `Iff th` add a
+rewrite, or an `[iff]` declaration, for this call; simplifier controls are
+passed to the normalisation simplifier. See [`clasetLib`](#clasetLib).
+Every other theorem is inserted as an assumption.
+
+### Failure
+
+Fails if the call leaves the goal unchanged, or if the depth or
+normalisation limit is reached. Also fails if a marked rule is
+ill-formed.
+
+### Example
+
+``` hol4
+Theorem aesop_safe_tac_example:
+  p /\ q ==> p
+Proof
+  aesopLib.AESOP_SAFE_TAC []
+QED
+```
+
+### See also
+
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC),
+[`aesopLib.CS_AESOP_SAFE_TAC`](#aesopLib.CS_AESOP_SAFE_TAC),
+[`clasetLib`](#clasetLib),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC)

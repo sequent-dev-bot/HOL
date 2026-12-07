@@ -1,0 +1,51 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `LINARITH_ss`
+
+``` hol4
+linarithLib.LINARITH_ss : simpLib.ssfrag
+```
+
+------------------------------------------------------------------------
+
+Simpset fragment deciding linear-arithmetic atoms.
+
+`LINARITH_ss` is the fragment `"LINARITH"`, holding the reducer
+`"LINARITH_DP"`. The reducer rewrites an arithmetic relation to `T` or `F`
+when the search of [`linarithLib.LINARITH_PROVE`](#linarithLib.LINARITH_PROVE)
+proves it, or its negation, from the simplifier's context theorems and the
+[`[arith]`](#linarithData.arith) facts. Answers are cached against the
+context; [`clear_linarith_caches`](#linarithLib.clear_linarith_caches)
+empties the cache. The fragment is not part of `srw_ss ()`.
+
+### Failure
+
+Never fails. The reducer leaves a term unchanged when it is not an
+arithmetic relation or neither it nor its negation is proved.
+
+### Example
+
+``` hol4
+Theorem linarith_ss_example:
+  !x y z : num.
+    x <= y /\ y <= z ==>
+    (if x <= z then 10 else 20) = 10
+Proof
+  rpt strip_tac >>
+  simpLib.FULL_SIMP_TAC
+    (simpLib.++
+      (bossLib.srw_ss (), linarithLib.LINARITH_ss)) []
+QED
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithLib.linarith_solver`](#linarithLib.linarith_solver),
+[`linarithLib.LINARITH_ss_with`](#linarithLib.LINARITH_ss_with),
+[`linarithLib.LINARITH_ss_budgeted`](#linarithLib.LINARITH_ss_budgeted),
+[`orderLib.ORDER_ss`](#orderLib.ORDER_ss),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`simpLib.++`](#simpLib..KAL),
+[`simpLib.SSFRAG`](#simpLib.SSFRAG),
+[`linarithLib.CACHED_LINARITH`](#linarithLib.CACHED_LINARITH),
+[`linarithLib.clear_linarith_caches`](#linarithLib.clear_linarith_caches)

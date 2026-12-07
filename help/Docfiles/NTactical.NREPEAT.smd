@@ -1,0 +1,26 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `NREPEAT`
+
+``` hol4
+NTactical.NREPEAT : NTactical.ntactic -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Repeatedly applies the first result of a tactic.
+
+`NREPEAT ntac` is `LIFT (REPEAT (DETERM ntac))`: it applies the first
+result of `ntac` to the goal and then, in the same way, to each goal
+that result produces, until `ntac` has no result. It returns exactly one
+result; the other results of `ntac` are never tried.
+
+### Failure
+
+Never fails. Does not terminate if `ntac` always has a result.
+
+### See also
+
+[`NTactical`](#NTactical),
+[`NTactical.DETERM`](#NTactical.DETERM),
+[`NTactical.LIFT`](#NTactical.LIFT),
+[`Tactical.REPEAT`](#Tactical.REPEAT)

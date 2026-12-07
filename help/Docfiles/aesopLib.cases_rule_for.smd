@@ -1,0 +1,39 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `cases_rule_for`
+
+``` hol4
+aesopLib.cases_rule_for : hol_type -> aesopLib.rule
+```
+
+------------------------------------------------------------------------
+
+Builds an Aesop rule that does case analysis on a datatype.
+
+`cases_rule_for ty` is an unsafe Aesop rule, named `"cases "` followed
+by the printed `ty`, with success percentage 50. Applied to a goal, it
+picks a free variable of the goal whose type is an instance of `ty` and
+splits the goal by `STRUCT_CASES_TAC` with the case theorem
+(`TypeBase.nchotomy_of`) of that type. The rule does not apply to a goal
+that has no such variable, or where the split leaves the goal unchanged.
+Register it with
+[`aesopLib.augment_aesop_rule`](#aesopLib.augment_aesop_rule).
+
+### Failure
+
+Fails if `ty` has no case theorem in `TypeBase`.
+
+### Example
+
+``` hol4
+val _ =
+  aesopLib.augment_aesop_rule
+    (aesopLib.cases_rule_for ``:'a option``);
+```
+
+### See also
+
+[`aesopLib.augment_aesop_rule`](#aesopLib.augment_aesop_rule),
+[`aesopLib.augment_aesop`](#aesopLib.augment_aesop),
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC),
+[`TypeBase`](#TypeBase),
+[`Tactic.STRUCT_CASES_TAC`](#Tactic.STRUCT_CASES_TAC)

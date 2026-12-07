@@ -1,0 +1,13 @@
+INCLUDES = .. ../../../integer ../../../num/reduce/src \
+           ../../../real ../../../rational ../../../simp/src
+
+# The test suite lives in tests/, which includes this directory.
+all: $(DEFAULT_TARGETS)
+.PHONY: all
+
+intLinarith.uo realLinarith.uo ratLinarith.uo: linarithInstTheory.uo
+
+ifeq ($(KERNELID),otknl)
+all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+
+endif

@@ -1,0 +1,25 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `clasimp_ss_of`
+
+``` hol4
+clasimpLib.clasimp_ss_of : Context.t -> simpLib.simpset
+```
+
+------------------------------------------------------------------------
+
+Returns the simpset of the clasimp tactics in a given context.
+
+`clasimp_ss_of ctxt` is
+[`clasimpLib.clasimp_ss`](#clasimpLib.clasimp_ss) derived from the
+`srw_ss ()` and the `[arith]` facts of `ctxt` instead of the ambient
+context; `clasimp_ss ()` is `clasimp_ss_of` of the ambient context.
+The clasimp tactics use the simpset of the context they are applied in.
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`clasimpLib.clasimp_ss`](#clasimpLib.clasimp_ss),
+[`clasetLib.the_claset_of`](#clasetLib.the_claset_of)

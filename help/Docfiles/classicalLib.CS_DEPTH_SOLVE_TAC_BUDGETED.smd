@@ -1,0 +1,31 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_DEPTH_SOLVE_TAC_BUDGETED`
+
+``` hol4
+classicalLib.CS_DEPTH_SOLVE_TAC_BUDGETED :
+  searchBudget.budget -> {dup : bool} -> int ->
+  clasetLib.claset -> tactic
+```
+
+------------------------------------------------------------------------
+
+`CS_DEPTH_SOLVE_TAC` charging its search to a budget, as a tactic.
+
+`CS_DEPTH_SOLVE_TAC_BUDGETED budget {dup} n cs` runs the search of
+[`classicalLib.CS_DEPTH_SOLVE_TAC`](#classicalLib.CS_DEPTH_SOLVE_TAC)
+`{dup} n cs`, charging the work of its safe saturation and of its search
+to `budget`, and keeps the first result. Each application starts the
+search afresh; usage accumulates over every application that shares
+`budget`.
+
+### Failure
+
+Fails if the search finds no proof. Raises `searchBudget.LimitReached`
+when `budget` is exhausted.
+
+### See also
+
+[`classicalLib.CS_DEPTH_SOLVE_TAC`](#classicalLib.CS_DEPTH_SOLVE_TAC),
+[`NTactical.DETERM`](#NTactical.DETERM),
+[`searchBudget`](#searchBudget),
+[`searchBudget.LimitReached`](#searchBudget.LimitReached)

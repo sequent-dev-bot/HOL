@@ -1,0 +1,38 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `Norm`
+
+``` hol4
+clasetLib.Norm : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as an Aesop normalisation rule for one tactic invocation.
+
+In the theorem list of an Aesop tactic, `Norm th` adds `th` to that
+call's claset as a normalisation rule with penalty 0. In the normalisation
+phase of [`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC) the rule's conclusion
+is matched against the goal, and the goal is replaced by the rule's
+premises. The persistent counterpart is the
+`[norm]` attribute, which also takes a penalty, as in `[norm=~3]`.
+Attributes and penalties are described in [`clasetLib`](#clasetLib).
+
+### Failure
+
+Constructing `Norm th` does not validate the rule. The classical, tableau
+and clasimp tactics reject the marker.
+
+### Example
+
+``` hol4
+aesopLib.AESOP_TAC [clasetLib.Norm my_rule]
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.Forward`](#clasetLib.Forward),
+[`clasetLib.Simp`](#clasetLib.Simp),
+[`clasetLib.Del`](#clasetLib.Del),
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC),
+[`aesopLib.AESOP_SAFE_TAC`](#aesopLib.AESOP_SAFE_TAC)

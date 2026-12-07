@@ -1,0 +1,42 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `LINARITH_PROVE_BUDGETED_IN`
+
+``` hol4
+linarithLib.LINARITH_PROVE_BUDGETED_IN :
+  Context.t -> searchBudget.budget -> term -> linarithLib.budget_outcome
+```
+
+------------------------------------------------------------------------
+
+Runs `LINARITH_PROVE` in a given context, charging its work to a budget.
+
+`LINARITH_PROVE_BUDGETED_IN ctxt budget tm` runs the search of
+[`linarithLib.LINARITH_PROVE`](#linarithLib.LINARITH_PROVE) on `tm` with
+its work charged to `budget`. It reads the `[arith_split]` rules and the
+`"linarith.trace"` level from `ctxt` rather than from the ambient context.
+The outcome is a value of
+
+``` hol4
+datatype budget_outcome =
+    LinarithProved of thm
+  | LinarithExhausted
+  | LinarithLimitReached of
+      {kind : searchBudget.kind, usage : searchBudget.usage}
+```
+
+`LinarithProved th` carries `|- tm`; `LinarithExhausted` means the search
+found no proof; `LinarithLimitReached` reports the kind of work and the
+usage of the exhausted budget. After a limit the budget can be extended
+with `searchBudget.extend` and the call repeated.
+
+### Failure
+
+Does not fail when the search finds no proof or the budget is exhausted.
+A failure of replay itself, such as an instance whose rules do not apply,
+is raised as it is.
+
+### See also
+
+[`linarithLib.LINARITH_PROVE`](#linarithLib.LINARITH_PROVE),
+[`searchBudget`](#searchBudget),
+[`searchBudget.extend`](#searchBudget.extend)

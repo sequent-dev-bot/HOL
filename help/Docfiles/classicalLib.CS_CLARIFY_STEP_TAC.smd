@@ -1,0 +1,26 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_CLARIFY_STEP_TAC`
+
+``` hol4
+classicalLib.CS_CLARIFY_STEP_TAC :
+  clasetLib.claset -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Claset-explicit form of `CLARIFY_STEP_TAC`.
+
+`CS_CLARIFY_STEP_TAC cs` runs the steps of
+[`classicalLib.CLARIFY_STEP_TAC`](#classicalLib.CLARIFY_STEP_TAC) with the
+claset `cs`. It takes no theorem list, and returns every result as an
+`NTactical.ntactic`, where `CLARIFY_STEP_TAC` keeps only the first.
+
+### Failure
+
+Returns no result where `CLARIFY_STEP_TAC` would fail.
+
+### See also
+
+[`classicalLib.CLARIFY_STEP_TAC`](#classicalLib.CLARIFY_STEP_TAC),
+[`classicalLib.CS_CLARIFY_TAC`](#classicalLib.CS_CLARIFY_TAC),
+[`classicalLib.CS_SAFE_STEP_TAC`](#classicalLib.CS_SAFE_STEP_TAC)

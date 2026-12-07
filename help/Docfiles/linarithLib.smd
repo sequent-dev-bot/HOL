@@ -1,0 +1,75 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `linarithLib`
+
+``` hol4
+structure linarithLib
+```
+
+------------------------------------------------------------------------
+
+Linear arithmetic over registered carriers, with kernel-checked replay.
+
+The procedures refute the negated goal together with its hypotheses,
+treated as linear constraints (equalities, disequalities, strict and
+non-strict inequalities): an untrusted Fourier-Motzkin search finds a
+certificate, which the kernel replays. Multiplication by literals is
+linear; any other non-linear subterm is an atom.
+
+Each carrier type is supported by a registered instance
+([`linarithData.register_instance`](#linarithData.register_instance)).
+Loading `linarithLib` registers the natural-number instance. The
+structures `intLinarith`, `realLinarith` and `ratLinarith`, in
+`src/auto/linarith/instances` (add it to the load path), register the
+integer, real and rational instances when loaded. A problem mixing
+carriers needs the instances at both ends of each injection it uses.
+
+The entry points are the tactics
+[`LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`CFG_LINARITH_TAC`](#linarithLib.CFG_LINARITH_TAC) and
+[`SIMPLE_LINARITH_TAC`](#linarithLib.SIMPLE_LINARITH_TAC); the rule
+[`LINARITH_PROVE`](#linarithLib.LINARITH_PROVE) and the conversion
+[`LINARITH_CONV`](#linarithLib.LINARITH_CONV);
+[`CACHED_LINARITH`](#linarithLib.CACHED_LINARITH), the
+same decision against a list of context theorems, answered from a result
+cache; and, for the simplifier, the fragment
+[`LINARITH_ss`](#linarithLib.LINARITH_ss) and the unsafe solver
+[`linarith_solver`](#linarithLib.linarith_solver). Neither is in
+`srw_ss ()`; the clasimp and Aesop simpsets carry the solver. Extra facts
+and case-splitting rules are declared with the
+[`[arith]`](#linarithData.arith) and
+[`[arith_split]`](#linarithData.arith_split) attributes.
+
+The `"linarith.trace"` trace reports preprocessing, search and replay at
+levels 1 to 3.
+
+### Failure
+
+Each entry point fails under its own name when it finds no proof or no
+registered instance covers the problem. A failure of replay itself, such
+as an instance whose rules do not apply, is reported as it is rather than
+as a failure to find a proof.
+
+### Example
+
+``` hol4
+Theorem linarith_overview_example:
+  !x y z : num. x <= y /\ y < z ==> x < z
+Proof
+  rpt strip_tac >>
+  linarithLib.LINARITH_TAC []
+QED
+```
+
+### See also
+
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`linarithLib.SIMPLE_LINARITH_TAC`](#linarithLib.SIMPLE_LINARITH_TAC),
+[`linarithLib.CFG_LINARITH_TAC`](#linarithLib.CFG_LINARITH_TAC),
+[`linarithLib.LINARITH_PROVE`](#linarithLib.LINARITH_PROVE),
+[`linarithLib.LINARITH_CONV`](#linarithLib.LINARITH_CONV),
+[`linarithLib.LINARITH_ss`](#linarithLib.LINARITH_ss),
+[`linarithLib.linarith_solver`](#linarithLib.linarith_solver),
+[`linarithData.register_instance`](#linarithData.register_instance),
+[`linarithData.arith`](#linarithData.arith),
+[`linarithData.arith_split`](#linarithData.arith_split),
+[`HOLFlags.set_trace`](#HOLFlags.set_trace)

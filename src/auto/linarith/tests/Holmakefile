@@ -1,0 +1,23 @@
+# The linarith test suite and its test-only modules.  Nothing here is
+# linked into sigobj.  INCLUDES reaches the library, never the other way
+# round: Holmake rejects a parent that depends on its own subdirectory.
+HOLHEAP = $(HOLDIR)/bin/hol.state0
+INCLUDES = .. $(HOLDIR)/src/auto/rules $(HOLDIR)/src/simp/src \
+           $(HOLDIR)/src/auto/order $(HOLDIR)/src/metis
+
+all: $(DEFAULT_TARGETS) selftest.exe
+.PHONY: all
+
+selftest.uo: ../linarithLib.uo linarithCorpus.uo
+
+selftest.exe: selftest.uo
+	$(HOLMOSMLC) -o $@ $<
+
+ifdef HOLSELFTESTLEVEL
+all: linarith-selftest.log
+
+linarith-selftest.log: selftest.exe
+	$(tee ./selftest.exe 2>&1,$@)
+endif
+
+EXTRA_CLEANS = selftest.exe linarith-selftest.log

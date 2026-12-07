@@ -1,0 +1,34 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_SLOWSIMP_TAC`
+
+``` hol4
+clasimpLib.CS_SLOWSIMP_TAC :
+  clasetLib.claset -> simpLib.simpset -> tactic
+```
+
+------------------------------------------------------------------------
+
+Claset- and simpset-explicit form of `SLOWSIMP_TAC`.
+
+`CS_SLOWSIMP_TAC cs ss` runs the pipeline of
+[`clasimpLib.SLOWSIMP_TAC`](#clasimpLib.SLOWSIMP_TAC) with the claset `cs`
+and the simpset `ss` in place of the context's claset and clasimpset. It
+takes no theorem list.
+
+### Failure
+
+As for `SLOWSIMP_TAC`.
+
+### Example
+
+``` hol4
+val slowsimp =
+  clasimpLib.CS_SLOWSIMP_TAC
+    (clasetLib.the_claset ()) (clasimpLib.clasimp_ss ());
+```
+
+### See also
+
+[`clasimpLib.SLOWSIMP_TAC`](#clasimpLib.SLOWSIMP_TAC),
+[`clasimpLib.add_simp_wrapper`](#clasimpLib.add_simp_wrapper),
+[`classicalLib.CS_SLOW_TAC`](#classicalLib.CS_SLOW_TAC)

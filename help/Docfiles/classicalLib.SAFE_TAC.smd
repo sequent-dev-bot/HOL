@@ -1,0 +1,62 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SAFE_TAC`
+
+``` hol4
+classicalLib.SAFE_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Repeatedly applies safe classical-reasoning steps to all goals.
+
+`SAFE_TAC thms` saturates the goal with the safe steps of the context's
+claset, using matching only, so goal variables are never instantiated.
+The steps are the built-in assumption, contradiction, assumption modus
+ponens, implication and universal introduction, and hypothesis
+substitution steps, the claset's safe introduction, elimination and
+destruction rules, and its safe wrappers. After each step the goals are
+rescanned from the left. The tactic need not solve the goal.
+
+Rule markers in `thms` change the claset for this call only, and every
+other theorem is first inserted into the goal as an assumption; see
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails if the call leaves the goal unchanged, up to alpha conversion;
+inserting a theorem from `thms` counts as a change. Use
+`TRY (SAFE_TAC thms)` where no change should be accepted. Also fails if a
+marked rule is ill-formed or `thms` contains a marker the classical tactics
+do not accept.
+
+### Example
+
+The seed rule set proves this propositional theorem without extra rules:
+
+``` hol4
+Theorem safe_tac_example:
+  p /\ q ==> q /\ p
+Proof
+  classicalLib.SAFE_TAC []
+QED
+```
+
+A rule named `my_intro_rule` can be made safe for just one call:
+
+``` hol4
+classicalLib.SAFE_TAC [clasetLib.SIntro my_intro_rule]
+```
+
+### See also
+
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC),
+[`classicalLib.SAFE_STEP_TAC`](#classicalLib.SAFE_STEP_TAC),
+[`classicalLib.CLARIFY_STEP_TAC`](#classicalLib.CLARIFY_STEP_TAC),
+[`clasetLib`](#clasetLib),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.Intro`](#clasetLib.Intro),
+[`clasetLib.SElim`](#clasetLib.SElim),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`clasetLib.Del`](#clasetLib.Del)

@@ -1,0 +1,14 @@
+HOLHEAP = $(HOLDIR)/bin/hol.state0
+INCLUDES = $(HOLDIR)/src/auto/rules \
+           $(HOLDIR)/src/auto/classical \
+           $(HOLDIR)/src/auto/blast \
+           $(HOLDIR)/src/auto/linarith \
+           $(HOLDIR)/src/auto/order \
+           $(HOLDIR)/src/simp/src \
+           $(HOLDIR)/src/metis
+
+# The test suite lives in tests/, which includes this directory.
+all: $(DEFAULT_TARGETS)
+.PHONY: all
+
+clasimpLib.uo: forceScheduler.uo

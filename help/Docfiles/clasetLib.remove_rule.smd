@@ -1,0 +1,35 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `remove_rule`
+
+``` hol4
+clasetLib.remove_rule : string -> clasetLib.claset -> clasetLib.claset
+```
+
+------------------------------------------------------------------------
+
+Removes a named rule from a claset.
+
+`remove_rule name cs` returns `cs` without the declaration named `name`.
+The name is not normalised: a stored rule is named `"Thy$Name"`. A rule
+derived from `TypeBase` (named `__claset_tyinfo_...`) is removed as well,
+but only from the claset returned; to use the result in place of the
+global claset, run the proof under
+[`clasetLib.with_claset`](#clasetLib.with_claset).
+
+### Failure
+
+Never fails. If no rule is named `name`, `cs` is returned unchanged.
+
+### Example
+
+``` hol4
+val my_cs =
+  clasetLib.remove_rule "bool$AND_INTRO_THM" (clasetLib.the_claset ());
+```
+
+### See also
+
+[`clasetLib.add_rule`](#clasetLib.add_rule),
+[`clasetLib.with_claset`](#clasetLib.with_claset),
+[`clasetLib.delrule`](#clasetLib.delrule),
+[`clasetLib.Del`](#clasetLib.Del)

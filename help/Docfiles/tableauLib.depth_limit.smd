@@ -1,0 +1,34 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `depth_limit`
+
+``` hol4
+tableauLib.depth_limit : int ref
+```
+
+------------------------------------------------------------------------
+
+The largest tableau resource bound `BLAST_TAC` tries.
+
+The initial value is 20. `BLAST_TAC` reads the reference when it is
+applied and searches the bounds from 0 up to its value; with a negative
+value it fails without searching. `BLAST_DEPTH_TAC`, `CS_BLAST_DEPTH_TAC`
+and `tryIt` take an explicit bound instead.
+
+### Failure
+
+Never fails.
+
+### Example
+
+``` hol4
+val old_limit = !tableauLib.depth_limit;
+val _ = tableauLib.depth_limit := 12;
+```
+
+Clients that change this global reference should normally restore it.
+
+### See also
+
+[`tableauLib.BLAST_TAC`](#tableauLib.BLAST_TAC),
+[`tableauLib.BLAST_DEPTH_TAC`](#tableauLib.BLAST_DEPTH_TAC),
+[`tableauLib.tryIt`](#tableauLib.tryIt)

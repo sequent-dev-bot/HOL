@@ -1,0 +1,45 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `augment_claset`
+
+``` hol4
+clasetLib.augment_claset :
+  (clasetLib.claset -> clasetLib.claset) -> unit
+```
+
+------------------------------------------------------------------------
+
+Applies a function to the global claset for the current session.
+
+`augment_claset f` replaces the global claset `cs` by `f cs`. Nothing is
+recorded in the current theory, so descendant theories are unaffected.
+Wrappers are closures and are never stored in a theory; a library installs
+its wrappers this way when it is loaded. If the global claset has not yet
+been used in the session, `f` is applied when it is first used.
+
+The rules derived from `TypeBase` are not protected: a removal of one of
+them by `f` is undone when the claset is next brought up to date with
+`TypeBase`, and has no effect if made before the claset is first used. Use
+[`clasetLib.Del`](#clasetLib.Del), or
+[`clasetLib.remove_rule`](#clasetLib.remove_rule) with
+[`clasetLib.with_claset`](#clasetLib.with_claset), instead.
+
+### Failure
+
+Raises any exception `f` raises when it is applied at the call. When `f`
+is applied at the first use of the claset and raises, a warning reports
+the exception and the update is dropped.
+
+### Example
+
+``` hol4
+val _ = clasetLib.augment_claset
+          (clasetLib.add_safe_wrapper ("my_wrapper", my_wrapper));
+```
+
+### See also
+
+[`clasetLib.temp_add_rule`](#clasetLib.temp_add_rule),
+[`clasetLib.add_safe_wrapper`](#clasetLib.add_safe_wrapper),
+[`clasetLib.add_unsafe_wrapper`](#clasetLib.add_unsafe_wrapper),
+[`clasetLib.the_claset`](#clasetLib.the_claset),
+[`clasetLib.with_claset`](#clasetLib.with_claset)

@@ -1,0 +1,54 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `ORDER_TAC`
+
+``` hol4
+orderLib.ORDER_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Proves a goal about a relation that the assumptions say is an order.
+
+`ORDER_TAC thms` strips the goal's leading universal quantifiers, then
+moves the antecedents of its implications into the assumptions with
+`STRIP_ASSUME_TAC`. The assumptions and `thms` then supply both the order
+axioms and the facts to chain. A relation qualifies when they state that
+it is `transitive`, alone or with `reflexive`, `antisymmetric` and
+`total`, directly or through one of the named orders of `relationTheory`
+(`PreOrder`, `Order`, `WeakOrder`, `StrongOrder`, `LinearOrder`,
+`StrongLinearOrder`, `WeakLinearOrder`); a strict order is read as the
+strict part of its reflexive closure. A conclusion that is a literal of
+such a relation (`R x y`, `STRORD R x y`, an equation or a disequation) is
+proved by chaining the facts; any other conclusion is proved by refuting
+its negation together with the facts.
+
+A theorem in `thms` with free variables that the goal does not fix is also
+instantiated at the relation applications of the goal and of the other
+theorems; the variables it shares with the goal and those of its
+hypotheses stay fixed. A theorem's hypotheses reach the result when the
+proof uses it.
+
+`ORDER_TAC` either proves the goal, leaving no subgoals, or fails. A
+search without a budget relates at most `orderSolve.node_limit`
+(initially 50) distinct terms.
+
+### Failure
+
+Fails if no order in the assumptions and `thms` decides the goal.
+
+### Example
+
+``` hol4
+Theorem order_tac_example:
+  !R a b c. transitive R ==> R a b ==> R b c ==> R a c
+Proof
+  orderLib.ORDER_TAC []
+QED
+```
+
+### See also
+
+[`orderLib.ORDER_PROVE`](#orderLib.ORDER_PROVE),
+[`orderLib.ORDER_CONV`](#orderLib.ORDER_CONV),
+[`orderLib.ORDER_ss`](#orderLib.ORDER_ss),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC)

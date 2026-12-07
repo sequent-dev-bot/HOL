@@ -1,0 +1,59 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `[arith_split]`
+
+``` hol4
+Theorem theorem_name[arith_split]:
+  split_rule
+```
+
+------------------------------------------------------------------------
+
+Declares a case-splitting rule for linear arithmetic.
+
+A theorem declared with the attribute `[arith_split]` must be a splitting
+rule in P-form, `!P ... . P (f x1 ... xn) <=> cases`. The rule is used by
+[`LINARITH_TAC`](#linarithLib.LINARITH_TAC) and
+[`CFG_LINARITH_TAC`](#linarithLib.CFG_LINARITH_TAC) to split goals
+containing `f`; the other linarith procedures do not split. The
+declaration is persistent and inherited by descendant theories. The set
+is initially empty and independent of the simplifier's `[split]` set; a
+rule for a single call is given as `simpLib.Split th`.
+[`remove_arith_split`](#linarithData.remove_arith) removes a declaration.
+
+### Failure
+
+Fails if the theorem is not in P-form. The attribute takes no
+arguments.
+
+### Example
+
+``` hol4
+Definition choose_num_def:
+  choose_num b (x : num) y = if b then x else y
+End
+
+Theorem choose_num_split[arith_split]:
+  !P b x y.
+    P (choose_num b x y) <=>
+    (b ==> P x) /\ (~b ==> P y)
+Proof
+  rw [choose_num_def]
+QED
+
+Theorem arith_split_attribute_example:
+  !b x y z.
+    x <= z /\ y <= z ==> choose_num b x y <= z
+Proof
+  rpt strip_tac >>
+  linarithLib.LINARITH_TAC []
+QED
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`linarithLib.CFG_LINARITH_TAC`](#linarithLib.CFG_LINARITH_TAC),
+[`linarithData.arith`](#linarithData.arith),
+[`linarithData.remove_arith`](#linarithData.remove_arith),
+[`splitLib.SPLIT_TAC`](#splitLib.SPLIT_TAC)

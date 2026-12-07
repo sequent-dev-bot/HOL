@@ -1,0 +1,41 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `FORCE_TAC_BUDGETED`
+
+``` hol4
+clasimpLib.FORCE_TAC_BUDGETED :
+  searchBudget.budget -> thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+`FORCE_TAC` charging its work to a given budget.
+
+`FORCE_TAC_BUDGETED budget thms` is
+[`clasimpLib.FORCE_TAC`](#clasimpLib.FORCE_TAC) `thms` with the
+work of the whole call, simplification and search, charged to `budget`
+instead of to a fresh budget of fixed size for each call; usage
+accumulates over every call that shares `budget`. The turns of the searches are
+still set by [`clasimpLib.force_schedule`](#clasimpLib.force_schedule).
+
+### Failure
+
+Raises `searchBudget.LimitReached` when `budget` is exhausted.
+Otherwise as for `FORCE_TAC`.
+
+### Example
+
+``` hol4
+val force =
+  clasimpLib.FORCE_TAC_BUDGETED
+    (searchBudget.create
+       {candidates = SOME 1000, applications = SOME 100,
+        normalization = NONE}) [];
+```
+
+### See also
+
+[`clasimpLib.FORCE_TAC`](#clasimpLib.FORCE_TAC),
+[`clasimpLib.CLARSIMP_TAC_BUDGETED`](#clasimpLib.CLARSIMP_TAC_BUDGETED),
+[`searchBudget`](#searchBudget),
+[`searchBudget.create`](#searchBudget.create),
+[`searchBudget.LimitReached`](#searchBudget.LimitReached)

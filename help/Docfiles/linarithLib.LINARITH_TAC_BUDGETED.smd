@@ -1,0 +1,27 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `LINARITH_TAC_BUDGETED`
+
+``` hol4
+linarithLib.LINARITH_TAC_BUDGETED :
+  searchBudget.budget -> thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Runs `LINARITH_TAC` charging its work to a budget.
+
+`LINARITH_TAC_BUDGETED budget thms` is
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC) with its fact
+insertion, search and replay charged to `budget`.
+
+### Failure
+
+As for `LINARITH_TAC`. Raises `searchBudget.LimitReached` when `budget` is
+exhausted; the budget can then be extended with `searchBudget.extend` and
+the tactic applied again.
+
+### See also
+
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`searchBudget`](#searchBudget),
+[`searchBudget.LimitReached`](#searchBudget.LimitReached)

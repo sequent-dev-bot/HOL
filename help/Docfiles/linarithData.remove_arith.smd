@@ -1,0 +1,62 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `remove_arith`, `remove_arith_split`
+
+``` hol4
+linarithData.remove_arith : string -> unit
+linarithData.remove_arith_split : string -> unit
+```
+
+------------------------------------------------------------------------
+
+Removes a declaration from the `[arith]` or `[arith_split]` set.
+
+`remove_arith name` removes the `[arith]` declaration `name` from the
+current theory onwards, persistently: descendant theories inherit the
+removal. `remove_arith_split` does the same for `[arith_split]`. The name
+may be bare (resolved in the current theory), `Thy.name` or `Thy$name`.
+Removing a name that is not declared does nothing. The splitting rules
+supplied by registered instances are not in the `[arith_split]` set and
+cannot be removed.
+
+### Failure
+
+Fails if `name` contains more than one `.` and no `$`.
+
+### Example
+
+The following declarations are removed from their separate sets in the
+current theory.
+
+``` hol4
+Theorem temporary_arith_fact[arith]:
+  (0 : num) <= 1
+Proof
+  simp []
+QED
+
+Theorem temporary_arith_split[arith_split]:
+  !P b x y.
+    P (if b then (x : num) else y) <=>
+    (b ==> P x) /\ (~b ==> P y)
+Proof
+  rw []
+QED
+
+val linarith_doc_theory = Theory.current_theory ();
+
+val _ =
+  linarithData.remove_arith
+    (linarith_doc_theory ^ ".temporary_arith_fact");
+
+val _ =
+  linarithData.remove_arith_split
+    (linarith_doc_theory ^ ".temporary_arith_split");
+```
+
+### See also
+
+[`linarithData.arith`](#linarithData.arith),
+[`linarithData.arith_split`](#linarithData.arith_split),
+[`linarithData.register_instance`](#linarithData.register_instance),
+[`linarithLib`](#linarithLib),
+[`linarithData.remove_arith_split`](#linarithData.remove_arith_split)

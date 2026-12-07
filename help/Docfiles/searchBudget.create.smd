@@ -1,0 +1,33 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `create`
+
+``` hol4
+searchBudget.create : searchBudget.limits -> searchBudget.budget
+```
+
+------------------------------------------------------------------------
+
+Creates a work budget with the given limits.
+
+`create {candidates, applications, normalization}` returns a fresh budget
+with nothing charged. Each limit is `NONE` for unbounded or `SOME n` to
+admit `n` units of that kind of work; see [`searchBudget`](#searchBudget).
+
+### Failure
+
+Fails if a limit is negative.
+
+### Example
+
+``` hol4
+val budget =
+  searchBudget.create
+    {candidates = SOME 10000, applications = SOME 1000,
+     normalization = NONE};
+```
+
+### See also
+
+[`searchBudget`](#searchBudget),
+[`searchBudget.unbounded`](#searchBudget.unbounded),
+[`searchBudget.extend`](#searchBudget.extend)

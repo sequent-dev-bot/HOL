@@ -1,0 +1,24 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `NTRY`
+
+``` hol4
+NTactical.NTRY : NTactical.ntactic -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Leaves the goal unchanged where a tactic has no result.
+
+`NTRY ntac` applied to a goal returns the results of `ntac` if there
+is at least one, and otherwise the goal itself as the one result. It is
+the sequence form of `TRY`.
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`NTactical`](#NTactical),
+[`NTactical.NORELSE`](#NTactical.NORELSE),
+[`Tactical.TRY`](#Tactical.TRY)

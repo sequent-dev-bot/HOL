@@ -1,0 +1,24 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `ORDER_CONV`
+
+``` hol4
+orderLib.ORDER_CONV : conv
+```
+
+------------------------------------------------------------------------
+
+Proves a proposition about an order equal to `T`.
+
+`ORDER_CONV tm` returns `|- tm = T`, proving `tm` with
+[`orderLib.ORDER_PROVE`](#orderLib.ORDER_PROVE). It never returns
+`|- tm = F`.
+
+### Failure
+
+Fails if `ORDER_PROVE tm` fails.
+
+### See also
+
+[`orderLib.ORDER_PROVE`](#orderLib.ORDER_PROVE),
+[`orderLib.ORDER_TAC`](#orderLib.ORDER_TAC),
+[`orderLib.ORDER_ss`](#orderLib.ORDER_ss)

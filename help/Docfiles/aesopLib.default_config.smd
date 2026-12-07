@@ -1,0 +1,39 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `default_config`
+
+``` hol4
+aesopLib.default_config : aesopLib.aesop_config
+```
+
+------------------------------------------------------------------------
+
+The search limits of the Aesop tactics.
+
+The type is `aesop_config = {max_rapps : int, max_depth : int}`.
+`max_rapps` bounds the number of rule applications in the whole search
+tree; an unsafe rule whose alternatives would exceed it is skipped.
+`max_depth` bounds the depth of a goal in the tree and the number of
+normalisation iterations on one goal. `default_config` is
+`{max_rapps = 200, max_depth = 30}`; `AESOP_TAC` and `AESOP_SAFE_TAC`
+use it, and `CS_AESOP_TAC` and `CS_AESOP_SAFE_TAC` take a configuration
+as an argument.
+
+### Failure
+
+Not applicable. A search given a configuration with a negative limit
+fails.
+
+### Example
+
+``` hol4
+val aesop =
+  aesopLib.CS_AESOP_TAC
+    {max_rapps = 1000, max_depth = #max_depth aesopLib.default_config}
+    (clasetLib.the_claset ()) (aesopData.aesop_ss ());
+```
+
+### See also
+
+[`aesopLib.CS_AESOP_TAC`](#aesopLib.CS_AESOP_TAC),
+[`aesopLib.CS_AESOP_SAFE_TAC`](#aesopLib.CS_AESOP_SAFE_TAC),
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC)

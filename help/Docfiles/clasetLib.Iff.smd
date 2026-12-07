@@ -1,0 +1,34 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `Iff`
+
+``` hol4
+clasetLib.Iff : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as an `[iff]` declaration for one tactic invocation.
+
+In the theorem list of a clasimp or Aesop tactic, `Iff th` adds the
+rewrite and the classical rules that the `[iff]` attribute would derive
+from `th` (see [`clasimpLib.iff`](#clasimpLib.iff)) to that call's simpset
+and claset. The theorem is not inserted as an assumption.
+
+### Failure
+
+Constructing `Iff th` does not validate the declaration. A consuming tactic
+fails if `th` cannot be converted to a rewrite or to the derived rules.
+Classical and tableau tactics, which have no simpset, reject the marker.
+
+### Example
+
+``` hol4
+clasimpLib.AUTO_TAC [clasetLib.Iff my_equivalence]
+```
+
+### See also
+
+[`clasimpLib.iff`](#clasimpLib.iff),
+[`clasetLib.Simp`](#clasetLib.Simp),
+[`clasetLib`](#clasetLib),
+[`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC)

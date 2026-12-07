@@ -1,0 +1,76 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `searchBudget`
+
+``` hol4
+structure searchBudget
+```
+
+------------------------------------------------------------------------
+
+Work budgets for the automation tactics of `src/auto`.
+
+A budget meters the operational work of one automation invocation. Work
+comes in three kinds:
+
+``` hol4
+datatype kind = Candidate | Application | Normalization
+```
+
+`Candidate` counts things examined (rules, facts, search alternatives),
+`Application` counts committed steps, and `Normalization` counts
+rewriting, conversion and kernel replay. A budget has a limit for each
+kind and counts the units charged so far:
+
+``` hol4
+type limits =
+  {candidates : int option,
+   applications : int option,
+   normalization : int option}
+type usage =
+  {candidates : int, applications : int, normalization : int}
+```
+
+A limit `NONE` is unbounded; `SOME n` admits `n` units, so `SOME 0` admits
+none. Each unit is charged before the work it admits, and a charge beyond
+the limit raises [`LimitReached`](#searchBudget.LimitReached). A budget is
+mutable: usage accumulates across every consumer it is passed to and is
+never reset.
+
+Budgets are created with [`create`](#searchBudget.create) or
+[`unbounded`](#searchBudget.unbounded), read with
+[`usage`](#searchBudget.usage) and enlarged with
+[`extend`](#searchBudget.extend). They are passed to the `_BUDGETED`
+variants of the tactics, such as
+[`linarithLib.LINARITH_TAC_BUDGETED`](#linarithLib.LINARITH_TAC_BUDGETED),
+[`clasimpLib.FORCE_TAC_BUDGETED`](#clasimpLib.FORCE_TAC_BUDGETED),
+[`clasimpLib.CLARSIMP_TAC_BUDGETED`](#clasimpLib.CLARSIMP_TAC_BUDGETED)
+and
+[`classicalLib.CS_DEPTH_SOLVE_TAC_BUDGETED`](#classicalLib.CS_DEPTH_SOLVE_TAC_BUDGETED),
+and to the budgeted simplifier fragments
+[`linarithLib.LINARITH_ss_budgeted`](#linarithLib.LINARITH_ss_budgeted)
+and [`orderLib.ORDER_ss_budgeted`](#orderLib.ORDER_ss_budgeted). The
+budget is not a depth bound: depth arguments such as that of
+`tableauLib.BLAST_DEPTH_TAC` are separate.
+
+### Failure
+
+`create` and `extend` reject negative limits and allocations.
+
+### Example
+
+``` hol4
+val budget =
+  searchBudget.create
+    {candidates = NONE, applications = NONE,
+     normalization = SOME 100000};
+
+val tactic = linarithLib.LINARITH_TAC_BUDGETED budget [];
+```
+
+### See also
+
+[`searchBudget.create`](#searchBudget.create),
+[`searchBudget.unbounded`](#searchBudget.unbounded),
+[`searchBudget.usage`](#searchBudget.usage),
+[`searchBudget.extend`](#searchBudget.extend),
+[`searchBudget.LimitReached`](#searchBudget.LimitReached)

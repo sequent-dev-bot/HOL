@@ -1,0 +1,25 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `default_config`
+
+``` hol4
+linarithLib.default_config : linarithLib.linarith_config
+```
+
+------------------------------------------------------------------------
+
+The default limits of the linear-arithmetic search.
+
+`default_config` is `{neq_limit = 9, split_limit = 9}`. The fields are
+described under
+[`linarithLib.CFG_LINARITH_TAC`](#linarithLib.CFG_LINARITH_TAC).
+`LINARITH_TAC` is `CFG_LINARITH_TAC default_config`, and every other entry
+point of `linarithLib` searches with these limits.
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`linarithLib.CFG_LINARITH_TAC`](#linarithLib.CFG_LINARITH_TAC),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC)

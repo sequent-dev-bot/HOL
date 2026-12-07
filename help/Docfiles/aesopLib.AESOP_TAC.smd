@@ -1,0 +1,64 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `AESOP_TAC`
+
+``` hol4
+aesopLib.AESOP_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by normalisation, safe reasoning and best-first search.
+
+`AESOP_TAC thms` searches with the claset and the Aesop simpset
+([`aesopData.aesop_ss`](#aesopData.aesop_ss)) of the context the tactic is
+applied in, so a tactic value bound before a declaration still sees it.
+Each goal is normalised (by the built-in introduction of implications and
+universals, hypothesis substitution and simplification, together with the
+claset's normalisation rules), then the safe rules are applied without
+backtracking, and the unsafe rules are explored best-first in order of
+their success percentages. Goals that share a metavariable are kept
+together, and a successful proof is replayed through the kernel. The
+default limits are 200 rule applications and depth 30
+([`aesopLib.default_config`](#aesopLib.default_config)).
+
+Rule markers in `thms`, including the Aesop-only `Norm`, `Forward` and
+`SForward`, change the claset for this call; `Simp th` and `Iff th` add a
+rewrite, or an `[iff]` declaration, for this call; simplifier controls are
+passed to the normalisation simplifier. See [`clasetLib`](#clasetLib). The
+other theorems are facts: an implication is used as an unsafe destruction
+rule, any other fact is inserted as an assumption, and the equational facts
+are also given to the normalisation simplifier.
+
+### Failure
+
+Fails unless the search closes the goal, in particular when a limit is
+reached. Also fails if a marked rule is ill-formed. With the `"aesop.trace"`
+trace at level 1 or more, a failure reports the goals left by safe
+saturation.
+
+### Comments
+
+The search follows Limperg and From, *Aesop: White-Box Best-First Proof
+Search for Lean* (CPP 2023), except that tactic rules cannot bind
+metavariables, there is no induction, there are no named rule sets (the
+claset is the only one), and metavariables that are dropped are
+instantiated to `ARB`.
+
+### Example
+
+``` hol4
+Theorem aesop_tac_example:
+  (p ==> q) ==> p ==> q
+Proof
+  aesopLib.AESOP_TAC []
+QED
+```
+
+### See also
+
+[`aesopLib.AESOP_SAFE_TAC`](#aesopLib.AESOP_SAFE_TAC),
+[`aesopLib.CS_AESOP_TAC`](#aesopLib.CS_AESOP_TAC),
+[`aesopLib.augment_aesop`](#aesopLib.augment_aesop),
+[`aesopLib.augment_aesop_rule`](#aesopLib.augment_aesop_rule),
+[`clasetLib`](#clasetLib),
+[`clasimpLib.FORCE_TAC`](#clasimpLib.FORCE_TAC)

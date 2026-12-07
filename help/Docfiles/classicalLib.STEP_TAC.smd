@@ -1,0 +1,49 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `STEP_TAC`
+
+``` hol4
+classicalLib.STEP_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Performs one classical-reasoning round.
+
+`STEP_TAC thms` saturates all goals with the safe steps of
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC). If no safe step
+applies, it takes one step on the first goal: an instantiating step
+(unifying assumption or contradiction, or a safe rule applied by
+unification), or an unsafe rule only when no instantiating step applies
+or every one would guess an unknown. Unsafe wrappers apply to that step.
+The call may solve the goal or leave goals; it does not search.
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+Fails if no step applies. Also fails if a marked rule is ill-formed or
+`thms` contains a marker the classical tactics do not accept.
+
+### Example
+
+On the goal `p ==> p`, one call introduces `p` and then closes by
+assumption:
+
+``` hol4
+classicalLib.STEP_TAC []
+```
+
+### See also
+
+[`classicalLib.SLOW_STEP_TAC`](#classicalLib.SLOW_STEP_TAC),
+[`classicalLib.INST_STEP_TAC`](#classicalLib.INST_STEP_TAC),
+[`classicalLib.SAFE_STEP_TAC`](#classicalLib.SAFE_STEP_TAC),
+[`classicalLib.CLARIFY_STEP_TAC`](#classicalLib.CLARIFY_STEP_TAC),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC),
+[`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

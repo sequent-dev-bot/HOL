@@ -1,0 +1,25 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SForward`
+
+``` hol4
+clasetLib.SForward : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as a safe Aesop forward rule for one tactic invocation.
+
+`SForward th` is [`clasetLib.Forward`](#clasetLib.Forward) with the rule
+declared safe: Aesop applies it in its safe phase, without backtracking,
+and [`aesopLib.AESOP_SAFE_TAC`](#aesopLib.AESOP_SAFE_TAC) uses it. The
+persistent counterpart is the `[sforward]` attribute.
+
+### Failure
+
+As for [`clasetLib.Forward`](#clasetLib.Forward).
+
+### See also
+
+[`clasetLib.Forward`](#clasetLib.Forward),
+[`clasetLib`](#clasetLib),
+[`aesopLib.AESOP_SAFE_TAC`](#aesopLib.AESOP_SAFE_TAC)

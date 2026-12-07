@@ -1,0 +1,36 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `add_safe_wrapper`
+
+``` hol4
+clasetLib.add_safe_wrapper :
+  string * NTactical.wrapper -> clasetLib.claset -> clasetLib.claset
+```
+
+------------------------------------------------------------------------
+
+Adds a named wrapper around the safe steps of the classical tactics.
+
+`add_safe_wrapper (name, w) cs` returns `cs` with the safe wrapper `w`,
+a function of type `NTactical.ntactic -> NTactical.ntactic`. The classical
+engine applies the claset's safe wrappers to each of its safe and
+clarifying steps, as taken by `SAFE_TAC`, `CLARIFY_TAC` and their step
+forms, so a wrapper can add alternatives before or after the step or
+change its result.
+Wrappers compose: the one added last is applied to the step itself and
+the one added first outermost. A wrapper already named `name` is replaced
+in place. The tableau and Aesop tactics do not use wrappers.
+
+Wrappers are never stored in a theory. To add one to the global claset for
+the session, use [`clasetLib.augment_claset`](#clasetLib.augment_claset).
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`clasetLib.add_unsafe_wrapper`](#clasetLib.add_unsafe_wrapper),
+[`clasetLib.augment_claset`](#clasetLib.augment_claset),
+[`clasimpLib.add_safe_simp_wrapper`](#clasimpLib.add_safe_simp_wrapper),
+[`NTactical`](#NTactical),
+[`classicalLib.CS_SAFE_TAC`](#classicalLib.CS_SAFE_TAC)

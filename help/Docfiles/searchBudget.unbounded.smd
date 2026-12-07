@@ -1,0 +1,26 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `unbounded`
+
+``` hol4
+searchBudget.unbounded : unit -> searchBudget.budget
+```
+
+------------------------------------------------------------------------
+
+Creates a work budget with no limits.
+
+`unbounded ()` is
+[`create`](#searchBudget.create)
+`{candidates = NONE, applications = NONE, normalization = NONE}`. It never
+raises `LimitReached` and still counts the work charged to it, which
+[`usage`](#searchBudget.usage) reports.
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`searchBudget`](#searchBudget),
+[`searchBudget.create`](#searchBudget.create),
+[`searchBudget.usage`](#searchBudget.usage)

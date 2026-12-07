@@ -1,0 +1,22 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `remove_field_simps`
+
+``` hol4
+seedCollections.remove_field_simps : string -> unit
+```
+
+------------------------------------------------------------------------
+
+Removes a theorem from the `field_simps` collection.
+
+As [`remove_algebra_simps`](#seedCollections.remove_algebra_simps), for the
+`field_simps` collection.
+
+### Failure
+
+As for `remove_algebra_simps`.
+
+### See also
+
+[`seedCollections.field_ss`](#seedCollections.field_ss),
+[`seedCollections.remove_algebra_simps`](#seedCollections.remove_algebra_simps)

@@ -1,0 +1,46 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `Del`
+
+``` hol4
+clasetLib.Del : string -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a named classical rule for removal during one tactic invocation.
+
+In the theorem list of a classical, tableau, clasimp or Aesop tactic,
+`Del name` removes the rule named `name` from that call's claset before the
+tactic runs. As for [`clasetLib.delrule`](#clasetLib.delrule), the name
+may be written `"Thy$Name"`, `"Thy.Name"` or as a bare name, which is taken
+in the current theory. The rules derived from `TypeBase` (see
+[`clasetLib`](#clasetLib)) can be removed this way too. The theory's rule
+set and the theorem database are unchanged;
+[`clasetLib.delrule`](#clasetLib.delrule) and
+[`clasetLib.temp_delrule`](#clasetLib.temp_delrule) remove a rule
+persistently or for the session.
+
+### Failure
+
+`Del name` does not fail. Removing a name that no rule has is a no-op.
+
+### Example
+
+``` hol4
+TRY (classicalLib.SAFE_TAC
+       [clasetLib.Del "bool$AND_INTRO_THM"])
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.delrule`](#clasetLib.delrule),
+[`clasetLib.temp_delrule`](#clasetLib.temp_delrule),
+[`clasetLib.remove_rule`](#clasetLib.remove_rule),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.Intro`](#clasetLib.Intro),
+[`clasetLib.SElim`](#clasetLib.SElim),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC)

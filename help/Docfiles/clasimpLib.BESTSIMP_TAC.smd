@@ -1,0 +1,46 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `BESTSIMP_TAC`
+
+``` hol4
+clasimpLib.BESTSIMP_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by clarification and best-first search with simplification.
+
+`BESTSIMP_TAC thms` clarifies the goal with the context's claset and then
+solves it by the search of
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC), with simplification by the
+clasimpset of [`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC) as an unsafe
+wrapper.
+
+Rule markers in `thms` change the claset for this call; `Simp th` and
+`Iff th` add a rewrite, or an `[iff]` declaration, for this call;
+simplifier controls such as `Once`, `Excl`, `Cong` and `simpLib.Split`
+are passed to the simplifier; the other theorems are facts, inserted as
+assumptions or, if implications, used as unsafe destruction rules. See
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails unless the search solves the goal within `clasetSearch.node_limit`.
+Also fails if a marked rule is ill-formed or `thms` contains a marker the
+clasimp tactics do not accept.
+
+### Example
+
+``` hol4
+Theorem bestsimp_tac_example:
+  (p /\ q) ==> q /\ p
+Proof
+  clasimpLib.BESTSIMP_TAC []
+QED
+```
+
+### See also
+
+[`clasimpLib.CS_BESTSIMP_TAC`](#clasimpLib.CS_BESTSIMP_TAC),
+[`clasimpLib.FASTFORCE_TAC`](#clasimpLib.FASTFORCE_TAC),
+[`clasimpLib.SLOWSIMP_TAC`](#clasimpLib.SLOWSIMP_TAC),
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC)

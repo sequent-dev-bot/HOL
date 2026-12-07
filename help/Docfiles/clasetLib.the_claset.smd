@@ -1,0 +1,38 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `the_claset`
+
+``` hol4
+clasetLib.the_claset : unit -> clasetLib.claset
+```
+
+------------------------------------------------------------------------
+
+Returns the claset of the current context.
+
+`the_claset ()` is the global claset as the tactics of this layer see it in
+the current context: the declarations inherited from the ancestor theories
+and made in the current one, the session's own changes, and the rules
+derived from `TypeBase`. It is the usual claset argument of the `CS_`
+tactics. The tactics that take a theorem list read the claset of the
+context they are applied in instead
+([`clasetLib.the_claset_of`](#clasetLib.the_claset_of)).
+
+### Failure
+
+Raises an exception if a deferred session change to the global claset
+does, such as an ill-formed rule given to
+[`clasetLib.temp_add_rule`](#clasetLib.temp_add_rule).
+
+### Example
+
+``` hol4
+classicalLib.CS_FAST_TAC (clasetLib.the_claset ())
+```
+
+### See also
+
+[`clasetLib.the_claset_of`](#clasetLib.the_claset_of),
+[`clasetLib.rules_of`](#clasetLib.rules_of),
+[`clasetLib.pp_claset`](#clasetLib.pp_claset),
+[`clasetLib.with_claset`](#clasetLib.with_claset),
+[`clasetLib`](#clasetLib)

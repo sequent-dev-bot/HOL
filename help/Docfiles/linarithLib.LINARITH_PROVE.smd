@@ -1,0 +1,38 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `LINARITH_PROVE`
+
+``` hol4
+linarithLib.LINARITH_PROVE : term -> thm
+```
+
+------------------------------------------------------------------------
+
+Proves a linear-arithmetic proposition.
+
+`LINARITH_PROVE tm` proves `tm`, of the form
+`!x1 ... xn. p1 ==> ... ==> pk ==> c`, by the search of
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC) with the default
+limits, using as hypotheses only the premises `p1`, ..., `pk` (split at
+conjunctions); neither the `[arith]` facts nor any assumptions are used.
+
+### Failure
+
+Fails if the search finds no proof or a needed carrier has no registered
+instance. A failure of replay itself is reported as it is.
+
+### Example
+
+``` hol4
+val transitivity =
+  linarithLib.LINARITH_PROVE
+    ``!x y z : num. x <= y /\ y <= z ==> x <= z``;
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`linarithLib.LINARITH_CONV`](#linarithLib.LINARITH_CONV),
+[`linarithLib.SIMPLE_LINARITH_TAC`](#linarithLib.SIMPLE_LINARITH_TAC),
+[`linarithLib.LINARITH_PROVE_BUDGETED_IN`](#linarithLib.LINARITH_PROVE_BUDGETED_IN),
+[`linarithLib.CACHED_LINARITH`](#linarithLib.CACHED_LINARITH)

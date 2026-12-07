@@ -1,0 +1,41 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `add_simp_wrapper`
+
+``` hol4
+clasimpLib.add_simp_wrapper :
+  simpLib.simpset -> thm list ->
+  clasetLib.claset -> clasetLib.claset
+```
+
+------------------------------------------------------------------------
+
+Adds simplification as an unsafe classical wrapper.
+
+`add_simp_wrapper ss thms cs` returns `cs` with the unsafe wrapper
+`"asm_full_simp_tac"`, replacing any wrapper of that name. Around each
+unsafe step of a classical search, the wrapper offers the goal simplified
+with its assumptions by `ss` and `thms` (rewrites and simplifier controls,
+as in a `SIMP_TAC` theorem list) as a first alternative, if that changes
+the goal, followed by the step's own alternatives. Safe steps, and so
+`SAFE_TAC` and `CLARIFY_TAC`, do not use unsafe wrappers.
+
+### Failure
+
+Never fails.
+
+### Example
+
+``` hol4
+val search_cs =
+  clasimpLib.add_simp_wrapper
+    (clasimpLib.clasimp_ss ())
+    [markerLib.Excl "myTheory.expensive_rule"]
+    (clasetLib.the_claset ());
+```
+
+### See also
+
+[`clasimpLib.add_safe_simp_wrapper`](#clasimpLib.add_safe_simp_wrapper),
+[`clasimpLib.FORCE_TAC`](#clasimpLib.FORCE_TAC),
+[`classicalLib.CS_FAST_TAC`](#classicalLib.CS_FAST_TAC),
+[`clasetLib`](#clasetLib)

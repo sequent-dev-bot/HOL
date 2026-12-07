@@ -1,0 +1,32 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_BEST_TAC`
+
+``` hol4
+classicalLib.CS_BEST_TAC : clasetLib.claset -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Claset-explicit form of `BEST_TAC`.
+
+`CS_BEST_TAC cs` runs the search of
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC) with the claset `cs`.
+It takes no theorem list, and returns every result as an
+`NTactical.ntactic`, where `BEST_TAC` keeps only the first.
+
+### Failure
+
+Returns no result where `BEST_TAC` would fail.
+
+### Example
+
+``` hol4
+val best = classicalLib.CS_BEST_TAC (clasetLib.the_claset ());
+```
+
+### See also
+
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC),
+[`classicalLib.CS_SLOW_BEST_TAC`](#classicalLib.CS_SLOW_BEST_TAC),
+[`classicalLib.CS_FIRST_BEST_TAC`](#classicalLib.CS_FIRST_BEST_TAC),
+[`clasetLib`](#clasetLib)

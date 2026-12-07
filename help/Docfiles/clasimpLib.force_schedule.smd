@@ -1,0 +1,70 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `force_schedule`
+
+``` hol4
+clasimpLib.force_schedule : clasimpLib.force_schedule ref
+```
+
+------------------------------------------------------------------------
+
+Sets the search bounds and turn sizes of `FORCE_TAC`.
+
+The search phase of [`clasimpLib.FORCE_TAC`](#clasimpLib.FORCE_TAC)
+(and of `FORCE_TAC_BUDGETED` and `CS_FORCE_TAC`) runs three engines in
+turn, in this order, until one finds a proof: classical first-best
+search, tableau search at bound `blast_depth`, and non-duplicating
+classical depth search at the bounds 1, 2, 4, ... below
+`classical_depth` and then at `classical_depth` itself. A bound of 0
+disables the tableau or the depth engine.
+
+The types are
+
+``` hol4
+type force_slice =
+  {candidates : int, applications : int, normalization : int}
+type force_schedule =
+  {best : force_slice, tableau : force_slice, depth : force_slice,
+   blast_depth : int, classical_depth : int}
+```
+
+The fields `best`, `tableau` and `depth` give each engine's first turn,
+in units of the three kinds of work a `searchBudget` counts. An engine
+that uses up its turn keeps its search state and continues in its next
+turn with an allowance that doubles each time; the depth engine starts
+again from `depth` at each new bound. All turns are charged to the
+budget of the call as well.
+
+The default value is
+
+``` hol4
+{best = {candidates = 5000, applications = 500, normalization = 500},
+ tableau = {candidates = 5000, applications = 500, normalization = 500},
+ depth = {candidates = 5000, applications = 500, normalization = 500},
+ blast_depth = 8, classical_depth = 4}
+```
+
+The reference is read at each call.
+
+### Failure
+
+Assigning to the reference does not fail. A call of `FORCE_TAC` fails
+if a field of a slice is not positive or a bound is negative.
+
+### Example
+
+``` hol4
+val _ =
+  clasimpLib.force_schedule :=
+    {best = {candidates = 5000, applications = 500, normalization = 500},
+     tableau = {candidates = 5000, applications = 500,
+                normalization = 500},
+     depth = {candidates = 5000, applications = 500, normalization = 500},
+     blast_depth = 0, classical_depth = 4};
+```
+
+### See also
+
+[`clasimpLib.FORCE_TAC`](#clasimpLib.FORCE_TAC),
+[`clasimpLib.FORCE_TAC_BUDGETED`](#clasimpLib.FORCE_TAC_BUDGETED),
+[`clasimpLib.CS_FORCE_TAC`](#clasimpLib.CS_FORCE_TAC),
+[`searchBudget`](#searchBudget)

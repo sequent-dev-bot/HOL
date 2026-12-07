@@ -2,7 +2,10 @@ CLINE_OPTIONS = -r
 
 # directories to build under src/
 SRCRELNAMES = \
-  algebra bag Boolify/src \
+  algebra auto/rules auto/classical auto/blast auto/linarith \
+  auto/order auto/linarith/instances auto/clasimp \
+  auto/aesop auto/seeds \
+  bag Boolify/src \
   coalgebras \
   datatype/inftree \
   emit \
@@ -67,6 +70,8 @@ EXDIRS = algebra/aat \
 QUOTDIRS = examples examples/lambda examples/sigma choice
 
 SRCTESTDIRS = \
+  auto/linarith/tests auto/linarith/instances/tests auto/clasimp/tests \
+  auto/aesop/tests auto/seeds/tests \
   integer/testing \
   string/theorytesting \
   TeX/theory_tests TeX/theory_tests/proj1paper \

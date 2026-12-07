@@ -1,0 +1,28 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `merge_cs`
+
+``` hol4
+clasetLib.merge_cs :
+  clasetLib.claset * clasetLib.claset -> clasetLib.claset
+```
+
+------------------------------------------------------------------------
+
+Combines two clasets.
+
+`merge_cs (cs1, cs2)` returns `cs1` with the declarations of `cs2` added
+as by [`clasetLib.add_rule`](#clasetLib.add_rule): one whose name is
+already used in `cs1`, or that duplicates a rule of `cs1` of the same kind
+and safety, is dropped with a warning. The wrappers of `cs2` whose names
+`cs1` does not use follow those of `cs1`, and the rules derived from
+`TypeBase` of both are kept.
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`clasetLib.add_rule`](#clasetLib.add_rule),
+[`clasetLib.empty_cs`](#clasetLib.empty_cs),
+[`clasetLib.add_safe_wrapper`](#clasetLib.add_safe_wrapper)

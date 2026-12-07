@@ -1,0 +1,51 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `DEEPEN_TAC`
+
+``` hol4
+classicalLib.DEEPEN_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by iterative-deepening classical search.
+
+`DEEPEN_TAC thms` runs depth-bounded depth-first searches with bounds 4, 6,
+8 and 10, stopping at the first bound that yields a proof. Each search
+first saturates with safe steps. Matching safe steps, unifying assumption
+and contradiction, and safe rules without premises consume no bound; other
+safe rules applied by unification and unsafe rules, in their duplicating
+forms, cost one unit on each branch. Pruning is as for
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC).
+[`classicalLib.CS_DEEPEN_TAC`](#classicalLib.CS_DEEPEN_TAC) takes another
+starting bound.
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+Fails if no bound up to 10 yields a proof. A proof whose kernel replay
+fails is discarded and the search continues. Also fails if a marked rule is
+ill-formed or `thms` contains a marker the classical tactics do not accept.
+
+### Example
+
+``` hol4
+Theorem deepen_tac_example:
+  (p ==> q) ==> (q ==> r) ==> p ==> r
+Proof
+  classicalLib.DEEPEN_TAC []
+QED
+```
+
+### See also
+
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.SLOW_TAC`](#classicalLib.SLOW_TAC),
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC),
+[`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC),
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC),
+[`classicalLib.INST_STEP_TAC`](#classicalLib.INST_STEP_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

@@ -1,0 +1,26 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `extend`
+
+``` hol4
+searchBudget.extend :
+  searchBudget.budget -> searchBudget.kind -> int -> unit
+```
+
+------------------------------------------------------------------------
+
+Raises one limit of a work budget.
+
+`extend budget kind n` adds `n` to the limit of `budget` for `kind`. An
+unbounded limit stays unbounded. The work already charged is kept, so a
+consumer that raised [`LimitReached`](#searchBudget.LimitReached) can be
+run again with the enlarged budget.
+
+### Failure
+
+Fails if `n` is negative or the new limit overflows.
+
+### See also
+
+[`searchBudget`](#searchBudget),
+[`searchBudget.create`](#searchBudget.create),
+[`searchBudget.LimitReached`](#searchBudget.LimitReached)

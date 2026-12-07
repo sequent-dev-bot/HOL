@@ -1,0 +1,50 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `NTactical`
+
+``` hol4
+structure NTactical
+```
+
+------------------------------------------------------------------------
+
+Tactics that return a lazy sequence of results.
+
+The classical engines of the automation layer search over alternative
+results of a step. Their claset-explicit forms, such as
+[`classicalLib.CS_SAFE_TAC`](#classicalLib.CS_SAFE_TAC), and the
+wrappers stored in a claset use these types:
+
+``` hol4
+type nresult = goal list * validation
+type ntactic = goal -> Context.t -> nresult seq.seq
+type wrapper = ntactic -> ntactic
+```
+
+An `ntactic` returns every result it has, in order, as a lazy
+sequence; the empty sequence means that it does not apply. A `wrapper`
+transforms the `ntactic` of one classical step (see
+[`clasetLib.add_safe_wrapper`](#clasetLib.add_safe_wrapper)).
+
+[`NTactical.LIFT`](#NTactical.LIFT) turns an ordinary tactic into an
+`ntactic`, and [`NTactical.DETERM`](#NTactical.DETERM) turns an
+`ntactic` into an ordinary tactic that keeps its first result.
+
+### Example
+
+``` hol4
+val safe =
+  NTactical.DETERM
+    (classicalLib.CS_SAFE_TAC (clasetLib.the_claset ()));
+```
+
+### See also
+
+[`NTactical.LIFT`](#NTactical.LIFT),
+[`NTactical.DETERM`](#NTactical.DETERM),
+[`NTactical.NORELSE`](#NTactical.NORELSE),
+[`NTactical.NAPPEND`](#NTactical.NAPPEND),
+[`NTactical.NTRY`](#NTactical.NTRY),
+[`NTactical.NREPEAT`](#NTactical.NREPEAT),
+[`NTactical.NCHANGED`](#NTactical.NCHANGED),
+[`clasetLib.add_safe_wrapper`](#clasetLib.add_safe_wrapper),
+[`aesopLib.augment_aesop`](#aesopLib.augment_aesop)

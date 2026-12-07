@@ -1,0 +1,35 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CACHED_LINARITH`
+
+``` hol4
+linarithLib.CACHED_LINARITH : thm list -> conv
+```
+
+------------------------------------------------------------------------
+
+Decides a linear-arithmetic proposition from context theorems, cached.
+
+`CACHED_LINARITH thms tm` returns `|- tm = T` when the search of
+[`linarithLib.LINARITH_PROVE`](#linarithLib.LINARITH_PROVE) proves `tm`
+from the conclusions of `thms` and the [`[arith]`](#linarithData.arith)
+facts, and `|- tm = F` when it proves `~tm` from them. The result may
+carry hypotheses of the theorems in `thms`. It is the conversion of the
+reducer of [`linarithLib.LINARITH_ss`](#linarithLib.LINARITH_ss).
+
+Results, failures included, are kept in a process-wide cache and reused
+when a question is asked again in a compatible context. The cache is
+discarded when an instance or an injection is registered or the
+`[arith_split]` set changes, and by
+[`linarithLib.clear_linarith_caches`](#linarithLib.clear_linarith_caches).
+
+### Failure
+
+Fails if `tm` is neither `F`, an arithmetic relation of a registered
+carrier, nor the negation of one, or if neither `tm` nor `~tm` is proved.
+A failure of replay itself is raised as it is.
+
+### See also
+
+[`linarithLib.LINARITH_CONV`](#linarithLib.LINARITH_CONV),
+[`linarithLib.LINARITH_ss`](#linarithLib.LINARITH_ss),
+[`linarithLib.clear_linarith_caches`](#linarithLib.clear_linarith_caches)

@@ -1,0 +1,164 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `clasetLib`
+
+``` hol4
+structure clasetLib
+```
+
+------------------------------------------------------------------------
+
+Maintains the classical rule set (claset) shared by the classical, tableau,
+clasimp and Aesop tactics.
+
+A stored rule is classified by its use and, where applicable, by whether
+applying it is safe for proof search:
+
+| Attribute | Theorem-list marker | Classification |
+|---|---|---|
+| `[sintro]` | `SIntro th` | safe introduction |
+| `[intro]` or `[intro=NN]` | `Intro th` | unsafe introduction |
+| `[selim]` | `SElim th` | safe elimination |
+| `[elim]` or `[elim=NN]` | `Elim th` | unsafe elimination |
+| `[sdest]` | `SDest th` | safe destruction |
+| `[dest]` or `[dest=NN]` | `Dest th` | unsafe destruction |
+| `[sforward]` | `SForward th` | safe forward reasoning |
+| `[forward]` or `[forward=NN]` | `Forward th` | unsafe forward reasoning |
+| `[norm]` or `[norm=k]` | `Norm th` | Aesop normalisation |
+| `[aesop_simp]` | `Simp th` | Aesop simplification |
+| `[iff]` | `Iff th` | rewrite plus derived rules (`clasimpLib.iff`) |
+| none | `Del "name"` | remove a rule for one invocation |
+
+Introduction rules match their conclusion against a goal and turn their
+premises into subgoals. Elimination rules use a major premise matched
+against an assumption. Destruction rules are converted internally to
+elimination form. Forward rules derive and add a new assumption from an
+existing one.
+
+Forward, normalisation and Aesop simplification rules are used only by the
+Aesop tactics; the last two run in the normalisation phase of
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC). Here *safe* describes
+proof-search behaviour, not logical soundness: every rule is a kernel
+theorem.
+
+### Persistent theorem attributes
+
+Plain introduction, elimination, destruction, and forward attributes
+denote unsafe rules. Their optional numeric argument is an estimated
+success percentage from 1 through 100. Aesop uses the percentage to order
+best-first search; omission gives the default 50 percent. Attribute
+arguments use the `attribute=value` syntax shown here:
+
+``` hol4
+Theorem implication_intro[intro=75]:
+  p ==> q ==> p /\ q
+Proof
+  ...
+QED
+```
+
+The safe attributes `[sintro]`, `[selim]`, `[sdest]`, and `[sforward]`
+take no argument. `[norm]` has penalty 0; `[norm=k]` supplies an integer
+penalty. Lower penalties run first, with negative penalties before the
+built-in normalisation rules and positive penalties after them.
+
+The argument-free `[aesop_simp]` attribute adds a theorem to Aesop's
+persistent rewrite set. This set extends `srw_ss()` for Aesop
+normalisation; it does not add the theorem to `srw_ss()` itself.
+
+All these declarations are inherited through theory ancestry. The usual
+`local` theorem modifier makes a declaration local, as in
+`[intro=75,local]`. Rule removal is provided by `delrule` and
+`temp_delrule`, not by a removal attribute. Stored rules are normally
+named by their fully qualified database names, such as
+`bool$AND_INTRO_THM`.
+
+The base claset also derives safe datatype rules from `TypeBase`.
+Constructor distinctness contributes elimination rules in both
+orientations. Constructor injectivity contributes both directions of each
+equivalence: a safe introduction rule for rebuilding constructor equality
+from component equalities and a safe destruction rule for extracting
+component equalities. These rules track datatypes defined after the
+library is loaded. `delrule` and `temp_delrule` leave them in place (with a
+warning); `Del` removes one for a single call.
+
+### Per-invocation markers
+
+The marker constructors modify only the temporary rule set assembled for
+a tactic call; the global rule set is unchanged. `SIntro`, `Intro`,
+`SElim`, `Elim`, `SDest`, and `Dest` add the enclosed theorem with the
+corresponding classification. `Norm`, `Forward`, and `SForward` are
+recognised only by the Aesop tactics; other tactics reject them. The
+markers carry no numeric argument: `Norm` uses penalty 0 and `Forward`
+the default 50 percent. `Del` removes a named rule.
+
+Unmarked theorems are facts. The safe tactics (`SAFE_TAC`, `CLARIFY_TAC`,
+their step forms, `CLARSIMP_TAC` and `AESOP_SAFE_TAC`) insert every fact
+into the goal as an assumption. The searching tactics instead declare a
+fact whose conclusion is an implication as an unsafe destruction rule for
+the call, inserting it only if it does not convert to one; other facts are
+inserted. The tableau tactics also offer a fact with type variables the
+goal does not fix as a safe introduction rule. Explicit rule roles
+therefore require a rule marker.
+
+Insertion uses `ASSUME_TAC`, at the type instances the goal determines for
+a fact's type variables. A fact's hypotheses therefore reach the proved
+theorem whether or not the search uses it: `FIRST_ASSUM (fn th =>
+AUTO_TAC [th])` is valid because its hypothesis is already an assumption,
+while a fact whose hypotheses are not assumptions of the goal makes the
+tactic invalid. Supply such a theorem under a rule marker instead; its
+hypotheses then reach the result only if the rule fires.
+
+Classical and tableau tactics have no simpset: they reject the `Simp` and
+`Iff` markers, unwrap content-bearing simplifier wrappers such as
+`Once th` into facts, and ignore controls such as `Cong`, `Excl` and
+`SF`. Clasimp and Aesop tactics pass simplifier wrappers and controls to
+the invocation simpset and recognise `Simp th`, which adds a temporary
+rewrite, and `Iff th`, which adds temporary rewrite and classical views.
+
+### Failure
+
+Malformed rules may be rejected when an attribute or per-invocation marker
+is processed. Percentages outside 1 through 100, malformed integer
+penalties, and arguments on safe attributes are rejected.
+
+### Example
+
+The seed conjunction rule can be suppressed for one tactic invocation:
+
+``` hol4
+TRY (classicalLib.SAFE_TAC
+       [clasetLib.Del "bool$AND_INTRO_THM"])
+```
+
+The deletion does not affect later tactic calls.
+
+### See also
+
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC),
+[`classicalLib.SAFE_STEP_TAC`](#classicalLib.SAFE_STEP_TAC),
+[`classicalLib.CLARIFY_STEP_TAC`](#classicalLib.CLARIFY_STEP_TAC),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.Intro`](#clasetLib.Intro),
+[`clasetLib.SElim`](#clasetLib.SElim),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`clasetLib.Simp`](#clasetLib.Simp),
+[`clasetLib.Iff`](#clasetLib.Iff),
+[`clasetLib.Norm`](#clasetLib.Norm),
+[`clasetLib.Forward`](#clasetLib.Forward),
+[`clasetLib.SForward`](#clasetLib.SForward),
+[`clasetLib.Del`](#clasetLib.Del),
+[`clasetLib.export_rule`](#clasetLib.export_rule),
+[`clasetLib.delrule`](#clasetLib.delrule),
+[`clasetLib.temp_add_rule`](#clasetLib.temp_add_rule),
+[`clasetLib.temp_delrule`](#clasetLib.temp_delrule),
+[`clasetLib.the_claset`](#clasetLib.the_claset),
+[`clasetLib.add_rule`](#clasetLib.add_rule),
+[`clasetLib.rules_of`](#clasetLib.rules_of),
+[`tableauLib.BLAST_TAC`](#tableauLib.BLAST_TAC),
+[`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC),
+[`clasimpLib.iff`](#clasimpLib.iff),
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC),
+[`aesopLib.AESOP_SAFE_TAC`](#aesopLib.AESOP_SAFE_TAC)

@@ -1,0 +1,26 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `NORELSE`
+
+``` hol4
+NTactical.NORELSE :
+  NTactical.ntactic * NTactical.ntactic -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Uses the results of a second tactic only if the first has none.
+
+`NORELSE (ntac1, ntac2)` applied to a goal returns the results of
+`ntac1` if there is at least one, and otherwise the results of `ntac2`.
+It is the sequence form of `ORELSE`.
+
+### Failure
+
+Never fails; returns no result if neither tactic has one.
+
+### See also
+
+[`NTactical`](#NTactical),
+[`NTactical.NAPPEND`](#NTactical.NAPPEND),
+[`NTactical.NTRY`](#NTactical.NTRY),
+[`Tactical.ORELSE`](#Tactical.ORELSE)

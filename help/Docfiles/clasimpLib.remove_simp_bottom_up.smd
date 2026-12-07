@@ -1,0 +1,28 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `remove_simp_bottom_up`
+
+``` hol4
+clasimpLib.remove_simp_bottom_up : string -> unit
+```
+
+------------------------------------------------------------------------
+
+Removes a persistent `[simp_bottom_up]` declaration by theorem name.
+
+The argument-free `[simp_bottom_up]` theorem attribute installs a
+rewrite as
+[`[iff_bottom_up]`](#clasimpLib.remove_iff_bottom_up) does, in the
+reducer that runs after the other rewrites, but derives no classical
+rules. `remove_simp_bottom_up name` retracts such a declaration; the
+name is resolved, and the removal recorded, as for
+`remove_iff_bottom_up`.
+
+### Failure
+
+Fails, recording nothing, if the name matches no installed
+`[simp_bottom_up]` declaration or more than one.
+
+### See also
+
+[`clasimpLib.remove_iff_bottom_up`](#clasimpLib.remove_iff_bottom_up),
+[`clasimpLib.iff`](#clasimpLib.iff)

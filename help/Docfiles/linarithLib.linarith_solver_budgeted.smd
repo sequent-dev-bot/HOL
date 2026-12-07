@@ -1,0 +1,28 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `linarith_solver_budgeted`
+
+``` hol4
+linarithLib.linarith_solver_budgeted :
+  Context.t -> searchBudget.budget -> Traverse.ssolver
+```
+
+------------------------------------------------------------------------
+
+Provides `linarith_solver` charging its work to a budget.
+
+`linarith_solver_budgeted ctxt budget` is the solver `"lin_arith"` of
+[`linarithLib.linarith_solver`](#linarithLib.linarith_solver) whose facts
+are the [`[arith]`](#linarithData.arith) facts of `ctxt`, read when it is
+built, and whose search and replay are charged to `budget`. Its result
+cache belongs to the solver, not to the process.
+
+### Failure
+
+Raises `searchBudget.LimitReached` when `budget` is exhausted. Otherwise
+as for [`linarith_solver`](#linarithLib.linarith_solver).
+
+### See also
+
+[`linarithLib.linarith_solver`](#linarithLib.linarith_solver),
+[`linarithLib.LINARITH_ss_budgeted`](#linarithLib.LINARITH_ss_budgeted),
+[`searchBudget`](#searchBudget)

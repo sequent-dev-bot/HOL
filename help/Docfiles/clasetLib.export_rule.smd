@@ -1,0 +1,42 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `export_rule`
+
+``` hol4
+clasetLib.export_rule : clasetLib.rulespec -> string -> unit
+```
+
+------------------------------------------------------------------------
+
+Declares a stored theorem as a classical rule, persistently.
+
+`export_rule spec name` looks up the theorem `name`, given as
+`"Thy.Name"`, `"Thy$Name"` or as a bare name in the current theory,
+adds it to the
+global claset under the classification `spec` (see
+[`clasetLib.add_rule`](#clasetLib.add_rule)), and records the declaration
+in the current theory, so that descendant theories inherit it. The rule is
+named `"Thy$Name"`. The rule attributes (`[intro]`, `[sdest]`,
+`[norm=k]`, ...) declare a theorem this way and are the usual interface;
+see [`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails if `name` contains no `$` and more than one `.`. A name that
+denotes no stored theorem, or a theorem that is ill-formed for its
+classification, is dropped with a warning; a duplicate is ignored with a
+warning, as by [`clasetLib.add_rule`](#clasetLib.add_rule).
+
+### Example
+
+``` hol4
+val _ = clasetLib.export_rule
+          {kind = clasetRules.Intro, safe = false, prio = SOME 75}
+          "myTheory.my_rule";
+```
+
+### See also
+
+[`clasetLib.temp_add_rule`](#clasetLib.temp_add_rule),
+[`clasetLib.delrule`](#clasetLib.delrule),
+[`clasetLib.add_rule`](#clasetLib.add_rule),
+[`clasetLib`](#clasetLib)

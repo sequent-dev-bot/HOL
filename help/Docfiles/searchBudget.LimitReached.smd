@@ -1,0 +1,29 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `LimitReached`
+
+``` hol4
+searchBudget.LimitReached :
+  searchBudget.kind * searchBudget.usage -> exn
+```
+
+------------------------------------------------------------------------
+
+Raised when a consumer charges work beyond a budget's limit.
+
+A consumer charges each unit of work to its budget before doing it. When
+the limit for that kind is already used up, the charge raises
+`LimitReached (kind, usage)` without counting the unit, where `usage` is
+the exhausted budget's usage. The budgeted tactics and simplifier
+fragments propagate it rather than failing with `HOL_ERR`, so a caller
+can tell an exhausted budget from a search that found nothing, and can
+[`extend`](#searchBudget.extend) the budget and try again.
+
+### Failure
+
+Not applicable.
+
+### See also
+
+[`searchBudget`](#searchBudget),
+[`searchBudget.extend`](#searchBudget.extend),
+[`searchBudget.usage`](#searchBudget.usage)

@@ -1,0 +1,57 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `FORCE_TAC`
+
+``` hol4
+clasimpLib.FORCE_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by clarification, simplification and interleaved search.
+
+`FORCE_TAC thms` uses the context's claset and the clasimpset of
+[`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC). It clarifies the goal,
+simplifies it with its assumptions, applies safe classical steps, and
+then solves each remaining goal by interleaving three searches until one
+succeeds: classical first-best search (as by
+`classicalLib.FIRST_BEST_TAC`), tableau search at bound 8, and
+non-duplicating classical depth search at bounds 1, 2 and 4. The
+classical searches use simplification as an unsafe wrapper. Each search
+runs in turns of bounded work, and the whole call has a fixed work
+budget; the bounds and turn sizes are set by
+[`clasimpLib.force_schedule`](#clasimpLib.force_schedule).
+
+Rule markers in `thms` change the claset for this call; `Simp th` and
+`Iff th` add a rewrite, or an `[iff]` declaration, for this call;
+simplifier controls such as `Once`, `Excl`, `Cong` and `simpLib.Split`
+are passed to the simplifier; the other theorems are facts, inserted as
+assumptions or, if implications, used as unsafe destruction rules. See
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails unless every remaining goal is solved. Also fails if a marked rule is
+ill-formed or `thms` contains a marker the clasimp tactics do not accept.
+Raises [`searchBudget.LimitReached`](#searchBudget.LimitReached), which is
+not `HOL_ERR` and so escapes `TRY` and `ORELSE`, when the call's work
+budget is exhausted.
+
+### Example
+
+``` hol4
+Theorem force_tac_example:
+  (p ==> q) ==> p ==> q
+Proof
+  clasimpLib.FORCE_TAC []
+QED
+```
+
+### See also
+
+[`clasimpLib.CS_FORCE_TAC`](#clasimpLib.CS_FORCE_TAC),
+[`clasimpLib.FASTFORCE_TAC`](#clasimpLib.FASTFORCE_TAC),
+[`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC),
+[`clasimpLib.add_simp_wrapper`](#clasimpLib.add_simp_wrapper),
+[`classicalLib.FIRST_BEST_TAC`](#classicalLib.FIRST_BEST_TAC),
+[`clasimpLib.FORCE_TAC_BUDGETED`](#clasimpLib.FORCE_TAC_BUDGETED),
+[`clasimpLib.force_schedule`](#clasimpLib.force_schedule)

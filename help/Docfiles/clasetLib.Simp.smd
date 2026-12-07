@@ -1,0 +1,38 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `Simp`
+
+``` hol4
+clasetLib.Simp : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as a rewrite for one clasimp or Aesop tactic invocation.
+
+In the theorem list of a clasimp tactic (`AUTO_TAC`, `FORCE_TAC`,
+`FASTFORCE_TAC`, `SLOWSIMP_TAC`, `BESTSIMP_TAC`, `CLARSIMP_TAC`) or an
+Aesop tactic, `Simp th` adds `th` to that call's simpset; it is not
+inserted as an assumption. A conditional rule whose conclusion is an
+equation between variables cannot fire as a rewrite and is declared to the
+call's claset as an unsafe destruction rule instead. The persistent
+counterparts are `[simp]` and, for Aesop only, `[aesop_simp]`.
+
+### Failure
+
+Constructing `Simp th` does not validate the rewrite. A consuming tactic
+fails if `th` cannot be made into a rewrite. Classical and tableau tactics,
+which have no simpset, reject the marker.
+
+### Example
+
+``` hol4
+clasimpLib.AUTO_TAC [clasetLib.Simp my_rewrite]
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.Iff`](#clasetLib.Iff),
+[`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC),
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC),
+[`clasimpLib.iff`](#clasimpLib.iff)

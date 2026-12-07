@@ -1,0 +1,37 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_AESOP_SAFE_TAC`
+
+``` hol4
+aesopLib.CS_AESOP_SAFE_TAC :
+  aesopLib.aesop_config ->
+  clasetLib.claset -> simpLib.simpset -> tactic
+```
+
+------------------------------------------------------------------------
+
+Claset- and simpset-explicit, configurable form of `AESOP_SAFE_TAC`.
+
+`CS_AESOP_SAFE_TAC config cs ss` runs
+[`aesopLib.AESOP_SAFE_TAC`](#aesopLib.AESOP_SAFE_TAC) with the claset
+`cs`, the simpset `ss` and the depth limit `#max_depth config`;
+`#max_rapps config` is not used. It takes no theorem list. Rules
+registered with `augment_aesop` still take part.
+
+### Failure
+
+As for `AESOP_SAFE_TAC`; also fails if a limit in `config` is negative.
+
+### Example
+
+``` hol4
+val safe_aesop =
+  aesopLib.CS_AESOP_SAFE_TAC aesopLib.default_config
+    (clasetLib.the_claset ()) (aesopData.aesop_ss ());
+```
+
+### See also
+
+[`aesopLib.AESOP_SAFE_TAC`](#aesopLib.AESOP_SAFE_TAC),
+[`aesopLib.CS_AESOP_TAC`](#aesopLib.CS_AESOP_TAC),
+[`aesopLib.augment_aesop`](#aesopLib.augment_aesop),
+[`aesopLib.default_config`](#aesopLib.default_config)

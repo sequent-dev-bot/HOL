@@ -1,0 +1,38 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SElim`
+
+``` hol4
+clasetLib.SElim : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as a safe elimination rule for one tactic invocation.
+
+In the theorem list of a classical, tableau, clasimp or Aesop tactic,
+`SElim th` adds `th` to that call's claset as a safe elimination rule: its
+major (first) premise is matched against an assumption, its conclusion
+against the goal, and its remaining premises become subgoals. The
+persistent counterpart is the `[selim]` attribute. Attributes, and the
+treatment of unmarked theorems, are described in [`clasetLib`](#clasetLib).
+
+### Failure
+
+Constructing `SElim th` does not validate the rule. A tactic that consumes
+the marker fails if `th` cannot be converted to elimination-rule form.
+
+### Example
+
+``` hol4
+classicalLib.SAFE_TAC [clasetLib.SElim my_rule]
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Del`](#clasetLib.Del),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

@@ -1,0 +1,41 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `Intro`
+
+``` hol4
+clasetLib.Intro : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as an unsafe introduction rule for one tactic invocation.
+
+In the theorem list of a classical, tableau, clasimp or Aesop tactic,
+`Intro th` adds `th` to that call's claset as an unsafe introduction rule:
+its conclusion is matched against the goal and its premises become
+subgoals. The safe tactics (`SAFE_TAC`, `CLARIFY_TAC`, their step forms,
+`CLARSIMP_TAC`, `AESOP_SAFE_TAC`) do not apply unsafe rules; use
+`SIntro th` for them. The persistent counterpart is the `[intro]`
+attribute, optionally with an Aesop success percentage as in `[intro=75]`.
+Attributes, and the treatment of unmarked theorems, are described in
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Constructing `Intro th` does not validate the rule. A tactic that consumes
+the marker fails if `th` cannot be converted to introduction-rule form.
+
+### Example
+
+``` hol4
+classicalLib.FAST_TAC [clasetLib.Intro my_rule]
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`clasetLib.Del`](#clasetLib.Del),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC)

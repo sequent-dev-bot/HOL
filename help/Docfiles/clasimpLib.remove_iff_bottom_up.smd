@@ -1,0 +1,40 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `remove_iff_bottom_up`
+
+``` hol4
+clasimpLib.remove_iff_bottom_up : string -> unit
+```
+
+------------------------------------------------------------------------
+
+Removes a persistent `[iff_bottom_up]` declaration by theorem name.
+
+The argument-free `[iff_bottom_up]` theorem attribute declares a theorem
+as [`[iff]`](#clasimpLib.iff) does, with the same derived classical
+rules, but its rewrite is not an ordinary `srw_ss ()` rewrite. It goes
+into a reducer of `srw_ss ()`, in the fragment
+`"clasimp-bottom-up"`, which the simplifier tries on a term only after
+the rewrites and the simplification of its subterms have left it
+unchanged. The reducer matches higher-order patterns. This suits a rule
+whose left-hand side applies to an arbitrary term of a type, such as
+`x <> NONE`, which as an ordinary rewrite would fire before the rules
+about the term's own head.
+
+`remove_iff_bottom_up name` records a removal in the current theory and
+retracts the derived classical rules and the rewrite. The name is
+resolved as for [`clasimpLib.remove_iff`](#clasimpLib.remove_iff):
+against the `[iff_bottom_up]` declarations currently installed, in bare,
+`"Thy.name"` or `"Thy$name"` form. The removal is inherited through
+theory ancestry. Since the rewrite is not a named simpset entry,
+`delsimps` does not remove it.
+
+### Failure
+
+Fails, recording nothing, if the name matches no installed
+`[iff_bottom_up]` declaration or more than one.
+
+### See also
+
+[`clasimpLib.remove_simp_bottom_up`](#clasimpLib.remove_simp_bottom_up),
+[`clasimpLib.remove_iff`](#clasimpLib.remove_iff),
+[`clasimpLib.iff`](#clasimpLib.iff)

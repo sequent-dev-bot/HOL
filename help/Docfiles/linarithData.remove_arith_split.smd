@@ -1,0 +1,24 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `remove_arith_split`
+
+``` hol4
+linarithData.remove_arith_split : string -> unit
+```
+
+------------------------------------------------------------------------
+
+Removes a declaration from the `[arith_split]` set.
+
+`remove_arith_split name` is
+[`linarithData.remove_arith`](#linarithData.remove_arith), whose entry
+documents both, for the [`[arith_split]`](#linarithData.arith_split) set
+instead of the `[arith]` set.
+
+### Failure
+
+As for [`linarithData.remove_arith`](#linarithData.remove_arith).
+
+### See also
+
+[`linarithData.remove_arith`](#linarithData.remove_arith),
+[`linarithData.arith_split`](#linarithData.arith_split)

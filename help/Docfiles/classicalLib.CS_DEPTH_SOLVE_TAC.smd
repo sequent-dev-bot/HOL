@@ -1,0 +1,43 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_DEPTH_SOLVE_TAC`
+
+``` hol4
+classicalLib.CS_DEPTH_SOLVE_TAC :
+  {dup : bool} -> int -> clasetLib.claset -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Depth-bounded depth-first classical search with a given claset.
+
+`CS_DEPTH_SOLVE_TAC {dup} n cs` saturates the goal with the safe steps of
+`cs` and then searches depth-first for a complete proof, with bound `n`.
+Matching safe steps, unifying assumption and contradiction, and safe rules
+without premises consume no bound; other safe rules applied by unification
+and unsafe rules cost one unit on each branch. With `dup = true` the unsafe
+rules are used in their duplicating forms, which keep the major premise of
+an elimination; with `dup = false` in their plain forms. With a negative
+bound only the initial safe saturation can solve the goal. Pruning is as
+for [`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC). All results are
+returned.
+
+### Failure
+
+Returns no result if no proof is found within the bound. A proof whose
+kernel replay fails is discarded and the search continues.
+
+### Example
+
+``` hol4
+val depth_search =
+  classicalLib.CS_DEPTH_SOLVE_TAC {dup = false} 4
+    (clasetLib.the_claset ());
+```
+
+### See also
+
+[`classicalLib.CS_DEEPEN_TAC`](#classicalLib.CS_DEEPEN_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`clasimpLib.AUTO_DEPTH_TAC`](#clasimpLib.AUTO_DEPTH_TAC),
+[`tableauLib.CS_BLAST_DEPTH_TAC`](#tableauLib.CS_BLAST_DEPTH_TAC),
+[`classicalLib.CS_DEPTH_SOLVE_TAC_BUDGETED`](#classicalLib.CS_DEPTH_SOLVE_TAC_BUDGETED)

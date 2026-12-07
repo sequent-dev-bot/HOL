@@ -1,0 +1,32 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_ASTAR_TAC`
+
+``` hol4
+classicalLib.CS_ASTAR_TAC : clasetLib.claset -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Claset-explicit form of `ASTAR_TAC`.
+
+`CS_ASTAR_TAC cs` runs the search of
+[`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC) with the claset `cs`.
+It takes no theorem list, and returns every result as an
+`NTactical.ntactic`, where `ASTAR_TAC` keeps only the first.
+
+### Failure
+
+Returns no result where `ASTAR_TAC` would fail.
+
+### Example
+
+``` hol4
+val astar = classicalLib.CS_ASTAR_TAC (clasetLib.the_claset ());
+```
+
+### See also
+
+[`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC),
+[`classicalLib.CS_SLOW_ASTAR_TAC`](#classicalLib.CS_SLOW_ASTAR_TAC),
+[`classicalLib.CS_BEST_TAC`](#classicalLib.CS_BEST_TAC),
+[`clasetLib`](#clasetLib)

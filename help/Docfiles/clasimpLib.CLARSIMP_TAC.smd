@@ -1,0 +1,48 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CLARSIMP_TAC`
+
+``` hol4
+clasimpLib.CLARSIMP_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Combines safe simplification with non-branching classical reasoning.
+
+`CLARSIMP_TAC thms` simplifies the goal with its assumptions using the
+clasimpset of [`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC), finishing
+with its safe solvers, and then clarifies the result as
+`classicalLib.CLARIFY_TAC` does, with the same simplification as a safe
+wrapper. It may leave goals. Clarification never splits a goal, but the
+case splitter in the clasimpset can.
+
+Rule markers in `thms` change the claset for this call; `Simp th` and
+`Iff th` add a rewrite, or an `[iff]` declaration, for this call;
+simplifier controls such as `Once`, `Excl`, `Cong` and `simpLib.Split`
+are passed to the simplifier; every other theorem is inserted as an
+assumption. See
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails if the call leaves the goal unchanged, up to alpha conversion.
+Also fails if a marked rule is ill-formed or `thms` contains a marker the
+clasimp tactics do not accept.
+
+### Example
+
+``` hol4
+Theorem clarsimp_tac_example:
+  p /\ q ==> p
+Proof
+  clasimpLib.CLARSIMP_TAC []
+QED
+```
+
+### See also
+
+[`clasimpLib.CS_CLARSIMP_TAC`](#clasimpLib.CS_CLARSIMP_TAC),
+[`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC),
+[`simpLib.split_ss`](#simpLib.split_ss),
+[`clasimpLib.CLARSIMP_TAC_BUDGETED`](#clasimpLib.CLARSIMP_TAC_BUDGETED)

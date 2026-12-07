@@ -1,0 +1,64 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `BLAST_TAC`
+
+``` hol4
+tableauLib.BLAST_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by classical tableau search with kernel-checked replay.
+
+`BLAST_TAC thms` runs fixed-bound tableau searches, as
+[`tableauLib.BLAST_DEPTH_TAC`](#tableauLib.BLAST_DEPTH_TAC) does, at the
+bounds 0, 1, ... up to `!tableauLib.depth_limit` (initially 20), read when
+the tactic is applied, and stops at the first bound that yields a proof.
+There is no timeout.
+
+Rule markers in `thms` change the claset for this call only. The other
+theorems are facts: an implication is used as an unsafe destruction rule,
+any other fact is inserted as an assumption, and a fact with type variables
+the goal does not fix is also offered as a safe introduction rule (see
+[`clasetLib`](#clasetLib)).
+
+Set the `"blast.trace"` trace with `HOLFlags.set_trace` to follow the
+search: level 1 reports replay failures and ignored elimination rules,
+level 2 also reports search statistics, and level 3 or more prints the
+tableau at each step.
+
+The search uses only the claset's rules, never its wrappers. Weak
+elimination rules, whose premises lose the arbitrary conclusion, cannot be
+represented and are ignored. Unification is first-order, so rules that
+need higher-order unification may be missed. Equality support is limited
+to restricted substitution with suitable equality assumptions.
+
+`BLAST_TAC` is unrelated to `blastLib.BBLAST_TAC`, which bit-blasts
+finite-word goals.
+
+### Failure
+
+Fails if no bound up to `!tableauLib.depth_limit` yields a proof that
+replays, or at once if that value is negative. Also fails if a marked rule
+is ill-formed or `thms` contains a marker the tableau tactics do not
+accept.
+
+### Example
+
+``` hol4
+Theorem blast_tac_example:
+  (!x. P x ==> Q x) ==> P a ==> Q a
+Proof
+  tableauLib.BLAST_TAC []
+QED
+```
+
+### See also
+
+[`tableauLib.CS_BLAST_DEPTH_TAC`](#tableauLib.CS_BLAST_DEPTH_TAC),
+[`tableauLib.BLAST_DEPTH_TAC`](#tableauLib.BLAST_DEPTH_TAC),
+[`blastLib.BBLAST_TAC`](#blastLib.BBLAST_TAC),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC),
+[`HOLFlags.set_trace`](#HOLFlags.set_trace)

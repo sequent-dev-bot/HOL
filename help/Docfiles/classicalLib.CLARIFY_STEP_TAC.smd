@@ -1,0 +1,49 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CLARIFY_STEP_TAC`
+
+``` hol4
+classicalLib.CLARIFY_STEP_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Performs one non-branching safe classical-reasoning step.
+
+`CLARIFY_STEP_TAC thms` applies the first applicable step of the cascade of
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC) once, without
+repeating it. The step either solves the goal or leaves one goal.
+
+Rule markers in `thms` change the claset for this call only, and every
+other theorem is first inserted into the goal as an assumption; see
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails if no clarification step applies, in particular when the only
+applicable safe step would leave two open goals. Also fails if a marked
+rule is ill-formed or `thms` contains a marker the classical tactics do not
+accept.
+
+### Example
+
+On the goal `p ==> p`, one invocation introduces the antecedent and leaves
+`{p} ?- p`. Repeated clarification, as performed by `CLARIFY_TAC []`, then
+closes the goal.
+
+``` hol4
+classicalLib.CLARIFY_STEP_TAC []
+```
+
+### See also
+
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC),
+[`classicalLib.SAFE_STEP_TAC`](#classicalLib.SAFE_STEP_TAC),
+[`clasetLib`](#clasetLib),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.Intro`](#clasetLib.Intro),
+[`clasetLib.SElim`](#clasetLib.SElim),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`clasetLib.Del`](#clasetLib.Del)

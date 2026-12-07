@@ -1,0 +1,34 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_SLOW_STEP_TAC`
+
+``` hol4
+classicalLib.CS_SLOW_STEP_TAC : clasetLib.claset -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Claset-explicit form of `SLOW_STEP_TAC`.
+
+`CS_SLOW_STEP_TAC cs` runs the steps of
+[`classicalLib.SLOW_STEP_TAC`](#classicalLib.SLOW_STEP_TAC) with the claset
+`cs`. It takes no theorem list, and returns every result as an
+`NTactical.ntactic`, where `SLOW_STEP_TAC` keeps only the first.
+
+### Failure
+
+Returns no result where `SLOW_STEP_TAC` would fail.
+
+### Example
+
+``` hol4
+val slow_step =
+  classicalLib.CS_SLOW_STEP_TAC (clasetLib.the_claset ());
+```
+
+### See also
+
+[`classicalLib.SLOW_STEP_TAC`](#classicalLib.SLOW_STEP_TAC),
+[`classicalLib.CS_STEP_TAC`](#classicalLib.CS_STEP_TAC),
+[`classicalLib.CS_INST_STEP_TAC`](#classicalLib.CS_INST_STEP_TAC),
+[`classicalLib.CS_SLOW_TAC`](#classicalLib.CS_SLOW_TAC),
+[`clasetLib`](#clasetLib)

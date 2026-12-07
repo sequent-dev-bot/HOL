@@ -1,0 +1,33 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_STEP_TAC`
+
+``` hol4
+classicalLib.CS_STEP_TAC : clasetLib.claset -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Claset-explicit form of `STEP_TAC`.
+
+`CS_STEP_TAC cs` runs the steps of
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC) with the claset `cs`.
+It takes no theorem list, and returns every result as an
+`NTactical.ntactic`, where `STEP_TAC` keeps only the first.
+
+### Failure
+
+Returns no result where `STEP_TAC` would fail.
+
+### Example
+
+``` hol4
+val step = classicalLib.CS_STEP_TAC (clasetLib.the_claset ());
+```
+
+### See also
+
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC),
+[`classicalLib.CS_SLOW_STEP_TAC`](#classicalLib.CS_SLOW_STEP_TAC),
+[`classicalLib.CS_INST_STEP_TAC`](#classicalLib.CS_INST_STEP_TAC),
+[`classicalLib.CS_FAST_TAC`](#classicalLib.CS_FAST_TAC),
+[`clasetLib`](#clasetLib)

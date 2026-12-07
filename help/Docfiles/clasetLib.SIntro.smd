@@ -1,0 +1,38 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SIntro`
+
+``` hol4
+clasetLib.SIntro : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as a safe introduction rule for one tactic invocation.
+
+In the theorem list of a classical, tableau, clasimp or Aesop tactic,
+`SIntro th` adds `th` to that call's claset as a safe introduction rule:
+its conclusion is matched against the goal and its premises become
+subgoals. The persistent counterpart is the `[sintro]` attribute.
+Attributes, and the treatment of unmarked theorems, are described in
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Constructing `SIntro th` does not validate the rule. A tactic that consumes
+the marker fails if `th` cannot be converted to introduction-rule form.
+
+### Example
+
+``` hol4
+classicalLib.SAFE_TAC [clasetLib.SIntro my_rule]
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.Intro`](#clasetLib.Intro),
+[`clasetLib.SElim`](#clasetLib.SElim),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Del`](#clasetLib.Del),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

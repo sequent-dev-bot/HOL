@@ -1,0 +1,43 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SLOW_ASTAR_TAC`
+
+``` hol4
+classicalLib.SLOW_ASTAR_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by A* classical search that also tries unsafe rules.
+
+`SLOW_ASTAR_TAC thms` is [`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC)
+with the step of
+[`classicalLib.SLOW_STEP_TAC`](#classicalLib.SLOW_STEP_TAC).
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+As for `BEST_TAC`.
+
+### Example
+
+``` hol4
+Theorem slow_astar_tac_example:
+  (p \/ q) ==> (p ==> r) ==> (q ==> r) ==> r
+Proof
+  classicalLib.SLOW_ASTAR_TAC []
+QED
+```
+
+### See also
+
+[`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC),
+[`classicalLib.SLOW_BEST_TAC`](#classicalLib.SLOW_BEST_TAC),
+[`classicalLib.SLOW_TAC`](#classicalLib.SLOW_TAC),
+[`classicalLib.FIRST_BEST_TAC`](#classicalLib.FIRST_BEST_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.SLOW_STEP_TAC`](#classicalLib.SLOW_STEP_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

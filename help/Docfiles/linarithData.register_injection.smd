@@ -1,0 +1,68 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `register_injection`
+
+``` hol4
+linarithData.register_injection :
+  linarithData.linarith_injection -> unit
+```
+
+------------------------------------------------------------------------
+
+Registers an injection between two linear-arithmetic carriers.
+
+The argument is a record
+
+``` hol4
+type linarith_injection = {
+  from_ty : hol_type,
+  to_ty : hol_type,
+  inj : term,
+  hom : {le : thm, lt : thm, eq : thm, add : thm, mul : thm}
+}
+```
+
+where `inj : from_ty -> to_ty` is the injection constant. The theorems
+in `hom` state that `inj` preserves the carriers' structure: `le`, `lt`
+and `eq` relate `inj m <= inj n`, `inj m < inj n` and `inj m = inj n` to
+the corresponding relations of `m` and `n`, as equivalences or
+implications, and `add` and `mul` are the equations relating
+`inj (m + n)` and `inj (m * n)` to `inj m + inj n` and `inj m * inj n`,
+in either orientation.
+
+With the injection registered, the procedures read an application of `inj`
+to a `from_ty` term built from sums, products, successors, literals and
+atoms as that linear term carried into `to_ty`; one whose sums and
+products contain a subtraction, negation or division of `from_ty` stays an
+atom. Replay lifts `from_ty` relations along `inj` with `le`, `lt` and
+`eq`, and pushes `inj` inwards with `add` and `mul`. Using an injection
+needs the instances of both carriers. An injection registered earlier with
+the same pair of types or the same constant is replaced, without a
+warning. The registration lasts for the rest of the session.
+
+### Failure
+
+Never fails. A theorem of `hom` that does not have the shape described is
+unused rather than rejected.
+
+### Example
+
+The registration made by loading `intLinarith`:
+
+``` hol4
+val _ =
+  linarithData.register_injection
+    {from_ty = numSyntax.num,
+     to_ty = intSyntax.int_ty,
+     inj = intSyntax.int_injection,
+     hom =
+       {le = integerTheory.INT_LE,
+        lt = integerTheory.INT_LT,
+        eq = integerTheory.INT_INJ,
+        add = integerTheory.INT_ADD,
+        mul = integerTheory.INT_MUL}};
+```
+
+### See also
+
+[`linarithData.register_instance`](#linarithData.register_instance),
+[`linarithLib`](#linarithLib)

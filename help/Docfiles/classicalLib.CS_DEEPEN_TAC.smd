@@ -1,0 +1,36 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CS_DEEPEN_TAC`
+
+``` hol4
+classicalLib.CS_DEEPEN_TAC : clasetLib.claset ->
+                          {start : int} -> NTactical.ntactic
+```
+
+------------------------------------------------------------------------
+
+Claset-explicit form of `DEEPEN_TAC`, with a given starting bound.
+
+`CS_DEEPEN_TAC cs {start = n}` runs the search of
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC) with the claset `cs`
+and the bounds `n`, `n + 2`, ... up to 10. It takes no theorem list, and
+returns every result of the first successful bound as an
+`NTactical.ntactic`, where `DEEPEN_TAC` keeps only the first.
+
+### Failure
+
+Returns no result if no bound up to 10 yields a proof, in particular if
+`n` exceeds 10.
+
+### Example
+
+``` hol4
+val deep =
+  classicalLib.CS_DEEPEN_TAC (clasetLib.the_claset ()) {start = 2};
+```
+
+### See also
+
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.CS_FAST_TAC`](#classicalLib.CS_FAST_TAC),
+[`classicalLib.CS_INST_STEP_TAC`](#classicalLib.CS_INST_STEP_TAC),
+[`clasetLib`](#clasetLib)

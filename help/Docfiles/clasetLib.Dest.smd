@@ -1,0 +1,41 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `Dest`
+
+``` hol4
+clasetLib.Dest : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as an unsafe destruction rule for one tactic invocation.
+
+In the theorem list of a classical, tableau, clasimp or Aesop tactic,
+`Dest th` adds `th` to that call's claset as an unsafe destruction rule: it
+derives its conclusion from a major (first) premise matched against an
+assumption, and is converted internally to elimination form. The safe
+tactics (`SAFE_TAC`, `CLARIFY_TAC`, their step forms, `CLARSIMP_TAC`,
+`AESOP_SAFE_TAC`) do not apply unsafe rules; use `SDest th` for them. The
+persistent counterpart is the `[dest]` attribute, optionally with an Aesop
+success percentage as in `[dest=75]`. Attributes, and the treatment of
+unmarked theorems, are described in [`clasetLib`](#clasetLib).
+
+### Failure
+
+Constructing `Dest th` does not validate the rule. A tactic that consumes
+the marker fails if `th` cannot be converted to elimination-rule form.
+
+### Example
+
+``` hol4
+classicalLib.FAST_TAC [clasetLib.Dest my_rule]
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.SDest`](#clasetLib.SDest),
+[`clasetLib.Intro`](#clasetLib.Intro),
+[`clasetLib.Elim`](#clasetLib.Elim),
+[`clasetLib.Del`](#clasetLib.Del),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC)

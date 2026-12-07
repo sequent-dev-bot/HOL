@@ -1,0 +1,54 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `[arith]`
+
+``` hol4
+Theorem theorem_name[arith]:
+  statement
+```
+
+------------------------------------------------------------------------
+
+Declares a fact for linear arithmetic.
+
+A theorem declared with the attribute `[arith]` is added unchanged to the
+facts that the linarith procedures add to their hypotheses. The
+declaration is persistent and inherited by descendant theories. The
+linarith tactics and the clasimp and Aesop solvers read the `[arith]` set
+of the context they run in;
+[`LINARITH_ss`](#linarithLib.LINARITH_ss) and
+[`linarith_solver`](#linarithLib.linarith_solver) read the global set.
+The set is initially empty.
+[`remove_arith`](#linarithData.remove_arith) removes a declaration.
+
+### Failure
+
+The attribute takes no arguments.
+
+### Example
+
+``` hol4
+Definition linarith_threshold_def:
+  linarith_threshold = (7 : num)
+End
+
+Theorem linarith_threshold_lower_bound[arith]:
+  3 <= linarith_threshold
+Proof
+  simp [linarith_threshold_def]
+QED
+
+Theorem arith_attribute_example:
+  2 < linarith_threshold
+Proof
+  linarithLib.LINARITH_TAC []
+QED
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`linarithLib.LINARITH_ss`](#linarithLib.LINARITH_ss),
+[`linarithLib.linarith_solver`](#linarithLib.linarith_solver),
+[`linarithData.arith_split`](#linarithData.arith_split),
+[`linarithData.remove_arith`](#linarithData.remove_arith)

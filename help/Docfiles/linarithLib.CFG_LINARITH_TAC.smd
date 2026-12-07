@@ -1,0 +1,47 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CFG_LINARITH_TAC`
+
+``` hol4
+linarithLib.CFG_LINARITH_TAC :
+  linarithLib.linarith_config -> thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Runs `LINARITH_TAC` with explicit limits.
+
+The configuration is the record `{neq_limit : int, split_limit : int}`.
+`CFG_LINARITH_TAC {neq_limit, split_limit} thms` is
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC) with these
+limits. When a refutation involves more than `neq_limit` disequalities,
+the search ignores them instead of splitting each into its two strict
+cases. `split_limit` bounds the operator splits and, separately, the
+rounds of atom facts along one branch; disjunction splits are not
+bounded. `linarithLib.default_config` is
+`{neq_limit = 9, split_limit = 9}`.
+
+### Failure
+
+As for `LINARITH_TAC`.
+
+### Example
+
+``` hol4
+val cfg : linarithLib.linarith_config =
+  {neq_limit = 1, split_limit = 9};
+
+Theorem cfg_linarith_tac_example:
+  !x : num. x <> 1 /\ x <= 1 ==> x < 1
+Proof
+  rpt strip_tac >>
+  linarithLib.CFG_LINARITH_TAC cfg []
+QED
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`linarithLib.SIMPLE_LINARITH_TAC`](#linarithLib.SIMPLE_LINARITH_TAC),
+[`linarithLib.CFG_LINARITH_TAC_BUDGETED`](#linarithLib.CFG_LINARITH_TAC_BUDGETED),
+[`linarithLib.default_config`](#linarithLib.default_config)

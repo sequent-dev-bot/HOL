@@ -1,0 +1,54 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `linarith_solver`
+
+``` hol4
+linarithLib.linarith_solver : Traverse.ssolver
+```
+
+------------------------------------------------------------------------
+
+The unsafe simplifier solver `"lin_arith"`.
+
+The solver proves a side condition by the search of
+[`linarithLib.LINARITH_PROVE`](#linarithLib.LINARITH_PROVE) from the
+simplifier's context theorems and the [`[arith]`](#linarithData.arith)
+facts, sharing the cache of [`LINARITH_ss`](#linarithLib.LINARITH_ss). A
+condition that is not an arithmetic relation is proved only when the
+context is arithmetically contradictory; a context with no arithmetic in
+it is not tried.
+
+The clasimp and Aesop simpsets carry solvers of this name, built by
+[`linarith_solver_with_facts`](#linarithLib.linarith_solver_with_facts)
+from the context's `[arith]` facts. `simpLib.ExclX "solver:lin_arith"`
+suppresses such a solver for one call, and
+`simpLib.remove_solver "lin_arith"` removes it from a simpset.
+
+### Failure
+
+Fails, with `HOL_ERR`, on a condition it cannot prove; the simplifier then
+treats it as not applicable.
+
+### Example
+
+``` hol4
+val arithmetic_ss =
+  simpLib.add_unsafe_solver linarithLib.linarith_solver
+    (BasicProvers.srw_ss ());
+
+Theorem linarith_solver_example:
+  !x y z : num. x <= y /\ y <= z ==> x <= z
+Proof
+  rpt strip_tac >>
+  simpLib.FULL_SIMP_TAC arithmetic_ss []
+QED
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithLib.LINARITH_ss`](#linarithLib.LINARITH_ss),
+[`linarithLib.linarith_solver_with_facts`](#linarithLib.linarith_solver_with_facts),
+[`simpLib.add_unsafe_solver`](#simpLib.add_unsafe_solver),
+[`simpLib.remove_solver`](#simpLib.remove_solver),
+[`linarithData.arith`](#linarithData.arith),
+[`linarithLib.linarith_solver_budgeted`](#linarithLib.linarith_solver_budgeted)

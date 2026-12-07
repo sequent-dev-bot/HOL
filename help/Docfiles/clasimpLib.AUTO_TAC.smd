@@ -1,0 +1,78 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `AUTO_TAC`
+
+``` hol4
+clasimpLib.AUTO_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Combines simplification, safe classical reasoning and bounded search.
+
+`AUTO_TAC thms` is `AUTO_DEPTH_TAC {blast = 4, depth = 2} thms`. It works
+with the context's claset and its clasimpset. The clasimpset is
+`srw_ss ()` changed as follows:
+
+- its congruence fragment is replaced by one whose conditional
+  congruence simplifies the condition and leaves the branches alone,
+  with the other congruences of `CONG_ss` and congruences that simplify
+  an existential bounded by list or set membership with the bound in
+  context; the conditional-rewrite depth is 40;
+- `simpLib.split_ss`, `boolSimps.ETA_ss` and `numSimps.SUC_FILTER_ss`
+  are added;
+- `APPEND_ASSOC` is removed, and the `list EQ` fragment is replaced by
+  one that cancels a common prefix or suffix of a list equation without
+  re-nesting appends;
+- the rewrite `~P \/ Q <=> (P ==> Q)` is added, and a procedure that
+  proves an equivalence of two statements that differ only in the order
+  of conjuncts, disjuncts or equation sides;
+- the order procedure `orderLib.ORDER_ss`, `numSimps.ARITH_AC_ss`, and
+  the linear-arithmetic procedure `linarithLib.LINARITH_ss` with the
+  context's `[arith]` facts, which is also an unsafe solver, are added;
+- the safe solvers close a goal by an assumption, reflexivity, `T` or
+  an assumption `F`, and the subgoaler discharges a side condition
+  whose variables the rewrite leaves undetermined by reading witnesses
+  off the context assumptions.
+
+The clasimpset follows changes to `srw_ss ()`.
+
+The tactic simplifies the goal with its assumptions, applies safe
+classical steps, and then tries on each remaining goal, in turn, tableau
+search at resource bound 4 and non-duplicating classical depth search at
+bounds 1 and 2, the latter with simplification as an unsafe wrapper. A
+final safe pass uses simplification as a safe wrapper. Goals that no
+search solves are left for the user.
+
+Rule markers in `thms` change the claset for this call; `Simp th` and
+`Iff th` add a rewrite, or an `[iff]` declaration, for this call;
+simplifier controls such as `Once`, `Excl`, `Cong` and `simpLib.Split`
+are passed to the simplifier; the other theorems are facts, inserted as
+assumptions or, if implications, used as unsafe destruction rules. See
+[`clasetLib`](#clasetLib).
+
+### Failure
+
+Fails if the call leaves the goal unchanged, up to alpha conversion.
+Also fails if a marked rule is ill-formed or `thms` contains a marker the
+clasimp tactics do not accept.
+
+### Example
+
+``` hol4
+Theorem auto_tac_example:
+  (p ==> q) ==> p ==> q
+Proof
+  clasimpLib.AUTO_TAC []
+QED
+```
+
+### See also
+
+[`clasimpLib.AUTO_DEPTH_TAC`](#clasimpLib.AUTO_DEPTH_TAC),
+[`clasimpLib.CS_AUTO_TAC`](#clasimpLib.CS_AUTO_TAC),
+[`clasimpLib.FORCE_TAC`](#clasimpLib.FORCE_TAC),
+[`clasimpLib.CLARSIMP_TAC`](#clasimpLib.CLARSIMP_TAC),
+[`clasetLib.Simp`](#clasetLib.Simp),
+[`clasetLib.Iff`](#clasetLib.Iff),
+[`bossLib.SIMP_TAC`](#bossLib.SIMP_TAC),
+[`simpLib.split_ss`](#simpLib.split_ss)

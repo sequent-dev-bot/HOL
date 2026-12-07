@@ -1,0 +1,36 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `AUTO_DEPTH_TAC`
+
+``` hol4
+clasimpLib.AUTO_DEPTH_TAC :
+  {blast : int, depth : int} -> thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Runs `AUTO_TAC` with explicit tableau and classical-search bounds.
+
+`AUTO_DEPTH_TAC {blast = m, depth = n} thms` is
+[`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC) with its search stage
+changed: tableau search (as by `tableauLib.BLAST_DEPTH_TAC`) runs at bound
+`m`, and non-duplicating classical depth search (as by
+`classicalLib.CS_DEPTH_SOLVE_TAC`) at the bounds 1, 2, 4, ... doubling up
+to `n`. A bound of zero or less skips the corresponding search.
+`AUTO_TAC` uses `{blast = 4, depth = 2}`.
+
+### Failure
+
+As for `AUTO_TAC`.
+
+### Example
+
+``` hol4
+clasimpLib.AUTO_DEPTH_TAC {blast = 6, depth = 4} []
+```
+
+### See also
+
+[`clasimpLib.AUTO_TAC`](#clasimpLib.AUTO_TAC),
+[`clasimpLib.CS_AUTO_TAC`](#clasimpLib.CS_AUTO_TAC),
+[`classicalLib.CS_DEPTH_SOLVE_TAC`](#classicalLib.CS_DEPTH_SOLVE_TAC),
+[`tableauLib.CS_BLAST_DEPTH_TAC`](#tableauLib.CS_BLAST_DEPTH_TAC)

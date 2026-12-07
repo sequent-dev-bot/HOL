@@ -1,0 +1,26 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `temp_delrule`
+
+``` hol4
+clasetLib.temp_delrule : string -> unit
+```
+
+------------------------------------------------------------------------
+
+Removes a rule from the global claset for the current session only.
+
+`temp_delrule name` is [`clasetLib.delrule`](#clasetLib.delrule) without
+the record in the current theory: descendant theories do not inherit the
+removal. It also removes a rule stored under `name` exactly as written,
+such as one added by [`clasetLib.temp_add_rule`](#clasetLib.temp_add_rule)
+under an unqualified name.
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`clasetLib.delrule`](#clasetLib.delrule),
+[`clasetLib.temp_add_rule`](#clasetLib.temp_add_rule),
+[`clasetLib.Del`](#clasetLib.Del)

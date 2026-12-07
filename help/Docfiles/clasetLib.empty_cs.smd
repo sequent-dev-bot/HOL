@@ -1,0 +1,30 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `empty_cs`
+
+``` hol4
+clasetLib.empty_cs : clasetLib.claset
+```
+
+------------------------------------------------------------------------
+
+The claset with no rules and no wrappers.
+
+`empty_cs` contains neither declarations nor wrappers, and none of the
+rules derived from `TypeBase` that the global claset carries. Build a
+claset for the `CS_` tactics from it with
+[`clasetLib.add_rule`](#clasetLib.add_rule) and
+[`clasetLib.merge_cs`](#clasetLib.merge_cs).
+
+### Example
+
+``` hol4
+val my_cs =
+  clasetLib.add_rule {kind = clasetRules.Intro, safe = true, prio = NONE}
+    ("my_intro", my_intro) clasetLib.empty_cs;
+```
+
+### See also
+
+[`clasetLib.add_rule`](#clasetLib.add_rule),
+[`clasetLib.merge_cs`](#clasetLib.merge_cs),
+[`clasetLib.the_claset`](#clasetLib.the_claset)

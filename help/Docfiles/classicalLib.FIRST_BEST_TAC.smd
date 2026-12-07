@@ -1,0 +1,44 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `FIRST_BEST_TAC`
+
+``` hol4
+classicalLib.FIRST_BEST_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by best-first search, expanding the first goal that can step.
+
+`FIRST_BEST_TAC thms` is [`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC)
+except that, where no safe step applies, it expands the leftmost goal to
+which an instantiating or unsafe step applies rather than always the first
+goal.
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+As for `BEST_TAC`.
+
+### Example
+
+``` hol4
+Theorem first_best_tac_example:
+  (p /\ q) ==> (q /\ p)
+Proof
+  classicalLib.FIRST_BEST_TAC []
+QED
+```
+
+### See also
+
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC),
+[`classicalLib.SLOW_BEST_TAC`](#classicalLib.SLOW_BEST_TAC),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

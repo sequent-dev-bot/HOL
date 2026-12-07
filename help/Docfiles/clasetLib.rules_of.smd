@@ -1,0 +1,37 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `rules_of`
+
+``` hol4
+clasetLib.rules_of :
+  clasetLib.claset -> (clasetLib.rulespec * (string * thm)) list
+```
+
+------------------------------------------------------------------------
+
+Lists the declarations of a claset.
+
+`rules_of cs` returns every declaration of `cs` as its classification,
+name and theorem, the theorem in the canonical form it is stored in. The
+list is grouped by classification: safe introduction, elimination and
+destruction rules, then unsafe introduction, elimination and destruction
+rules, then forward and normalisation rules, safe before unsafe. Within a
+group, rules producing fewer subgoals come first, then later declarations
+before earlier ones. The constructor distinctness rules derived from
+`TypeBase` are derived on demand and are not listed; constructor
+injectivity rules are.
+
+### Failure
+
+Never fails.
+
+### Example
+
+``` hol4
+map (fst o snd) (clasetLib.rules_of (clasetLib.the_claset ()))
+```
+
+### See also
+
+[`clasetLib.pp_claset`](#clasetLib.pp_claset),
+[`clasetLib.the_claset`](#clasetLib.the_claset),
+[`clasetLib.add_rule`](#clasetLib.add_rule)

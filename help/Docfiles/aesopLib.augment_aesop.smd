@@ -1,0 +1,52 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `augment_aesop`
+
+``` hol4
+aesopLib.augment_aesop :
+  {name : string, phase : aesopLib.rphase,
+   tactic : NTactical.ntactic} -> unit
+```
+
+------------------------------------------------------------------------
+
+Registers a session-local tactic rule for Aesop.
+
+`augment_aesop {name, phase, tactic}` registers `tactic` as a rule that
+Aesop offers on every goal in the given phase, for the Aesop calls that
+follow in the current session; it is not stored in a theory. The phases
+are:
+
+| Phase | Meaning |
+|---|---|
+| `aesopRule.RNorm k` | normalisation with integer penalty `k` |
+| `aesopRule.RSafe` | safe rule |
+| `aesopRule.RUnsafe n` | unsafe rule with success percentage `n` |
+
+Normalisation rules with lower penalties run first; an unsafe percentage
+must be from 1 to 100. The tactic sees a HOL goal in which the search's
+metavariables are fixed, so it cannot instantiate them. A result that
+leaves the goal unchanged does not count as an application, and a
+normalisation rule must solve the goal or leave exactly one goal.
+
+### Failure
+
+Never fails. Errors and unsuitable results of `tactic`, and an unsafe
+percentage out of range, arise when Aesop tries the rule.
+
+### Example
+
+``` hol4
+val _ =
+  aesopLib.augment_aesop
+    {name = "strip-conjunction",
+     phase = aesopRule.RSafe,
+     tactic = NTactical.LIFT (REPEAT CONJ_TAC)};
+```
+
+### See also
+
+[`aesopLib.augment_aesop_rule`](#aesopLib.augment_aesop_rule),
+[`aesopLib.AESOP_TAC`](#aesopLib.AESOP_TAC),
+[`aesopLib.AESOP_SAFE_TAC`](#aesopLib.AESOP_SAFE_TAC),
+[`clasetLib`](#clasetLib),
+[`NTactical.LIFT`](#NTactical.LIFT)

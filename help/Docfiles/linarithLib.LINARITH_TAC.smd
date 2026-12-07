@@ -1,0 +1,59 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `LINARITH_TAC`
+
+``` hol4
+linarithLib.LINARITH_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Proves a goal by linear arithmetic, with case splitting.
+
+`LINARITH_TAC thms` is
+[`CFG_LINARITH_TAC default_config thms`](#linarithLib.CFG_LINARITH_TAC).
+It adds the [`[arith]`](#linarithData.arith) facts and `thms` to the
+assumptions, negates the conclusion into them, drops assumptions with no
+arithmetic content, and puts the rest in negation normal form, splitting
+conjunctions and existentials into separate assumptions.
+
+It then tries to refute the assumptions, splitting cases only when that
+fails: first on a disjunctive assumption (the one with the fewest cases
+still consistent with the literals), otherwise by an operator-splitting
+rule, and both cases are searched in turn. When neither applies, it adds
+the facts the registered instances supply about the atoms present (for
+the shipped instances, facts about division, modulus and `Num`) and tries
+again, until no new fact appears.
+
+The operator-splitting rules are the
+[`[arith_split]`](#linarithData.arith_split) declarations, the rules of the
+instances (for `MIN`, `MAX`, natural subtraction and absolute value), and
+the theorems given in `thms` as `simpLib.Split th`. Every other marker in
+`thms` is rejected.
+
+### Failure
+
+Fails unless every case is refuted, in particular if a needed carrier has
+no registered instance or the split limit is exceeded. Also fails if
+`thms` contains a marker other than `Split`, or a `Split` theorem that is
+not a splitting rule.
+
+### Example
+
+``` hol4
+Theorem linarith_tac_example:
+  !m n : num. MIN m n <= m
+Proof
+  rpt strip_tac >>
+  linarithLib.LINARITH_TAC []
+QED
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithLib.SIMPLE_LINARITH_TAC`](#linarithLib.SIMPLE_LINARITH_TAC),
+[`linarithLib.CFG_LINARITH_TAC`](#linarithLib.CFG_LINARITH_TAC),
+[`linarithData.arith`](#linarithData.arith),
+[`linarithData.arith_split`](#linarithData.arith_split),
+[`splitLib.SPLIT_TAC`](#splitLib.SPLIT_TAC),
+[`linarithLib.LINARITH_TAC_BUDGETED`](#linarithLib.LINARITH_TAC_BUDGETED)

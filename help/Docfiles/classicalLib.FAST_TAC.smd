@@ -1,0 +1,50 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `FAST_TAC`
+
+``` hol4
+classicalLib.FAST_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by depth-first classical search.
+
+`FAST_TAC thms` searches depth-first with the step of
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC), expanding the first goal
+that does not depend on an unresolved unknown (or the first goal, if all
+do). Once a goal is solved, its remaining alternatives are discarded if
+they cannot affect the other goals, and a state that repeats one of its
+ancestors is dropped. There is no depth or node bound,
+so the search can diverge. The tactic succeeds only with a complete proof.
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+Fails if the search finds no proof; it may diverge instead. A proof whose
+kernel replay fails is discarded and the search continues. Also fails if a
+marked rule is ill-formed or `thms` contains a marker the classical tactics
+do not accept.
+
+### Example
+
+``` hol4
+Theorem fast_tac_example:
+  (?x. x = a) /\ (p \/ ~p)
+Proof
+  classicalLib.FAST_TAC []
+QED
+```
+
+### See also
+
+[`classicalLib.SLOW_TAC`](#classicalLib.SLOW_TAC),
+[`classicalLib.BEST_TAC`](#classicalLib.BEST_TAC),
+[`classicalLib.FIRST_BEST_TAC`](#classicalLib.FIRST_BEST_TAC),
+[`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

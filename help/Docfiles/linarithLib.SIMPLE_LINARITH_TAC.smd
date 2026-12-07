@@ -1,0 +1,42 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SIMPLE_LINARITH_TAC`
+
+``` hol4
+linarithLib.SIMPLE_LINARITH_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Proves a goal from linear constraints without preprocessing.
+
+`SIMPLE_LINARITH_TAC thms` adds the [`[arith]`](#linarithData.arith) facts
+and `thms` to the assumptions and runs one refutation, with the default
+disequality limit, using the carrier's discreteness where it has one.
+Unlike [`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC) it does
+no relevance filtering, normal-form conversion, case splitting or atom
+facts, so it suits a goal whose assumptions are already arithmetic
+literals.
+
+### Failure
+
+Fails if the refutation fails or a needed carrier has no registered
+instance. Also fails if `thms` contains any marker, `Split` included.
+
+### Example
+
+``` hol4
+Theorem simple_linarith_tac_example:
+  !x y z : num. x <= y /\ y < z ==> x < z
+Proof
+  rpt strip_tac >>
+  linarithLib.SIMPLE_LINARITH_TAC []
+QED
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`linarithLib.CFG_LINARITH_TAC`](#linarithLib.CFG_LINARITH_TAC),
+[`linarithLib.LINARITH_PROVE`](#linarithLib.LINARITH_PROVE),
+[`linarithLib.SIMPLE_LINARITH_TAC_BUDGETED`](#linarithLib.SIMPLE_LINARITH_TAC_BUDGETED)

@@ -1,0 +1,38 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `SDest`
+
+``` hol4
+clasetLib.SDest : thm -> thm
+```
+
+------------------------------------------------------------------------
+
+Marks a theorem as a safe destruction rule for one tactic invocation.
+
+In the theorem list of a classical, tableau, clasimp or Aesop tactic,
+`SDest th` adds `th` to that call's claset as a safe destruction rule: it
+derives its conclusion from a major (first) premise matched against an
+assumption, and is converted internally to elimination form. The persistent
+counterpart is the `[sdest]` attribute. Attributes, and the treatment of
+unmarked theorems, are described in [`clasetLib`](#clasetLib).
+
+### Failure
+
+Constructing `SDest th` does not validate the rule. A tactic that consumes
+the marker fails if `th` cannot be converted to elimination-rule form.
+
+### Example
+
+``` hol4
+classicalLib.SAFE_TAC [clasetLib.SDest my_rule]
+```
+
+### See also
+
+[`clasetLib`](#clasetLib),
+[`clasetLib.Dest`](#clasetLib.Dest),
+[`clasetLib.SIntro`](#clasetLib.SIntro),
+[`clasetLib.SElim`](#clasetLib.SElim),
+[`clasetLib.Del`](#clasetLib.Del),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

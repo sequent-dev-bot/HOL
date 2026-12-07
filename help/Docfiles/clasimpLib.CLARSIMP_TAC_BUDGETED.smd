@@ -1,0 +1,28 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `CLARSIMP_TAC_BUDGETED`
+
+``` hol4
+clasimpLib.CLARSIMP_TAC_BUDGETED :
+  searchBudget.budget -> thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+`CLARSIMP_TAC` charging its work to a given budget.
+
+`CLARSIMP_TAC_BUDGETED budget thms` is
+[`clasimpLib.CLARSIMP_TAC`](#clasimpLib.CLARSIMP_TAC) `thms` with the
+work of the call charged to `budget` instead of to a fresh budget for
+each call; usage accumulates over every call that shares `budget`.
+
+### Failure
+
+Raises `searchBudget.LimitReached` when `budget` is exhausted.
+Otherwise as for `CLARSIMP_TAC`.
+
+### See also
+
+[`clasimpLib.CLARSIMP_TAC`](#clasimpLib.CLARSIMP_TAC),
+[`clasimpLib.FORCE_TAC_BUDGETED`](#clasimpLib.FORCE_TAC_BUDGETED),
+[`searchBudget`](#searchBudget),
+[`searchBudget.LimitReached`](#searchBudget.LimitReached)

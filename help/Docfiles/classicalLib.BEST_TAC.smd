@@ -1,0 +1,50 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `BEST_TAC`
+
+``` hol4
+classicalLib.BEST_TAC : thm list -> tactic
+```
+
+------------------------------------------------------------------------
+
+Solves a goal by best-first classical search.
+
+`BEST_TAC thms` searches best-first with the step of
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC), always expanding the
+first goal of a state. States are ordered by the total size of their open
+goals; all children of a state are enumerated when it is expanded, and a
+state already expanded is not expanded again. Expanded states are limited
+by `clasetSearch.node_limit` (default 100000; zero or a negative value
+disables the limit). The tactic succeeds only with a complete proof.
+
+Rule markers in `thms` change the claset for this call only; the other
+theorems are facts, inserted as assumptions or, if implications, used as
+unsafe destruction rules (see [`clasetLib`](#clasetLib)).
+
+### Failure
+
+Fails if the frontier is exhausted or the node limit is reached without a
+proof. A proof whose kernel replay fails is discarded and the search
+continues. Also fails if a marked rule is ill-formed or `thms` contains a
+marker the classical tactics do not accept.
+
+### Example
+
+``` hol4
+Theorem best_tac_example:
+  (p /\ q ==> r) ==> p ==> q ==> r
+Proof
+  classicalLib.BEST_TAC []
+QED
+```
+
+### See also
+
+[`classicalLib.SLOW_BEST_TAC`](#classicalLib.SLOW_BEST_TAC),
+[`classicalLib.FIRST_BEST_TAC`](#classicalLib.FIRST_BEST_TAC),
+[`classicalLib.FAST_TAC`](#classicalLib.FAST_TAC),
+[`classicalLib.ASTAR_TAC`](#classicalLib.ASTAR_TAC),
+[`classicalLib.DEEPEN_TAC`](#classicalLib.DEEPEN_TAC),
+[`classicalLib.STEP_TAC`](#classicalLib.STEP_TAC),
+[`classicalLib.SAFE_TAC`](#classicalLib.SAFE_TAC),
+[`classicalLib.CLARIFY_TAC`](#classicalLib.CLARIFY_TAC)

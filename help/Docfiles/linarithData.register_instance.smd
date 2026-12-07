@@ -1,0 +1,46 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `register_instance`
+
+``` hol4
+linarithData.register_instance :
+  linarithData.linarith_instance -> unit
+```
+
+------------------------------------------------------------------------
+
+Registers linear-arithmetic support for a carrier type.
+
+A `linarith_instance` supplies everything the procedures need for one
+carrier type: whether its order is discrete, term destructors and a
+literal constructor, the theorems replayed for addition, scaling, negated
+order, disequality and non-negativity, a normalising conversion, and the
+rewrites, splitting rules and atom facts used in preprocessing. The
+fields are described at the type in `linarithData.sig`.
+`register_instance` makes the instance available for the rest of the
+session. An existing instance for the same type is replaced, with a
+warning. Injections between carriers are registered separately with
+[`linarithData.register_injection`](#linarithData.register_injection).
+
+### Failure
+
+Fails if a kit theorem is neither an implication nor an equivalence
+(under universal quantifiers). Other defects in an instance cause
+failures only when a procedure uses it.
+
+### Example
+
+Calling this function after `linarithLib` has loaded replaces the
+natural-number instance with itself, with a warning.
+
+``` hol4
+fun reinstall_num_instance () =
+  linarithData.register_instance linarithNum.instance;
+```
+
+### See also
+
+[`linarithLib`](#linarithLib),
+[`linarithData.arith`](#linarithData.arith),
+[`linarithData.arith_split`](#linarithData.arith_split),
+[`linarithLib.LINARITH_TAC`](#linarithLib.LINARITH_TAC),
+[`linarithData.register_injection`](#linarithData.register_injection)

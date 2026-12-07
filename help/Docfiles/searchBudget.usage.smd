@@ -1,0 +1,24 @@
+>>__ Parse.temp_set_grammars $ valOf $ grammarDB {thyname="hol"};
+## `usage`
+
+``` hol4
+searchBudget.usage : searchBudget.budget -> searchBudget.usage
+```
+
+------------------------------------------------------------------------
+
+Returns the work charged to a budget so far.
+
+`usage budget` returns the record
+`{candidates, applications, normalization}` of the units of each kind
+charged to `budget` since it was created, including those charged by the
+consumers it was passed to.
+
+### Failure
+
+Never fails.
+
+### See also
+
+[`searchBudget`](#searchBudget),
+[`searchBudget.LimitReached`](#searchBudget.LimitReached)
