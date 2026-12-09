@@ -12317,14 +12317,15 @@ local
   val stripping = counting (one_model true_first)
   val finished = KK.Ended {ending = KK.Finished, message = "", errors = []}
   fun answered events = KK.static_session (events @ [finished])
-  (* Answers the [n]th request with the [n]th of [events], and the later
-     ones by a real solve of their problems, rewritten. *)
-  fun restaged rewrite events =
+  (* Answers the [n]th request with the event the [n]th of [answers]
+     makes of it, and the later ones by a real solve of their problems,
+     rewritten. *)
+  fun restaged rewrite answers =
     counting (fn request =>
-      if !requests <= length events
-      then answered [List.nth (events, !requests - 1)]
+      if !requests <= length answers
+      then answered [List.nth (answers, !requests - 1) request]
       else one_model rewrite request)
-  fun recording event = restaged I [event]
+  fun recording event = restaged I [K event]
   val never = Synchronized.var "refuted model cap tests" ()
   fun replaying plan body =
     let
@@ -12343,20 +12344,28 @@ local
     replaying plan (fn () =>
       KK.with_backend stripping (fn () => refute config goal))
   (* The first model of each request a [stripped] call of [goal] gets,
-     while replay certifies none. *)
+     while replay certifies none, each as an answer that places it at its
+     scope's problem in the request it answers. *)
   fun stripped_models config goal =
     let
       val models = ref []
       fun noting request =
         let val model = ref NONE
         in
-          models := !models @ [model];
+          models := !models @ [(request, model)];
           capturing model (one_model_request true_first request)
         end
+      fun placed ({problems, ...} : KK.request, ref (SOME (KK.Sat (i, m)))) =
+            let val scope = #comment (List.nth (problems, i))
+            in
+              SOME (fn ({problems, ...} : KK.request) =>
+                KK.Sat (Lib.index (fn p => #comment p = scope) problems, m))
+            end
+        | placed _ = NONE
     in
       replaying (K Stuck) (fn () =>
         KK.with_backend noting (fn () => refute config goal));
-      List.mapPartial ! (!models)
+      List.mapPartial placed (!models)
     end
   (* The model a real solve of [seed] finds for the [index]th problem of
      its first request.  [seed] differs from the goal it is staged in by a
