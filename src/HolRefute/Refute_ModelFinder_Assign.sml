@@ -377,7 +377,7 @@ struct
     end
 
   local
-    val replacement_constants =
+    val replace_constants = PURE_REWRITE_CONV
       [refuteTheory.FEMPTY_fempty', refuteTheory.FUPDATE_eq_fupdate',
        refuteTheory.FDOM_eq_fdom']
     fun pair_case_conv term =
@@ -394,7 +394,7 @@ struct
     fun in_clause_form term =
       let
         val theorem = QCONV (REDEPTH_CONV pair_case_conv THENC
-          PURE_REWRITE_CONV replacement_constants) term
+          replace_constants) term
         val replacement = rhs (concl theorem)
       in
         if Refute_Util.trusted theorem andalso
@@ -447,22 +447,25 @@ struct
       fun field_function term =
         let
           val (operator, record) = dest_comb term
-          val fields = case Refute_TypeBase.fetch (type_of record) of
-                           SOME info => map #2 (TypeBasePure.fields_of info)
-                         | NONE => []
-          fun among select candidate =
-            List.exists (same_const candidate o select) fields
         in
-          if among #accessor operator then SOME (operator, NONE, record)
-          else if is_comb operator andalso among #fupd (rator operator) then
-            SOME (operator, SOME (rand operator), record)
-          else NONE
+          case Refute_TypeBase.fetch (type_of record) of
+              NONE => NONE
+            | SOME info =>
+                let
+                  val fields = map #2 (TypeBasePure.fields_of info)
+                  fun among select candidate =
+                    List.exists (same_const candidate o select) fields
+                in
+                  if among #accessor operator then
+                    SOME (operator, NONE, record, info)
+                  else if is_comb operator andalso
+                          among #fupd (rator operator) then
+                    SOME (operator, SOME (rand operator), record, info)
+                  else NONE
+                end
         end
-      fun opened around (operator, update, record) =
+      fun opened around (operator, update, record, info) =
         let
-          val info = case Refute_TypeBase.fetch (type_of record) of
-                         SOME info => info
-                       | NONE => raise Unusable
           val _ = case MFH.constructors_for context (type_of record) of
                       [_] => ()
                     | _ => raise Unusable
@@ -814,8 +817,7 @@ struct
         end
     in
       List.all (fn (member, clauses) =>
-        not (null clauses) andalso List.all (clause_follows member) clauses)
-        ordered
+        List.all (clause_follows member) clauses) ordered
     end
 
   (* Rewritten clauses: a binder that a call does not pass and a
@@ -856,9 +858,8 @@ struct
       fun prove guard =
         if is_exists guard andalso not (mem guard (map concl conditions))
         then
-          List.foldr (fn (variable, theorem) =>
-            EXISTS (mk_exists (variable, concl theorem), variable) theorem)
-            (conjoined conditions (opened_guard dropped guard)) dropped
+          itlist Drule.SIMPLE_EXISTS dropped
+            (conjoined conditions (opened_guard dropped guard))
         else conjoined conditions guard
     in
       map prove guards
@@ -945,7 +946,7 @@ struct
           val per_call = map (moved binders conditions)
             (List.concat (map calls rest))
           val guards =
-            rev (op_mk_set aconv (rev (List.concat (map #2 per_call))))
+            Refute_Util.distinct_terms (List.concat (map #2 per_call))
           val dropped = List.concat (map #1 per_call)
         in
           if null conditions orelse null per_call orelse
@@ -1461,10 +1462,10 @@ struct
                  | Unusable => false
         in
           if null heads then NONE
-          else if fixpoint member_nodes then SOME (heads, true)
-          else if not self_edge then SOME (heads, true)
-          else if descends members then SOME (heads, true)
-          else SOME (heads, by_induction () orelse corecursive members)
+          else
+            SOME (heads, fixpoint member_nodes orelse not self_edge orelse
+                         descends members orelse by_induction () orelse
+                         corecursive members)
         end
       val decided =
         List.mapPartial decide
