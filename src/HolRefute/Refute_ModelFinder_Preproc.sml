@@ -1515,15 +1515,13 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
       recurse []
     end
 
-  fun static_args_in_term context original term =
+  (* Each call [is_call] accepts in [term], with its arguments and the
+     binders in scope.  [Term.dest_abs] frees a binder under its own name,
+     so one shadowing a formal is aconv to it where Isabelle would see a
+     Bound: an argument a binder reaches is never static, as fixing it
+     would fix the binder's value to the one the call site passes. *)
+  fun call_sites is_call term =
     let
-      val (formal_variables, matrix) = boolSyntax.strip_forall term
-      fun is_formal variable = Util.aconv_member variable formal_variables
-      (* [Term.dest_abs] frees a binder under its own name, so one shadowing
-         a formal is aconv to it where Isabelle would see a Bound.  Keep the
-         binders in scope with each call and never call an argument they
-         reach static: dropping it would fix the binder's value to the one
-         the call site passes. *)
       fun calls bound candidate arguments result =
         if Term.is_abs candidate then
           let val (variable, body) = Term.dest_abs candidate
@@ -1532,27 +1530,36 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           let val (function, argument) = Term.dest_comb candidate
               val after_argument = calls bound argument [] result
           in calls bound function (argument :: arguments) after_argument end
-        else if same_function candidate original orelse
-                is_ersatz_call context original candidate then
-          (bound, arguments) :: result
+        else if is_call candidate then
+          (bound, candidate, arguments) :: result
         else
           result
-      val call_sites = calls [] matrix [] []
+    in
+      calls [] term [] []
+    end
+
+  fun static_args_in_term context original term =
+    let
+      val (formal_variables, matrix) = boolSyntax.strip_forall term
+      fun is_formal variable = Util.aconv_member variable formal_variables
+      val sites = call_sites (fn candidate =>
+        same_function candidate original orelse
+        is_ersatz_call context original candidate) matrix
       fun applied index =
-        List.all (fn (_, arguments) => index < length arguments) call_sites
+        List.all (fn (_, _, arguments) => index < length arguments) sites
       fun terms_at index =
         if applied index then
-          map (fn (_, arguments) => List.nth (arguments, index)) call_sites
+          map (fn (_, _, arguments) => List.nth (arguments, index)) sites
         else
           []
       fun locally_bound_at index =
         applied index andalso
-        List.exists (fn (bound, arguments) =>
+        List.exists (fn (bound, _, arguments) =>
           List.exists (fn variable =>
             Term.free_in variable (List.nth (arguments, index))) bound)
-          call_sites
+          sites
       val maximum = List.foldl Int.max 0
-        (map (fn (_, arguments) => length arguments) call_sites)
+        (map (fn (_, _, arguments) => length arguments) sites)
       val sets = List.tabulate (maximum, fn index =>
         Util.distinct_terms (terms_at index))
       fun first_equal singleton =
@@ -1571,9 +1578,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
               NONE
         | classify _ = NONE
     in
-      if null call_sites then []
-      else List.mapPartial classify
-        (Lib.enumerate 0 sets)
+      List.mapPartial classify (Lib.enumerate 0 sets)
     end
 
   fun same_static ((left_index, left_term),
@@ -1591,6 +1596,98 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
           List.filter (fn parameter =>
             List.exists (fn other => same_static (parameter, other)) current)
             result) first rest
+
+  (* For a constant its definition record defines with others, the
+     positions of the constant that every call within the group fills
+     with a closed term or with a parameter of the calling equation, at a
+     position that is itself kept: a copy fixing only these keeps the same
+     fixed terms at any recursion depth.  A missing argument, a bound or
+     pattern variable, or any other term at a position, or a position fed
+     from one so marked, is not kept.  NONE for a constant defined alone or
+     whose group has an equation the kernel did not prove. *)
+  fun mutual_static_indices original =
+    let
+      fun equations constant =
+        case DefnBase.lookup_userdef constant of
+            SOME {thm = DefnBase.STDEQNS theorem, ...} =>
+              if Refute_Util.trusted theorem then
+                SOME (map (#2 o boolSyntax.strip_forall)
+                  (boolSyntax.strip_conj (Thm.concl theorem)))
+              else NONE
+          | _ => NONE
+      fun closed candidate = null (Term.free_vars candidate)
+      fun positions members equations =
+        let
+          fun member constant = Lib.index (Term.same_const constant) members
+          fun is_member candidate =
+            List.exists (Term.same_const candidate) members
+          val sides = map (fn equation =>
+            let val (left, right) = boolSyntax.dest_eq equation
+                val (head, parameters) = HolKernel.strip_comb left
+            in (member head, parameters, right) end) equations
+          fun arity index = List.foldl Int.max 0
+            (List.mapPartial (fn (owner, parameters, _) =>
+               if owner = index then SOME (length parameters) else NONE) sides)
+          fun read ((owner, parameters, right), (bad, sources)) =
+            let
+              fun formal argument =
+                if Term.is_var argument andalso
+                   length (List.filter (Term.aconv argument) parameters) = 1
+                then SOME (Lib.index (Term.aconv argument) parameters)
+                else NONE
+              fun call ((bound, head, arguments), result) =
+                let
+                  val callee = member head
+                  fun position (index, (bad, sources)) =
+                    if index >= length arguments then
+                      ((callee, index) :: bad, sources)
+                    else
+                      let val argument = List.nth (arguments, index)
+                      in
+                        if closed argument then (bad, sources)
+                        else if Util.aconv_member argument bound then
+                          ((callee, index) :: bad, sources)
+                        else case formal argument of
+                            SOME source =>
+                              (bad, ((callee, index), (owner, source)) ::
+                                 sources)
+                          | NONE => ((callee, index) :: bad, sources)
+                      end
+                in
+                  List.foldl position result (List.tabulate (arity callee, I))
+                end
+            in
+              List.foldl call (bad, sources) (call_sites is_member right)
+            end
+          val (bad, sources) = List.foldl read ([], []) sides
+          fun predecessors position =
+            List.mapPartial (fn (target, source) =>
+              if target = position then SOME source else NONE) sources
+          val owner = member original
+          fun kept index =
+            not (ImplicitGraph.dfs predecessors
+              (Lib.pair_compare (Int.compare, Int.compare))
+              (fn _ => fn position => fn found =>
+                found orelse Lib.mem position bad)
+              (owner, index) false)
+        in
+          List.filter kept (List.tabulate (arity owner, I))
+        end
+    in
+      case DefnBase.lookup_indn original of
+          SOME (_, names as _ :: _ :: _) =>
+            let
+              (* a name of the record may outlive its constant *)
+              val members = List.mapPartial (Lib.total Term.prim_mk_const)
+                names
+              val read = List.mapPartial equations members
+            in
+              if length read = length names then
+                SOME (positions members (List.concat read))
+              else NONE
+            end
+        | _ => NONE
+    end
 
   fun is_special_eligible_arg bound argument =
     let
@@ -1704,7 +1801,15 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
                 (MFH.equational_fun_axioms context original)
               val static =
                 if is_choice original then [(0, NONE)]
-                else static_args_in_terms context original old_axioms
+                else
+                  let
+                    val own = static_args_in_terms context original old_axioms
+                  in
+                    case mutual_static_indices original of
+                        NONE => own
+                      | SOME kept => List.filter (fn (index, _) =>
+                          Lib.mem index kept) own
+                  end
               val fixed_indices =
                 overlapping_indices static eligible arguments
             in

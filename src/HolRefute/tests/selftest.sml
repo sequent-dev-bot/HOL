@@ -51,7 +51,9 @@ local open byteTheory in end
    [preprocess_check], with the context's [simp_table] and
    [Refute_ModelFinder_Preproc.preprocess_formulas]: the user clause
    filter keeps every premised clause out of that table, so no public
-   route hands preprocessing one.
+   route hands preprocessing one.  "a mutual group's copies stay few and
+   keep their evidence" uses [preprocess_check] to read the copies in the
+   first problem sent: how many there are shows in no verdict.
    The twelfth is assembly's stages ([Refute_ModelFinder_Util]'s stage
    counters, [Refute_ModelFinder_Kodkod.assembly_calls] and
    [Refute_ModelFinder_Nut.exists_leaf]): that a stage ran once per
@@ -6315,6 +6317,49 @@ in
           List.all (fn config =>
               sound_and_solved (under clauses (fn () => refute config goal)))
             [unreplayed, replayed]
+        end)
+  end
+  (* A copy of a member of a mutual group fixes only arguments the group's
+     equations fill with closed terms or pass on unchanged, so its copies
+     do not multiply with the recursion depth; read through their
+     originals, they keep the group's induction theorem. *)
+  local
+    val _ = tDefine "zz_ms_ia"
+      `(zz_ms_ia (fuel : num) (c : num) (x : num) =
+          if fuel = 0 then x else zz_ms_ib (fuel - 1) c (x + c)) /\
+       (zz_ms_ib fuel c x = if x < 100 then zz_ms_ia fuel c (x + 1) else x)`
+      (lex_tac `inv_image ($< LEX $<)
+         (\s. case s of INL (f, c, x) => (f, 0n) | INR (f, c, x) => (f, 1n))`)
+    (* The names of the copies in the first problem sent for [goal]. *)
+    fun copies goal =
+      let
+        val sent = ref ([] : term list)
+        val saved = !Refute_ModelFinder_Preproc.preprocess_check
+        fun hook fresh context negated result =
+          (case (!sent, result) of
+               ([], (nondefs, defs, needs, _, _, _)) =>
+                 sent := nondefs @ defs @ needs
+             | _ => ();
+           saved fresh context negated result)
+        val _ = Refute_ModelFinder_Preproc.preprocess_check := hook
+        val _ = Portable.finally
+          (fn () => Refute_ModelFinder_Preproc.preprocess_check := saved)
+          (fn () => refute unreplayed goal) ()
+      in
+        Lib.mk_set (List.filter (String.isSubstring "refute$sp")
+          (map (#1 o dest_var) (List.concat (map (find_terms is_var) (!sent)))))
+      end
+    fun count member names =
+      length (List.filter (String.isSuffix ("$" ^ member)) names)
+  in
+    val _ = mf_test "a mutual group's copies stay few and keep their evidence"
+      (fn () =>
+        let
+          val false_goal = ``zz_ms_ia 1 7 0 = 1``
+          val made = copies false_goal
+        in
+          count "zz_ms_ia" made = 1 andalso count "zz_ms_ib" made = 1 andalso
+          told_apart ("zz_ms_ia", [], false_goal, ``zz_ms_ia 1 7 0 = 8``)
         end)
   end
   val _ = mf_test "false goals over well-founded recursion stay Genuine"
