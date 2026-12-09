@@ -43,6 +43,14 @@ struct
                modes)
       | NONE => NONE
 
+  (* The constants the translation reads by the scope, not by their HOL
+     meaning. *)
+  fun is_marker term =
+    List.exists (fn name =>
+        MFH.is_named_const {Thy = "refute", Name = name} term)
+      (["unknown", "is_unknown", "definite", "sound_definite"] @
+       map #2 modes)
+
   fun mem term terms = List.exists (aconv term) terms
 
   (* An abstraction's body, its bound variable renamed apart from every
@@ -369,6 +377,9 @@ struct
     end
 
   local
+    val replace_constants = PURE_REWRITE_CONV
+      [refuteTheory.FEMPTY_fempty', refuteTheory.FUPDATE_eq_fupdate',
+       refuteTheory.FDOM_eq_fdom']
     fun pair_case_conv term =
       let val {pairtm, ...} = pairSyntax.dest_pair_case term
       in
@@ -377,20 +388,20 @@ struct
          TRY_CONV (RATOR_CONV BETA_CONV THENC TRY_CONV BETA_CONV)) term
       end
   in
-    (* [term] with its pair cases in the clauses' compiled form, by a
-       kernel theorem. *)
+    (* [term] with its pair cases in the clauses' compiled form and
+       [FEMPTY], [FUPDATE] and [FDOM] as the clauses' replacement
+       constants, by a kernel theorem. *)
     fun in_clause_form term =
-      if not (can (find_term pairSyntax.is_pair_case) term) then term
-      else
-        let
-          val theorem = QCONV (REDEPTH_CONV pair_case_conv) term
-          val replacement = rhs (concl theorem)
-        in
-          if Refute_Util.trusted theorem andalso
-             List.all (fn variable => free_in variable term)
-               (free_vars replacement)
-          then replacement else raise Unusable
-        end
+      let
+        val theorem = QCONV (REDEPTH_CONV pair_case_conv THENC
+          replace_constants) term
+        val replacement = rhs (concl theorem)
+      in
+        if Refute_Util.trusted theorem andalso
+           List.all (fn variable => free_in variable term)
+             (free_vars replacement)
+        then replacement else raise Unusable
+      end
   end
 
   (* The equations [e = C s] that [guards] hold through the tool's testers
@@ -426,9 +437,88 @@ struct
     end
     handle HOL_ERR _ => []
 
+  (* Inside out, a record's field accessor or update function at a term
+     [e] of a type with one constructor, where no variable a binder around
+     [e] binds, read at [e]'s equation [e = C s] and reduced by the type's
+     own accessor or update theorem, an abstraction's application to the
+     field then beta-reduced once. *)
+  fun opened_records context =
+    let
+      fun field_function term =
+        let
+          val (operator, record) = dest_comb term
+        in
+          case Refute_TypeBase.fetch (type_of record) of
+              NONE => NONE
+            | SOME info =>
+                let
+                  val fields = map #2 (TypeBasePure.fields_of info)
+                  fun among select candidate =
+                    List.exists (same_const candidate o select) fields
+                in
+                  if among #accessor operator then
+                    SOME (operator, NONE, record, info)
+                  else if is_comb operator andalso
+                          among #fupd (rator operator) then
+                    SOME (operator, SOME (rand operator), record, info)
+                  else NONE
+                end
+        end
+      fun opened around (operator, update, record, info) =
+        let
+          val _ = case MFH.constructors_for context (type_of record) of
+                      [_] => ()
+                    | _ => raise Unusable
+          val _ = if List.exists (fn variable => free_in variable record)
+                       around
+                  then raise Unusable else ()
+          val constructed = case read_equations context [] record of
+                                [equation] => rhs equation
+                              | _ => raise Unusable
+          val theorems = List.filter Refute_Util.trusted
+            (TypeBasePure.accessors_of info @ TypeBasePure.updates_of info)
+          val reduced = rhs (concl
+            (FIRST_CONV (map REWR_CONV theorems)
+               (mk_comb (operator, constructed))))
+        in
+          case update of
+              SOME function =>
+                if is_abs function then
+                  let
+                    val (_, fields) = strip_comb constructed
+                    val (_, updated) = strip_comb reduced
+                    val index = Lib.index (not o uncurry aconv)
+                      (ListPair.zip (fields, updated))
+                  in
+                    rhs (concl (funpow (length updated - 1 - index) RATOR_CONV
+                      (RAND_CONV BETA_CONV) reduced))
+                  end
+                else reduced
+            | NONE => reduced
+        end
+      fun walk around term =
+        if is_abs term then
+          let val (variable, body) = dest_abs term
+          in mk_abs (variable, walk (variable :: around) body) end
+        else if is_comb term then
+          let
+            val term = mk_comb (walk around (rator term),
+                                walk around (rand term))
+          in
+            case field_function term of
+                SOME parts =>
+                  (opened around parts handle HOL_ERR _ => term
+                                            | Unusable => term)
+              | NONE => term
+          end
+        else term
+    in
+      walk []
+    end
+
   (* [theta] extended over [bindable] so that [left] and [right] become
-     the same term, with no residue [excluded]. *)
-  fun unified excluded bindable theta (left, right) =
+     the same term. *)
+  fun unified bindable theta (left, right) =
     let
       val left = subst theta left
       val right = subst theta right
@@ -437,7 +527,7 @@ struct
            (free_varsl [left, right])) left right
     in
       if List.all (fn {redex, residue} =>
-           mem redex bindable andalso not (excluded residue)) env andalso
+           mem redex bindable) env andalso
          aconv (subst env left) (subst env right)
       then
         SOME (map (fn {redex, residue} => redex |-> subst env residue) theta @
@@ -516,6 +606,9 @@ struct
               then () else raise Unusable
       fun is_member term = mem term member_terms
       fun mentions_member term = can (find_term is_member) term
+      fun in_form term =
+        let val next = in_clause_form (opened_records context term)
+        in if aconv next term then term else in_form next end
       fun mentions_predicate term =
         List.exists (fn predicate => free_in predicate term) predicates
       fun predicate_application term =
@@ -601,7 +694,7 @@ struct
                       let
                         val originals = map (subst sigma) hyp_arguments
                         val pattern =
-                          list_mk_comb (hyp_head, map in_clause_form originals)
+                          list_mk_comb (hyp_head, map in_form originals)
                         val (call_subst, call_types) = match_terml []
                           (HOLset.addList (empty_varset,
                              List.filter (fn variable =>
@@ -612,20 +705,18 @@ struct
                         val unfixed = List.filter (fn variable =>
                           not (List.exists (aconv variable o #redex)
                                  call_subst)) bound
-                        val solve = unified mentions_member unfixed
-                        fun ground term =
+                        fun ground unfixed term =
                           not (List.exists (fn variable =>
                                  free_in variable term) unfixed)
                         (* A guard, in the clauses' form once instantiated,
                            holds as [t = t], as one of [allowed] or as an
                            equation they hold by a tester. *)
-                        fun options theta guard =
-                          let val guard = in_clause_form (subst theta guard)
+                        fun options unfixed theta guard =
+                          let val guard = in_form (subst theta guard)
                           in
                             (if is_eq guard then
                                (lhs guard, rhs guard) ::
-                               (if ground (lhs guard) andalso
-                                   not (mentions_member (lhs guard))
+                               (if ground unfixed (lhs guard)
                                 then map (fn equation => (guard, equation))
                                        (read_equations context allowed
                                           (lhs guard))
@@ -634,37 +725,58 @@ struct
                             map (fn guard' => (guard, guard')) allowed
                           end
                         (* One instance of the unfixed variables for every
-                           guard: ground guards first, then each order. *)
-                        fun discharged theta [] = true
-                          | discharged theta guards =
-                              case List.partition (ground o subst theta)
-                                     guards of
-                                  (first :: rest, others) =>
-                                    Option.isSome (Lib.get_first
-                                      (fn pair => solve theta pair)
-                                      (options theta first)) andalso
-                                    discharged theta (rest @ others)
-                                | ([], others) =>
-                                    List.exists (fn index =>
+                           guard: ground guards first, then each order.  A
+                           guard that is [?z. g] in the clauses' form is
+                           also met by its conjuncts with [z] unfixed. *)
+                        fun discharged unfixed theta [] = true
+                          | discharged unfixed theta guards =
+                              let
+                                val solve = unified unfixed
+                                fun opened guard rest =
+                                  let
+                                    val (quantified, body) = strip_exists
+                                      (in_form (subst theta guard))
+                                    val fresh =
+                                      map (genvar o type_of) quantified
+                                  in
+                                    not (null quantified) andalso
+                                    discharged (fresh @ unfixed) theta
+                                      (strip_conj (subst (ListPair.map op|->
+                                         (quantified, fresh)) body) @ rest)
+                                  end
+                                fun try_guards _ [] = false
+                                  | try_guards previous (guard :: remaining) =
                                       let
                                         val rest =
-                                          List.take (others, index) @
-                                          List.drop (others, index + 1)
+                                          List.revAppend (previous, remaining)
                                       in
                                         List.exists (fn pair =>
                                           case solve theta pair of
                                               SOME theta' =>
-                                                discharged theta' rest
+                                                discharged unfixed theta' rest
                                             | NONE => false)
-                                          (options theta
-                                             (List.nth (others, index)))
-                                      end) (List.tabulate (length others, I))
+                                          (options unfixed theta guard) orelse
+                                        opened guard rest orelse
+                                        try_guards (guard :: previous)
+                                          remaining
+                                      end
+                              in
+                                case List.partition
+                                       (ground unfixed o subst theta) guards of
+                                    (first :: rest, others) =>
+                                      let val remaining = rest @ others
+                                      in
+                                        (Option.isSome (Lib.get_first
+                                           (fn pair => solve theta pair)
+                                           (options unfixed theta first))
+                                         andalso
+                                         discharged unfixed theta remaining)
+                                        orelse opened first remaining
+                                      end
+                                  | ([], others) => try_guards [] others
+                              end
                       in
-                        null call_types andalso
-                        not (List.exists mentions_member
-                               (call_arguments @
-                                map (subst call_subst) originals @ guards))
-                        andalso discharged [] guards
+                        null call_types andalso discharged unfixed [] guards
                       end handle HOL_ERR _ => false
                     fun tested guard =
                       let
@@ -674,26 +786,30 @@ struct
                         if is_eq guard then [lhs guard, rhs guard]
                         else if is_comb guard then [rand guard] else []
                       end
-                    (* A call's guards, with the equations they hold by a
-                       tester at each member-free term they test. *)
-                    fun covered (callee, call_arguments, guards) =
+                    (* A call's serving guards, with the equations they
+                       hold by a tester: the clause's condition conjuncts,
+                       only the member-free ones for a call in the
+                       condition, and the call's branch guards. *)
+                    fun covered serving (callee, call_arguments, guards) =
                       let
-                        val allowed = conditions @ guards
+                        val allowed = serving @ guards
                         val read =
                           List.concat (map (read_equations context allowed)
-                            (List.filter (not o mentions_member)
-                               (List.concat (map tested allowed))))
+                            (List.concat (map tested allowed)))
                       in
-                        List.exists is_refuted allowed orelse
+                        List.exists (fn guard => is_refuted guard andalso
+                          not (mentions_member guard)) allowed orelse
                         List.exists
                           (hypothesis_covers
                              (callee, call_arguments, allowed @ read))
                           hypotheses
                       end
                   in
-                    List.all covered
-                      (List.concat (map (walk []) premises) @
-                       walk [] (subst sigma right))
+                    List.all
+                      (covered (List.filter (not o mentions_member)
+                                  conditions))
+                      (List.concat (map (walk []) premises)) andalso
+                    List.all (covered conditions) (walk [] (subst sigma right))
                   end
         in
           not (List.exists mentions_member arguments) andalso
@@ -701,15 +817,260 @@ struct
         end
     in
       List.all (fn (member, clauses) =>
-        not (null clauses) andalso List.all (clause_follows member) clauses)
-        ordered
+        List.all (clause_follows member) clauses) ordered
     end
 
-  datatype induction = Evidence | Schematic | NoEvidence
+  (* Rewritten clauses: a binder that a call does not pass and a
+     condition mentions moves into one existential guard, on the theorem's
+     hypotheses and on the clauses, so that branch 3 can read the guard.
+     [moved binders conditions arguments] is that binder list and the
+     guards. *)
+  fun moved binders conditions arguments =
+    let
+      val dropped = List.filter (fn variable =>
+        not (List.exists (free_in variable) arguments) andalso
+        List.exists (free_in variable) conditions) binders
+      val (inner, outer) = List.partition (fn condition =>
+        List.exists (fn variable => free_in variable condition) dropped)
+        conditions
+    in
+      (dropped,
+       if null inner then outer
+       else outer @ [list_mk_exists (dropped, list_mk_conj inner)])
+    end
 
-  (* Branch 3: one registered induction theorem whose steps the clauses
-     follow call by call. *)
-  fun induction context members =
+  fun conjoined theorems term =
+    if is_conj term then
+      CONJ (conjoined theorems (rand (rator term)))
+        (conjoined theorems (rand term))
+    else
+      case List.find (aconv term o concl) theorems of
+          SOME theorem => theorem
+        | NONE => raise Unusable
+
+  (* A moved guard's conditions: the guard with only its [dropped]
+     binders opened. *)
+  fun opened_guard dropped = funpow (length dropped) (#2 o dest_exists)
+
+  (* The guards proved from theorems of the conditions. *)
+  fun guards_from conditions dropped guards =
+    let
+      fun prove guard =
+        if is_exists guard andalso not (mem guard (map concl conditions))
+        then
+          itlist Drule.SIMPLE_EXISTS dropped
+            (conjoined conditions (opened_guard dropped guard))
+        else conjoined conditions guard
+    in
+      map prove guards
+    end
+
+  fun each_conjunct conv term =
+    (if is_conj term then BINOP_CONV (each_conjunct conv) else conv) term
+
+  (* [!b. g ==> P args] equals [!y. g' ==> P args]. *)
+  fun hypothesis_conv hypothesis =
+    let
+      val (bound, inner) = strip_forall hypothesis
+      val (antecedents, conclusion) = strip_imp_only inner
+      val conditions = List.concat (map strip_conj antecedents)
+      val (dropped, guards) =
+        moved bound conditions (#2 (strip_comb conclusion))
+      val _ =
+        if null dropped orelse
+           length (op_mk_set aconv bound) <> length bound
+        then raise UNCHANGED else ()
+      val kept = List.filter (fn variable => not (mem variable dropped)) bound
+      val guard = list_mk_conj guards
+      val rewritten = list_mk_forall (kept, mk_imp (guard, conclusion))
+      val body = opened_guard dropped (List.last guards)
+      val forward =
+        let
+          val known = CONJUNCTS (ASSUME guard) @ CONJUNCTS (ASSUME body)
+          val applied = List.foldl (fn (antecedent, theorem) =>
+            MP theorem (conjoined known antecedent))
+            (SPECL bound (ASSUME hypothesis)) antecedents
+          fun choose [] _ theorem = theorem
+            | choose (variable :: rest) exists_theorem theorem =
+                CHOOSE (variable, exists_theorem)
+                  (choose rest (ASSUME (#2 (dest_exists
+                     (concl exists_theorem)))) theorem)
+        in
+          GENL kept (DISCH guard
+            (choose dropped (List.last (CONJUNCTS (ASSUME guard))) applied))
+        end
+      val backward =
+        let
+          val known = List.concat (map (CONJUNCTS o ASSUME) antecedents)
+          val proved = LIST_CONJ (guards_from known dropped guards)
+        in
+          GENL bound (List.foldr (fn (antecedent, theorem) =>
+            DISCH antecedent theorem)
+            (MP (SPECL kept (ASSUME rewritten)) proved) antecedents)
+        end
+    in
+      IMP_ANTISYM_RULE (DISCH hypothesis forward) (DISCH rewritten backward)
+    end
+
+  val theorem_conv =
+    STRIP_QUANT_CONV (LAND_CONV (each_conjunct (STRIP_QUANT_CONV (fn step =>
+      if is_imp_only step then LAND_CONV (each_conjunct hypothesis_conv) step
+      else raise UNCHANGED))))
+
+  (* Each block of one quantifier over [c /\ a], [c ==> a] or
+     [if c then a else F], [c] its leading conditions free of the
+     members, gets the guards of [a]'s member calls as an [if] test. *)
+  fun guards_conv members term =
+    let
+      fun member_free term =
+        not (List.exists (fn member => free_in member term) members)
+      fun calls term =
+        let
+          val (function, arguments) = strip_comb term
+          val inner = List.concat (map calls arguments)
+        in
+          if mem function members then arguments :: inner
+          else if is_abs function then calls (opened function) @ inner
+          else inner
+        end
+      fun leading terms =
+        case terms of
+            first :: rest =>
+              if member_free first then
+                let val (conditions, others) = leading rest
+                in (first :: conditions, others) end
+              else ([], terms)
+          | [] => ([], [])
+      fun guard_for binders conditions rest =
+        let
+          val per_call = map (moved binders conditions)
+            (List.concat (map calls rest))
+          val guards =
+            Refute_Util.distinct_terms (List.concat (map #2 per_call))
+          val dropped = List.concat (map #1 per_call)
+        in
+          if null conditions orelse null per_call orelse
+             length (op_mk_set aconv binders) <> length binders
+          then raise UNCHANGED
+          else
+            (list_mk_conj guards, fn known =>
+               let
+                 fun prove guard =
+                   case List.find (fn (variables, guards) => mem guard guards)
+                          per_call of
+                       SOME (variables, _) =>
+                         hd (guards_from known variables [guard])
+                     | NONE => raise Unusable
+               in
+                 LIST_CONJ (map prove guards)
+               end, dropped)
+        end
+      fun node existential binders matrix =
+        if existential andalso is_cond matrix then
+          let
+            val (test, yes, no) = dest_cond matrix
+            val _ = if aconv no F andalso member_free test then ()
+                    else raise UNCHANGED
+            val (guard, prove, dropped) =
+              guard_for binders (strip_conj test) [yes]
+            val _ = if null dropped then raise UNCHANGED else ()
+            val known = CONJUNCTS
+              (CONJUNCT1 (EQ_MP (SPECL [test, yes]
+                 (List.last (CONJUNCTS boolTheory.COND_BOOL_CLAUSES)))
+                 (ASSUME matrix)))
+          in
+            MP (SPECL [matrix, guard] refuteTheory.guard_if_false)
+              (DISCH matrix (prove known))
+          end
+        else if existential then
+          let
+            val (conditions, others) = leading (strip_conj matrix)
+            val (guard, prove, _) =
+              guard_for binders conditions others
+            val known = CONJUNCTS (ASSUME matrix)
+          in
+            MP (SPECL [matrix, guard] refuteTheory.guard_if_false)
+              (DISCH matrix (prove known))
+          end
+        else
+          let
+            val (antecedents, body) = strip_imp_only matrix
+            val (conditions, others) =
+              leading (List.concat (map strip_conj antecedents))
+            val (guard, prove, _) =
+              guard_for binders conditions (others @ [body])
+            val known = List.concat (map (CONJUNCTS o ASSUME) antecedents)
+            val negated = mk_neg guard
+            val absurd = MP (NOT_ELIM (ASSUME negated)) (prove known)
+          in
+            MP (SPECL [matrix, guard] refuteTheory.guard_if_true)
+              (DISCH negated (List.foldr (fn (antecedent, theorem) =>
+                 DISCH antecedent theorem) (CONTR body absurd) antecedents))
+          end
+    in
+      if is_exists term orelse is_forall term then
+        let
+          val existential = is_exists term
+          val binders =
+            #1 (if existential then strip_exists term else strip_forall term)
+        in
+          STRIP_QUANT_CONV
+            (guards_conv members THENC node existential binders) term
+        end
+      else if is_comb term then COMB_CONV (guards_conv members) term
+      else if is_abs term then ABS_CONV (guards_conv members) term
+      else raise UNCHANGED
+    end
+
+  (* A clause with every premise and its right side rewritten, each by a
+     theorem proved with the members as fresh variables. *)
+  fun guarded_clause members
+        (clause as {head, condition, right, source, row, proper} : clause) =
+    if List.exists (can (find_term is_marker)) [condition, right, source]
+    then clause
+    else
+      let
+        val (variables, premises, function, arguments, value) =
+          split_clause source
+        val fresh = map (genvar o type_of) members
+        val to_fresh = ListPair.map (op |->) (members, fresh)
+        val back = ListPair.map (op |->) (fresh, members)
+        fun rewrite term =
+          let
+            val theorem =
+              INST back (QCONV (guards_conv fresh) (subst to_fresh term))
+          in
+            if Refute_Util.trusted theorem then rhs (concl theorem)
+            else raise Unusable
+          end
+      in
+        {head = head, condition = condition, right = right,
+         source = list_mk_forall (variables, list_mk_imp (map rewrite premises,
+           mk_eq (list_mk_comb (function, arguments), rewrite value))),
+         row = row, proper = proper}
+      end
+
+  (* [members'] are [members] with their clauses rewritten on the clauses as
+     sent, before they were read through originals. *)
+  fun guarded context theorem keys members members' =
+    let
+      val theorem' = CONV_RULE (QCONV theorem_conv) theorem
+      fun changed ((_, clauses), (_, clauses')) =
+        ListPair.exists (fn (clause : clause, clause' : clause) =>
+          not (aconv (#source clause) (#source clause'))) (clauses, clauses')
+    in
+      (not (aconv (concl theorem) (concl theorem')) orelse
+       ListPair.exists changed (members, members')) andalso
+      Refute_Util.trusted theorem' andalso
+      follows context theorem' keys members'
+    end
+
+  datatype induction = Evidence | Rewritten | Schematic | NoEvidence
+
+  (* Branch 3: one registered induction theorem, each clause tied to
+     every step; else the same on guarded clauses and a guarded
+     theorem. *)
+  fun induction context members rewritten =
     case DefnBase.lookup_indn (#1 (hd members)) of
         NONE => NoEvidence
       | SOME (theorem, keys) =>
@@ -718,6 +1079,8 @@ struct
                   length keys <> length members then NoEvidence
           else
             (if follows context theorem keys members then Evidence
+             else if guarded context theorem keys members (rewritten ())
+             then Rewritten
              else NoEvidence)
             handle HOL_ERR _ => NoEvidence
             | Unusable => NoEvidence
@@ -1044,8 +1407,8 @@ struct
               | _ => true
           (* Clauses are read with every copy's call made a call of its
              original, until none is left, as a copy's fixed arguments can
-             call another: a single copy through its original's theorem at
-             the copy's fixed arguments, and a copy of [COND] as the [if] it
+             call another: each copy through its original's theorem at the
+             copy's fixed arguments, and a copy of [COND] as the [if] it
              is. *)
           fun read term =
             let
@@ -1058,40 +1421,51 @@ struct
             map (fn {condition, right, source, row, proper, ...} : clause =>
               {head = head, condition = condition, right = right,
                source = read source, row = row, proper = proper}) clauses
-          fun original_member term clauses =
-            case List.find (fn {copy, ...} => aconv copy term) copies of
-                SOME {original, ...} =>
-                  SOME [(original, through_originals original clauses)]
-              | NONE => NONE
-          fun induction_members () =
-            case member_nodes of
-                [{key = Item term, clauses = clauses as _ :: _,
-                  properties = [], fixed = _ :: _}] =>
-                  original_member term clauses
-              | _ =>
-                  let
-                    val group = List.mapPartial (fn
-                        {key = Item term, clauses = clauses as _ :: _,
-                         properties = [], fixed = []} =>
-                          if is_const term
-                          then SOME (term, through_originals term clauses)
-                          else NONE
-                      | _ => NONE) member_nodes
-                  in
-                    if length group = length member_nodes then SOME group
-                    else NONE
-                  end
+          (* The original a node stands for: itself for an assigned
+             constant, its original for a copy. *)
+          fun induction_member
+                {key = Item term, clauses = clauses as _ :: _,
+                 properties = [], fixed = []} =
+                if is_const term then (term, (term, clauses))
+                else raise Unusable
+            | induction_member
+                {key = Item term, clauses = clauses as _ :: _,
+                 properties = [], fixed = _ :: _} =
+                (case List.find (fn {copy, ...} => aconv copy term) copies of
+                     SOME {original, ...} => (term, (original, clauses))
+                   | NONE => raise Unusable)
+            | induction_member _ = raise Unusable
+          (* The nodes that stand for one original are one member. *)
+          fun merge [] = []
+            | merge ((member, clauses) :: rest) =
+                let
+                  val (same, others) =
+                    List.partition (aconv member o #1) rest
+                in
+                  (member, clauses @ List.concat (map #2 same)) :: merge others
+                end
+          fun read_group group rewrite =
+            merge (map (fn (member, clauses) =>
+              (member, through_originals member (rewrite clauses))) group)
+          fun by_induction () =
+            let
+              val (node_heads, group) =
+                ListPair.unzip (map induction_member member_nodes)
+              (* Move guards while calls still name their copies. *)
+              fun rewritten () =
+                read_group group (map (guarded_clause node_heads))
+            in
+              Lib.mem (induction context (read_group group I) rewritten)
+                [Evidence, Rewritten]
+            end
+            handle HOL_ERR _ => false
+                 | Unusable => false
         in
           if null heads then NONE
-          else if fixpoint member_nodes then SOME (heads, true)
-          else if not self_edge then SOME (heads, true)
-          else if descends members then SOME (heads, true)
           else
-            SOME (heads,
-                  (case induction_members () handle HOL_ERR _ => NONE of
-                       SOME group => induction context group = Evidence
-                     | NONE => false) orelse
-                  corecursive members)
+            SOME (heads, fixpoint member_nodes orelse not self_edge orelse
+                         descends members orelse by_induction () orelse
+                         corecursive members)
         end
       val decided =
         List.mapPartial decide
