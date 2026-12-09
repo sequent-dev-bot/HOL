@@ -189,6 +189,14 @@ Proof
   Cases_on `n` >> simp [arithmeticTheory.num_case_compute]
 QED
 
+(* A Boolean num case in the form the model finder's case compilation
+   writes it, for the induction evidence's hypotheses. *)
+Theorem num_case_bool:
+  num_CASE n (z : bool) f <=> (~(0 = n) ==> f (n - 1)) /\ (n = 0 ==> z)
+Proof
+  Cases_on `n` >> simp []
+QED
+
 (* RTC is presented to the model finder as reflexive closure of TC.  RC is
    then expanded to equality plus TC, leaving TC as the sole closure
    primitive that the nut translator must recognize. *)

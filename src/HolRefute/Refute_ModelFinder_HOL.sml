@@ -6256,6 +6256,17 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       frac @ ordinary
     end
 
+  (* [num]'s TypeBase entry as HOL makes it: [num_CASE] over [0] and
+     [SUC]. *)
+  fun canonical_num_entry info =
+    TypeBasePure.ty_of info = num_type andalso
+    Term.same_const (TypeBasePure.case_const_of info) numSyntax.num_case_tm
+    andalso
+    ListPair.allEq (fn (left, right) => Term.same_const left right)
+      (TypeBasePure.constructors_of info,
+       [numSyntax.zero_tm, numSyntax.suc_tm])
+    handle HOL_ERR _ => false
+
   fun case_names () =
     let
       val registered = current_codatatype_registry ()
@@ -6266,9 +6277,11 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
           val case_const = TypeBasePure.case_const_of info
         in
           (* A pair's case compiles like a datatype's, so a closure
-             argument makes no specialized copy of it. *)
+             argument makes no specialized copy of it, and so does [num]'s
+             when its entry is the canonical one. *)
           if null constructors orelse is_codatatype ty orelse
-             not (is_data_type ty orelse is_pair_type ty) then NONE
+             not (is_data_type ty orelse is_pair_type ty orelse
+                  canonical_num_entry info) then NONE
           else SOME (const_key case_const, (length constructors, 0))
         end handle HOL_ERR _ => NONE
       val raw = List.mapPartial entry (Refute_TypeBase.elts ())
@@ -6307,9 +6320,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun is_pair_constructor constructor =
     is_named_const {Thy = "pair", Name = ","} constructor
 
+  (* [num]'s case compiles with [0] and [SUC], while its encoding lists
+     no constructors. *)
   fun constructors_for context ty =
     if is_pair_type ty then
       map (TypeBasePure.cinst ty) (Refute_TypeBase.constructors_of ty)
+    else if ty = num_type then [numSyntax.zero_tm, numSyntax.suc_tm]
     else
       data_type_constrs context ty
 
@@ -6353,20 +6369,17 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
     let
       val data_ty = constructor_result_type constructor
       val constructors = constructors_for context data_ty
+      val value = Term.mk_var ("n", data_ty)
+      val zero =
+        if data_ty = unsigned_bitword_type then
+          Refute_ModelFinder_Names.mk_numeral 0 data_ty
+        else
+          numSyntax.zero_tm
     in
       if is_suc_constructor constructor then
-        let
-          val value = Term.mk_var ("n", data_ty)
-          val zero =
-            if data_ty = unsigned_bitword_type then
-              Refute_ModelFinder_Names.mk_numeral 0 data_ty
-            else
-              numSyntax.zero_tm
-          val test = boolSyntax.mk_neg
-            (boolSyntax.mk_eq (zero, value))
-        in
-          Term.mk_abs (value, test)
-        end
+        Term.mk_abs (value, boolSyntax.mk_neg (boolSyntax.mk_eq (zero, value)))
+      else if is_named_const {Thy = "num", Name = "0"} constructor then
+        Term.mk_abs (value, boolSyntax.mk_eq (value, zero))
       else if length constructors < 2 then
         let val value = Term.mk_var ("x", data_ty)
         in Term.mk_abs (value, boolSyntax.T) end
@@ -8346,12 +8359,14 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                      refute_psimp_props, choice_spec_table},
            nondefs, nondef_table} = empty_context_fields ()
       val registered_cases = case_names ()
-      (* [pair_CASE] compiles like a datatype case but stays an admissible
-         head of user theorems. *)
-      val pair_case = const_key pairSyntax.pair_case_tm
+      (* [pair_CASE] and [num_CASE] compile like a datatype case but stay
+         admissible heads of user theorems. *)
+      val interpreted_cases =
+        map const_key [pairSyntax.pair_case_tm, numSyntax.num_case_tm]
       val (simp_table, psimp_table) =
         user_tables
-          (List.filter (fn (key, _) => not (same_key key pair_case))
+          (List.filter (fn (key, _) =>
+             not (List.exists (same_key key) interpreted_cases))
              registered_cases)
           user_simp_table refute_simp_props refute_psimp_props
       val max_bisim_depth = List.foldl Int.max (~1) (#bisim_depth mf)

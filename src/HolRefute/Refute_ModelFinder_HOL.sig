@@ -228,6 +228,7 @@ signature Refute_ModelFinder_HOL = sig
   val register_frac_type : frac_info -> unit
   val is_fun_type : hol_type -> bool
   val is_pair_type : hol_type -> bool
+  val canonical_num_entry : TypeBasePure.tyinfo -> bool
   val is_higher_order_type : hol_type -> bool
   val factor_types : hol_type -> hol_type list
   val int_of_numeral : Arbint.int -> int option
