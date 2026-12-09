@@ -602,19 +602,20 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       map close (boolSyntax.strip_conj body)
     end
 
+  (* The head a fact is an equation of: the head of its left side under the
+     outer quantifiers and premises.  A left side headed by an abstraction
+     or a connective is no constant's equation, even where the constant
+     occurs inside it. *)
   fun term_under_def term =
     if boolSyntax.is_forall term then
       term_under_def (#2 (boolSyntax.dest_forall term))
     else if boolSyntax.is_imp_only term then
       term_under_def (#2 (boolSyntax.dest_imp term))
-    else if boolSyntax.is_eq term then
-      term_under_def (#1 (boolSyntax.dest_eq term))
-    else if Term.is_abs term then
-      term_under_def (Term.body term)
-    else if Term.is_comb term then
-      term_under_def (#1 (Term.dest_comb term))
     else
-      term
+      #1 (HolKernel.strip_comb
+        (case Lib.total boolSyntax.dest_eq term of
+             SOME (left, _) => left
+           | NONE => term))
 
   fun extensional_equal avoids left right =
     case Lib.total Type.dom_rng (Term.type_of left) of
@@ -1539,14 +1540,22 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun raw_theorem_set_props set =
     List.concat (map clauses_of (rev (#getDB set ())))
 
-  (* def_table_for raises on a clause with no constant under the
-     definition, and that aborts harvesting for the whole call.  A user
-     set must not be able to do that: name the clause and drop it. *)
-  fun keyable_props label props =
+  (* A refute_unfold clause is an equation with no premise whose left side
+     a constant heads.  Any other is named and dropped: kept, it would
+     abort harvesting or, as the constant's latest clause, hide its
+     earlier ones. *)
+  fun unfold_equations props =
     List.filter (fn prop =>
-      Lib.can pair_for_prop prop orelse
+      let
+        val (premises, conclusion) =
+          boolSyntax.strip_imp_only (#2 (boolSyntax.strip_forall prop))
+      in
+        null premises andalso boolSyntax.is_eq conclusion andalso
+        Lib.can pair_for_prop prop
+      end orelse
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
-         ("ignoring unkeyable " ^ label ^ " clause"); false)) props
+         "ignoring refute_unfold clause that is no constant's equation";
+       false)) props
 
   (* Per theorem: the clauses kept, and those with no constant to key on. *)
   fun theorem_set_props set label =
@@ -1581,8 +1590,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         raw_standard_props presentations
       val unfold_props = clauses_of (DB.fetch "bool"
         "EXISTS_UNIQUE_DEF") @
-        keyable_props "refute_unfold"
-          (raw_theorem_set_props Refute_Core.refute_unfold)
+        unfold_equations (raw_theorem_set_props Refute_Core.refute_unfold)
       val refute_simp_props =
         theorem_set_props Refute_Core.refute_simp "refute_simp"
       val refute_psimp_props =
