@@ -972,6 +972,21 @@ Proof
   rw [fapply'_def, finite_mapTheory.FLOOKUP_DEF]
 QED
 
+(* The induction evidence on rewritten clauses puts a guard that a
+   clause's subterm implies in front of it, as an [if] test the induction
+   walk reads. *)
+Theorem guard_if_false:
+  !p g. (p ==> g) ==> (p <=> if g then p else F)
+Proof
+  rpt gen_tac >> Cases_on `g` >> simp []
+QED
+
+Theorem guard_if_true:
+  !p g. (~g ==> p) ==> (p <=> if g then p else T)
+Proof
+  rpt gen_tac >> Cases_on `g` >> simp []
+QED
+
 (* A pair equation whose binder sits inside a component, [?a. p = (a, f b)], is
    not a constructor match on [p]; Refute_Core splits it into its projections
    so that unwinding can substitute [a := FST p]. *)

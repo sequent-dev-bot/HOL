@@ -5552,6 +5552,12 @@ local
   val _ = tDefine "zz_as_fc"
     `zz_as_fc x = case zz_as_pg x of NONE => F | SOME (y, z) => zz_as_fc y`
     (WF_REL_TAC `measure I` >> Cases >> rw [zpg_def])
+  (* A call under binders it doesn't pass, fixed by a condition. *)
+  val _ = DefnBase.add_cong AND_CONG
+  val _ = tDefine "zz_as_fe"
+    `zz_as_fe x = ?y z. zz_as_pg x = SOME (y, z) /\ zz_as_fe y`
+    (WF_REL_TAC `measure I` >> Cases >> rw [zpg_def] >> gvs [])
+  val _ = DefnBase.drop_cong ``$/\``
   val zll_def = TotalDefn.Define `zz_as_ll (SUC n) = [n] /\ zz_as_ll 0 = []`
   val _ = tDefine "zz_as_nl"
     `zz_as_nl x = case zz_as_ll x of [] => 0n | h :: t => zz_as_nl h + 1`
@@ -6189,6 +6195,10 @@ in
         cex_where is_genuine (under clauses (fn () =>
           refute replayed ``~zz_as_fxf (zz_as_fxh k) F``)))
       [[], [zfxf_clause]])
+  (* The binders [y] and [z], which the call doesn't pass, move into its
+     guard, in the clause and the induction theorem alike. *)
+  val _ = mf_test "binders a call doesn't pass move into its guard"
+    (fn () => told_apart ("zz_as_fe", [], ``zz_as_fe 2``, ``~zz_as_fe 0``))
   val _ = mf_test "false goals over well-founded recursion stay Genuine"
     (fn () =>
       List.all (fn goal => cex_where is_genuine (refuted [] goal))

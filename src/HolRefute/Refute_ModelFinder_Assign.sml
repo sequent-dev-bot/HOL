@@ -43,6 +43,14 @@ struct
                modes)
       | NONE => NONE
 
+  (* The constants the translation reads by the scope, not by their HOL
+     meaning. *)
+  fun is_marker term =
+    List.exists (fn name =>
+        MFH.is_named_const {Thy = "refute", Name = name} term)
+      (["unknown", "is_unknown", "definite", "sound_definite"] @
+       map #2 modes)
+
   fun mem term terms = List.exists (aconv term) terms
 
   (* An abstraction's body, its bound variable renamed apart from every
@@ -705,10 +713,258 @@ struct
         ordered
     end
 
-  datatype induction = Evidence | Schematic | NoEvidence
+  (* Rewritten clauses: a binder that a call does not pass and a
+     condition mentions moves into one existential guard, on the theorem's
+     hypotheses and on the clauses, so that branch 3 can read the guard.
+     [moved binders conditions arguments] is that binder list and the
+     guards. *)
+  fun moved binders conditions arguments =
+    let
+      val dropped = List.filter (fn variable =>
+        not (List.exists (free_in variable) arguments) andalso
+        List.exists (free_in variable) conditions) binders
+      val (inner, outer) = List.partition (fn condition =>
+        List.exists (fn variable => free_in variable condition) dropped)
+        conditions
+    in
+      (dropped,
+       if null inner then outer
+       else outer @ [list_mk_exists (dropped, list_mk_conj inner)])
+    end
 
-  (* Branch 3: one registered induction theorem whose steps the clauses
-     follow call by call. *)
+  fun conjoined theorems term =
+    if is_conj term then
+      CONJ (conjoined theorems (rand (rator term)))
+        (conjoined theorems (rand term))
+    else
+      case List.find (aconv term o concl) theorems of
+          SOME theorem => theorem
+        | NONE => raise Unusable
+
+  (* A moved guard's conditions: the guard with only its [dropped]
+     binders opened. *)
+  fun opened_guard dropped = funpow (length dropped) (#2 o dest_exists)
+
+  (* The guards proved from theorems of the conditions. *)
+  fun guards_from conditions dropped guards =
+    let
+      fun prove guard =
+        if is_exists guard andalso not (mem guard (map concl conditions))
+        then
+          List.foldr (fn (variable, theorem) =>
+            EXISTS (mk_exists (variable, concl theorem), variable) theorem)
+            (conjoined conditions (opened_guard dropped guard)) dropped
+        else conjoined conditions guard
+    in
+      map prove guards
+    end
+
+  fun each_conjunct conv term =
+    (if is_conj term then BINOP_CONV (each_conjunct conv) else conv) term
+
+  (* [!b. g ==> P args] equals [!y. g' ==> P args]. *)
+  fun hypothesis_conv hypothesis =
+    let
+      val (bound, inner) = strip_forall hypothesis
+      val (antecedents, conclusion) = strip_imp_only inner
+      val conditions = List.concat (map strip_conj antecedents)
+      val (dropped, guards) =
+        moved bound conditions (#2 (strip_comb conclusion))
+      val _ =
+        if null dropped orelse
+           length (op_mk_set aconv bound) <> length bound
+        then raise UNCHANGED else ()
+      val kept = List.filter (fn variable => not (mem variable dropped)) bound
+      val guard = list_mk_conj guards
+      val rewritten = list_mk_forall (kept, mk_imp (guard, conclusion))
+      val body = opened_guard dropped (List.last guards)
+      val forward =
+        let
+          val known = CONJUNCTS (ASSUME guard) @ CONJUNCTS (ASSUME body)
+          val applied = List.foldl (fn (antecedent, theorem) =>
+            MP theorem (conjoined known antecedent))
+            (SPECL bound (ASSUME hypothesis)) antecedents
+          fun choose [] _ theorem = theorem
+            | choose (variable :: rest) exists_theorem theorem =
+                CHOOSE (variable, exists_theorem)
+                  (choose rest (ASSUME (#2 (dest_exists
+                     (concl exists_theorem)))) theorem)
+        in
+          GENL kept (DISCH guard
+            (choose dropped (List.last (CONJUNCTS (ASSUME guard))) applied))
+        end
+      val backward =
+        let
+          val known = List.concat (map (CONJUNCTS o ASSUME) antecedents)
+          val proved = LIST_CONJ (guards_from known dropped guards)
+        in
+          GENL bound (List.foldr (fn (antecedent, theorem) =>
+            DISCH antecedent theorem)
+            (MP (SPECL kept (ASSUME rewritten)) proved) antecedents)
+        end
+    in
+      IMP_ANTISYM_RULE (DISCH hypothesis forward) (DISCH rewritten backward)
+    end
+
+  val theorem_conv =
+    STRIP_QUANT_CONV (LAND_CONV (each_conjunct (STRIP_QUANT_CONV (fn step =>
+      if is_imp_only step then LAND_CONV (each_conjunct hypothesis_conv) step
+      else raise UNCHANGED))))
+
+  (* Each block of one quantifier over [c /\ a], [c ==> a] or
+     [if c then a else F], [c] its leading conditions free of the
+     members, gets the guards of [a]'s member calls as an [if] test. *)
+  fun guards_conv members term =
+    let
+      fun member_free term =
+        not (List.exists (fn member => free_in member term) members)
+      fun calls term =
+        let
+          val (function, arguments) = strip_comb term
+          val inner = List.concat (map calls arguments)
+        in
+          if mem function members then arguments :: inner
+          else if is_abs function then calls (opened function) @ inner
+          else inner
+        end
+      fun leading terms =
+        case terms of
+            first :: rest =>
+              if member_free first then
+                let val (conditions, others) = leading rest
+                in (first :: conditions, others) end
+              else ([], terms)
+          | [] => ([], [])
+      fun guard_for binders conditions rest =
+        let
+          val per_call = map (moved binders conditions)
+            (List.concat (map calls rest))
+          val guards =
+            rev (op_mk_set aconv (rev (List.concat (map #2 per_call))))
+          val dropped = List.concat (map #1 per_call)
+        in
+          if null conditions orelse null per_call orelse
+             length (op_mk_set aconv binders) <> length binders
+          then raise UNCHANGED
+          else
+            (list_mk_conj guards, fn known =>
+               let
+                 fun prove guard =
+                   case List.find (fn (variables, guards) => mem guard guards)
+                          per_call of
+                       SOME (variables, _) =>
+                         hd (guards_from known variables [guard])
+                     | NONE => raise Unusable
+               in
+                 LIST_CONJ (map prove guards)
+               end, dropped)
+        end
+      fun node existential binders matrix =
+        if existential andalso is_cond matrix then
+          let
+            val (test, yes, no) = dest_cond matrix
+            val _ = if aconv no F andalso member_free test then ()
+                    else raise UNCHANGED
+            val (guard, prove, dropped) =
+              guard_for binders (strip_conj test) [yes]
+            val _ = if null dropped then raise UNCHANGED else ()
+            val known = CONJUNCTS
+              (CONJUNCT1 (EQ_MP (SPECL [test, yes]
+                 (List.last (CONJUNCTS boolTheory.COND_BOOL_CLAUSES)))
+                 (ASSUME matrix)))
+          in
+            MP (SPECL [matrix, guard] refuteTheory.guard_if_false)
+              (DISCH matrix (prove known))
+          end
+        else if existential then
+          let
+            val (conditions, others) = leading (strip_conj matrix)
+            val (guard, prove, _) =
+              guard_for binders conditions others
+            val known = CONJUNCTS (ASSUME matrix)
+          in
+            MP (SPECL [matrix, guard] refuteTheory.guard_if_false)
+              (DISCH matrix (prove known))
+          end
+        else
+          let
+            val (antecedents, body) = strip_imp_only matrix
+            val (conditions, others) =
+              leading (List.concat (map strip_conj antecedents))
+            val (guard, prove, _) =
+              guard_for binders conditions (others @ [body])
+            val known = List.concat (map (CONJUNCTS o ASSUME) antecedents)
+            val negated = mk_neg guard
+            val absurd = MP (NOT_ELIM (ASSUME negated)) (prove known)
+          in
+            MP (SPECL [matrix, guard] refuteTheory.guard_if_true)
+              (DISCH negated (List.foldr (fn (antecedent, theorem) =>
+                 DISCH antecedent theorem) (CONTR body absurd) antecedents))
+          end
+    in
+      if is_exists term orelse is_forall term then
+        let
+          val existential = is_exists term
+          val binders =
+            #1 (if existential then strip_exists term else strip_forall term)
+        in
+          STRIP_QUANT_CONV
+            (guards_conv members THENC node existential binders) term
+        end
+      else if is_comb term then COMB_CONV (guards_conv members) term
+      else if is_abs term then ABS_CONV (guards_conv members) term
+      else raise UNCHANGED
+    end
+
+  (* A clause with every premise and its right side rewritten, each by a
+     theorem proved with the members as fresh variables. *)
+  fun guarded_clause members
+        (clause as {head, condition, right, source, row, proper} : clause) =
+    if List.exists (can (find_term is_marker)) [condition, right, source]
+    then clause
+    else
+      let
+        val (variables, premises, function, arguments, value) =
+          split_clause source
+        val fresh = map (genvar o type_of) members
+        val to_fresh = ListPair.map (op |->) (members, fresh)
+        val back = ListPair.map (op |->) (fresh, members)
+        fun rewrite term =
+          let
+            val theorem =
+              INST back (QCONV (guards_conv fresh) (subst to_fresh term))
+          in
+            if Refute_Util.trusted theorem then rhs (concl theorem)
+            else raise Unusable
+          end
+      in
+        {head = head, condition = condition, right = right,
+         source = list_mk_forall (variables, list_mk_imp (map rewrite premises,
+           mk_eq (list_mk_comb (function, arguments), rewrite value))),
+         row = row, proper = proper}
+      end
+
+  fun guarded context theorem keys members =
+    let
+      val theorem' = CONV_RULE (QCONV theorem_conv) theorem
+      val member_terms = map #1 members
+      val members' = map (fn (member, clauses) =>
+        (member, map (guarded_clause member_terms) clauses)) members
+      fun changed ((_, clauses), (_, clauses')) =
+        ListPair.exists (fn (clause : clause, clause' : clause) =>
+          not (aconv (#source clause) (#source clause'))) (clauses, clauses')
+    in
+      (not (aconv (concl theorem) (concl theorem')) orelse
+       ListPair.exists changed (members, members')) andalso
+      Refute_Util.trusted theorem' andalso
+      follows context theorem' keys members'
+    end
+
+  datatype induction = Evidence | Rewritten | Schematic | NoEvidence
+
+  (* Branch 3: one registered induction theorem, each clause tied to
+     every step; else the same on guarded clauses and a guarded
+     theorem. *)
   fun induction context members =
     case DefnBase.lookup_indn (#1 (hd members)) of
         NONE => NoEvidence
@@ -718,6 +974,7 @@ struct
                   length keys <> length members then NoEvidence
           else
             (if follows context theorem keys members then Evidence
+             else if guarded context theorem keys members then Rewritten
              else NoEvidence)
             handle HOL_ERR _ => NoEvidence
             | Unusable => NoEvidence
@@ -1089,7 +1346,9 @@ struct
           else
             SOME (heads,
                   (case induction_members () handle HOL_ERR _ => NONE of
-                       SOME group => induction context group = Evidence
+                       SOME group =>
+                         Lib.mem (induction context group)
+                           [Evidence, Rewritten]
                      | NONE => false) orelse
                   corecursive members)
         end

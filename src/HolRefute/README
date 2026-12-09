@@ -128,7 +128,8 @@ Verdicts and trust
   reached through datatype constructors in the clause's patterns, the call
   strict when every one is a proper part and flat otherwise (a call in a
   fixed term is flat), with the flat calls forming no cycle; clauses tied
-  to a registered induction theorem (`DefnBase.lookup_indn`), below; a
+  to a registered induction theorem (`DefnBase.lookup_indn`), directly
+  or on rewritten clauses, below; a
   component of inductive predicates only, which
   are sent as fixpoints; or guarded corecursion, tried last.  Guarded
   corecursion: every member is an assignment whose value at its
@@ -238,6 +239,40 @@ Verdicts and trust
   unfixed variables of ȳ get one instance meeting all that hypothesis's
   guards together, found syntactically, with no prover and no rewriting
   beyond the pair form above.
+  Induction evidence on rewritten clauses: "A component that none of the three
+  rules before it gives evidence (no self-call, structural descent, a
+  registered induction theorem) is tried once more under the induction
+  evidence, unchanged, on rewritten clauses and a rewritten theorem. The
+  clauses sent to the solver are not changed by this rule. A rewritten clause
+  keeps its left side; its condition and right side are each replaced by a
+  term that a kernel theorem `|- t = t'` equates with the original, that
+  theorem being proved with every member of the component replaced by a fresh
+  variable of its type and instantiated back afterwards, and passing the
+  induction theorem's check (proved by the kernel alone). A clause whose
+  condition or right side holds a marker of the tool (`definite`,
+  `sound_definite`, `unknown`, the assign markers) is not rewritten. The
+  rewritten theorem is a kernel theorem obtained from the registered one step
+  by step: with a step's outer binders x̄ kept fixed, its whole antecedent
+  (the conjunction of its hypotheses) is replaced by a formula that a
+  hypothesis-free kernel theorem equates with it for all induction predicates
+  `P_1..P_k`. Its `P`s, its conclusion and each step's `P_r pat` are
+  unchanged, and it must parse under the induction evidence's parsing rule.
+  The same rewritten theorem and the same type instantiation serve every
+  clause of the component."  The rewrite moves each binder that a call does
+  not pass and a condition mentions into one existential guard: a hypothesis
+  `!y z. c ==> P y` becomes `!y. (?z. c) ==> P y`, and a block
+  `?y z. c /\ f y` becomes `?y z. if (?z. c) then c /\ f y else F` (`!` over
+  `==>` gets `else T`, and `if c then a else F` a further `if`).  It is
+  evidence because the induction evidence on the rewritten clauses and theorem
+  gives that every step of the rewritten theorem holds for "the value the
+  model defines is the real one", and the rewritten theorem, a kernel theorem,
+  then gives it everywhere.  The clause rewrite, proved for arbitrary
+  functions in place of the members, makes each rewritten clause define the
+  same values as the sent one.  The theorem rewrite, proved for all `P`s with
+  x̄ fixed, keeps each step's antecedent, so the rewritten theorem is a kernel
+  theorem with the same conclusion.  A shape whose conditions sit in a
+  different conjunct order in the clause and in the theorem, or after the call
+  in the clause, gets no evidence from it.
   A copy alone in its component is tied as its original: each copy's
   call in its clauses is read as its original's call at the copy's fixed
   arguments, until no copy's call is left, and a binder that a free
