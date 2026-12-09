@@ -12469,7 +12469,9 @@ fun capturing captured (req : KK.request) : KK.session =
   in {next = next', cancel = cancel, close = close} end
 
 (* The models of [zz_loose 0 = 0] are Potential, so the kernel's refutation
-   drops them without counting a refuted Genuine-rated model. *)
+   drops them without counting a refuted Genuine-rated model.  The model is
+   found first with a roomy deadline, so that the short call's replay
+   reaches its trace however long Kodkodi takes. *)
 val _ = mf_test "a timeout in replay tracing cannot revive a refuted model"
   (fn () =>
     let
@@ -12481,21 +12483,35 @@ val _ = mf_test "a timeout in replay tracing cannot revive a refuted model"
           (blocked := true;
            Synchronized.guarded_access never (fn _ => NONE))
         else ()
-      fun backend ({debug, overlord, deadline, max_threads, max_file_size,
-                    max_solutions, problems} : KK.request) =
-        KK.kodkodi_session
-          {debug = debug, overlord = overlord, deadline = deadline,
-           max_threads = max_threads, max_file_size = max_file_size,
-           max_solutions = max_solutions,
-           problems = map with_true_formula problems}
-      val (result, _) = capture_with see 2 (fn () =>
-        KK.with_backend backend (fn () =>
-          with_loose_clause (fn () =>
-            refute (mf |> upd_card [(NONE, [2])] |> upd_timeout 4.0
-                       |> upd_quiet false) ``zz_loose 0 = 0``)))
+      fun true_formulas ({debug, overlord, deadline, max_threads,
+                          max_file_size, max_solutions, problems}
+                         : KK.request) : KK.request =
+        {debug = debug, overlord = overlord, deadline = deadline,
+         max_threads = max_threads, max_file_size = max_file_size,
+         max_solutions = max_solutions,
+         problems = map with_true_formula problems}
+      val config = mf |> upd_card [(NONE, [2])] |> upd_timeout 4.0
+      val captured = ref NONE
+      val _ = KK.with_backend (capturing captured o true_formulas) (fn () =>
+        with_loose_clause (fn () =>
+          refute (config |> upd_timeout 120.0) ``zz_loose 0 = 0``))
     in
-      !blocked andalso unknown_with "timed out" result andalso
-      refuted_models () = refuted
+      case !captured of
+          NONE => false
+        | SOME event =>
+            let
+              val (result, _) = capture_with see 2 (fn () =>
+                KK.with_backend
+                  (scripted (ref []) (fn _ => [event])
+                     (fn _ => KK.Ended {ending = KK.Finished, message = "",
+                                        errors = []}))
+                  (fn () => with_loose_clause (fn () =>
+                     refute (config |> upd_quiet false)
+                       ``zz_loose 0 = 0``)))
+            in
+              !blocked andalso unknown_with "timed out" result andalso
+              refuted_models () = refuted
+            end
     end)
 
 fun with_eval_conversion probe conv body =
@@ -12576,14 +12592,16 @@ local
      max_threads = max_threads, max_file_size = max_file_size,
      max_solutions = 1, problems = rewrite problems}
   fun one_model rewrite = KK.kodkodi_session o one_model_request rewrite
-  val stripping =
-    counting (one_model (fn problems =>
-      with_true_formula (hd problems) :: tl problems))
+  fun true_first problems = with_true_formula (hd problems) :: tl problems
+  val stripping = counting (one_model true_first)
   val finished = KK.Ended {ending = KK.Finished, message = "", errors = []}
   fun answered events = KK.static_session (events @ [finished])
-  fun recording event =
+  fun restaged rewrite answers =
     counting (fn request =>
-      if !requests = 1 then answered [event] else one_model I request)
+      if !requests <= length answers
+      then answered [List.nth (answers, !requests - 1) request]
+      else one_model rewrite request)
+  fun recording event = restaged I [K event]
   val never = Synchronized.var "refuted model cap tests" ()
   fun replaying plan body =
     let
@@ -12601,6 +12619,30 @@ local
   fun stripped plan config goal =
     replaying plan (fn () =>
       KK.with_backend stripping (fn () => refute config goal))
+  (* The first model of each request a [stripped] call of [goal] gets,
+     while replay certifies none, each as an answer that places it at its
+     scope's problem in the request it answers. *)
+  fun stripped_models config goal =
+    let
+      val models_rev = ref []
+      fun noting request =
+        let val model = ref NONE
+        in
+          models_rev := (request, model) :: !models_rev;
+          capturing model (one_model_request true_first request)
+        end
+      fun placed ({problems, ...} : KK.request, ref (SOME (KK.Sat (i, m)))) =
+            let val scope = #comment (List.nth (problems, i))
+            in
+              SOME (fn ({problems, ...} : KK.request) =>
+                KK.Sat (Lib.index (fn p => #comment p = scope) problems, m))
+            end
+        | placed _ = NONE
+    in
+      replaying (K Stuck) (fn () =>
+        KK.with_backend noting (fn () => refute config goal));
+      List.mapPartial placed (rev (!models_rev))
+    end
   (* The model a real solve of [seed] finds for the [index]th problem of
      its first request.  [seed] differs from the goal it is staged in by a
      numeral only, so their problems are laid out alike. *)
@@ -12645,25 +12687,36 @@ in
 (* The model after the refuted one is held to the deadline, so it would be
    Genuine without a certificate.  A later call with no refutation keeps
    such a model Genuine, and with replay off the true goal is never
-   Genuine. *)
+   Genuine.  The held calls are answered with models found first with the
+   roomy deadline, so that they reach replay however long Kodkodi takes. *)
 val _ = mf_test "a refuted model caps the backend's uncertified ones"
   (fn () =>
     let
       val refuted = refuted_models ()
       val held = config |> upd_timeout 4.0
+      val goal = ``zz_cap_probe 0 = 0``
+      val models = stripped_models (config |> upd_max_genuine 2) goal
       val result =
-        stripped (fn n => if n <= 1 then Refutes else Holds) held
-          ``zz_cap_probe 0 = 0``
-      val twin = replaying (K Holds) (fn () =>
-        refute held ``zz_cap_probe 0 = 1``)
+        replaying (fn n => if n <= 1 then Refutes else Holds) (fn () =>
+          KK.with_backend (restaged true_first models) (fn () =>
+            refute held goal))
+      val twin_goal = ``zz_cap_probe 0 = 1``
+      val twin = Option.map (fn event =>
+          replaying (K Holds) (fn () =>
+            KK.with_backend (recording event) (fn () =>
+              refute held twin_goal)))
+        (record config twin_goal 0)
       val unreplayed =
         refute (config |> upd_certify false) ``zz_cap_probe 1 = 1``
     in
-      refuted_models () = refuted + 1 andalso
+      length models = 2 andalso refuted_models () = refuted + 1 andalso
       List.exists capped (kodkod_cexs result) andalso all_capped result
       andalso
-      List.exists (fn c => is_genuine c andalso uncertified c)
-        (kodkod_cexs twin) andalso
+      (case twin of
+           SOME outcome =>
+             List.exists (fn c => is_genuine c andalso uncertified c)
+               (kodkod_cexs outcome)
+         | NONE => false) andalso
       not (List.exists is_genuine (kodkod_cexs unreplayed))
     end)
 
