@@ -1572,7 +1572,7 @@ local
             let
               val () =
                 if token_kind open_tok = AtomToken andalso
-                   token_kind cmd_tok = AtomToken then ()
+                   token_kind cmd_tok <> StringToken then ()
                 else command_error (token_loc cmd_tok) "expected echo command"
               val msg = command_need "echo string"
               val () =
