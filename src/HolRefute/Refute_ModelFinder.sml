@@ -966,10 +966,10 @@ fun run_instance deadline started (config : Refute_Core.config)
     val empty_class = {scopes = 0, generated = 0, checked = 0, distinct = []}
 
     fun class_of scope =
-      case List.find (fn (key, _) => MFS.scopes_equivalent (key, scope))
-             (!classes) of
-          SOME (_, class) => class
-        | NONE => empty_class
+      Option.getOpt
+        (AList.lookup (fn (query, key) => MFS.scopes_equivalent (key, query))
+           (!classes) scope,
+         empty_class)
 
     (* A scope is checked when every problem of its class is. *)
     fun class_checked ({generated, checked, ...} : scope_class) =
@@ -983,11 +983,12 @@ fun run_instance deadline started (config : Refute_Core.config)
        problem reopens its class. *)
     fun update_class scope update =
       let
-        val (found, others) = List.partition
-          (fn (key, _) => MFS.scopes_equivalent (key, scope)) (!classes)
-        val (key, class) = case found of
-            entry :: _ => entry
-          | [] => (scope, empty_class)
+        val ((key, class), others) =
+          case Portable.plucki
+                 (fn (key, _) => MFS.scopes_equivalent (key, scope))
+                 (!classes) of
+              SOME (entry, _, rest) => (entry, rest)
+            | NONE => ((scope, empty_class), !classes)
         val class' = update class
       in
         classes := (key, class') :: others;
