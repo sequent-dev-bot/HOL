@@ -1476,17 +1476,10 @@ struct
                    (maximum + 1); 0)
           val ty = Term.type_of occurrence
           val _ = admit_abstraction "skeleton-graph-abstraction" occurrence
-          fun find [] = NONE
-            | find (saved :: rest) =
-                let val representative = raw_representative saved
-                in
-                  admit_abstraction
-                    "skeleton-graph-abstraction" representative;
-                  if Term.aconv occurrence representative then SOME saved
-                  else find rest
-                end
         in
-          case find (!abstractions) of
+          case List.find
+            (fn saved => Term.aconv occurrence (raw_representative saved))
+            (!abstractions) of
             SOME saved =>
               RawNode
                 {id = raw_id saved,
