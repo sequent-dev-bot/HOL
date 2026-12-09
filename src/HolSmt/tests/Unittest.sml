@@ -6549,6 +6549,27 @@ in
   assert_builder "Z3 seq.fold_left" z3_options
     "(= (seq.fold_left fold 0 xs) 0)"
     (boolSyntax.mk_eq (listSyntax.mk_foldl (fold, zero, xs), zero));
+  expect_hol_error_contains "seq.mapi with nested unary arrays"
+    "seq.mapi callback sort mismatch" (fn () =>
+      ignore (typecheck z3_options
+        ("(set-logic ALL)\n" ^
+         "(declare-const cb (Array Int (Array Int Bool)))\n" ^
+         "(assert (= (seq.mapi cb 0 (seq.unit 1)) (seq.unit true)))\n")));
+  expect_hol_error_contains "seq.mapi with an extra binder"
+    "seq.mapi callback sort mismatch" (fn () =>
+      ignore (assertion z3_options
+        ("(= (seq.mapi (lambda ((i Int) (x Int) (k Int)) true) 0 xs) " ^
+         "(seq.unit (lambda ((k Int)) true)))")));
+  List.app (fn operator =>
+    expect_hol_error_contains (operator ^ " with nested lambdas")
+      (operator ^ " callback sort mismatch") (fn () =>
+        ignore (assertion z3_options
+          ("(= (" ^ operator ^
+           " (lambda ((i Int)) (lambda ((a Int) (x Int)) (+ i a x))) " ^
+           "0 0 xs) 0)")))) ["seq.foldli", "seq.fold_lefti"];
+  ignore (assertion z3_options
+    ("(= (seq.mapi (lambda ((i Int) (x Int)) (lambda ((k Int)) true)) 0 xs) " ^
+     "(seq.unit ((as const (Array Int Bool)) true)))"));
   let
     fun evaluates (operator, body) =
       let

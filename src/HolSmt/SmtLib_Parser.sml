@@ -3378,7 +3378,12 @@ local
     | PolySort of Type.hol_type
     | ConstructorSort of Type.hol_type * surface_sort list
     | ArraySort of surface_sort * surface_sort
-    | MapSort of surface_sort * surface_sort
+    | MapSort of int * surface_sort * surface_sort
+
+  (* Store the number of domains left in this binder group. *)
+  fun map_surface domains range =
+    #2 (List.foldr (fn (domain, (rank, range)) =>
+      (rank + 1, MapSort (rank, domain, range))) (1, range) domains)
 
   type surface_alias_table =
     (string, (string * Type.hol_type) list * surface_sort) Redblackmap.dict
@@ -3418,13 +3423,13 @@ local
         (case surface of
            ConstructorSort (_, args) => List.exists contains args
          | ArraySort (index, element) => contains index orelse contains element
-         | MapSort (domain, range) => contains domain orelse contains range
+         | MapSort (_, domain, range) => contains domain orelse contains range
          | _ => false)
     in
       case surface of
         ConstructorSort (_, args) => List.exists contains args
       | ArraySort (index, element) => contains index orelse contains element
-      | MapSort (domain, range) => contains domain orelse contains range
+      | MapSort (_, domain, range) => contains domain orelse contains range
       | _ => false
     end
 
@@ -3544,35 +3549,10 @@ local
       RigidSort ty => ty
     | PolySort ty => ty
     | ConstructorSort (ty, _) => ty
-    | MapSort (domain, range) =>
+    | MapSort (_, domain, range) =>
         Type.--> (surface_sort_type domain, surface_sort_type range)
     | ArraySort (index, element) =>
         Type.--> (surface_sort_type index, surface_sort_type element)
-
-  fun surface_sort_compatible expected actual =
-    case (expected, actual) of
-      (PolySort _, _) => true
-    | (RigidSort expected_ty, RigidSort actual_ty) =>
-        same_sort expected_ty actual_ty orelse
-        int_to_real_expected expected_ty actual_ty
-    | (RigidSort _, _) => false
-    | (_, RigidSort _) => false
-    | (ConstructorSort (expected_ty, expected_args),
-       ConstructorSort (actual_ty, actual_args)) =>
-        Lib.can (Type.match_type expected_ty) actual_ty andalso
-        ListPair.allEq
-          (fn (expected_arg, actual_arg) =>
-            surface_sort_compatible expected_arg actual_arg)
-          (expected_args, actual_args)
-    | (MapSort (expected_domain, expected_range),
-       MapSort (actual_domain, actual_range)) =>
-        surface_sort_compatible expected_domain actual_domain andalso
-        surface_sort_compatible expected_range actual_range
-    | (ArraySort (expected_index, expected_element),
-       ArraySort (actual_index, actual_element)) =>
-        surface_sort_compatible expected_index actual_index andalso
-        surface_sort_compatible expected_element actual_element
-    | _ => false
 
   (* Z3 identifies String with (Seq Unicode).  Their HOL encodings differ
      (:smtstr versus :num list), so retain that surface alias explicitly
@@ -3593,36 +3573,51 @@ local
         Type.compare (right_ty, smtstr_ty) = EQUAL
     | _ => false
 
-  fun surface_sorts_equivalent left right =
-    string_seq_unicode_alias left right orelse
-    surface_sort_compatible left right orelse
-    surface_sort_compatible right left
+  fun surface_sort_matches ranked aliases left right =
+    let
+      fun pairs (d, r) (d', r') =
+        matches (d, d') andalso matches (r, r')
+      and matches (expected, actual) =
+        (aliases andalso string_seq_unicode_alias expected actual) orelse
+        (case (expected, actual) of
+           (PolySort _, _) => true
+         | (RigidSort expected_ty, RigidSort actual_ty) =>
+             same_sort expected_ty actual_ty orelse
+             int_to_real_expected expected_ty actual_ty
+         | (ConstructorSort (expected_ty, expected_args),
+            ConstructorSort (actual_ty, actual_args)) =>
+             Lib.can (Type.match_type expected_ty) actual_ty andalso
+             ListPair.allEq matches (expected_args, actual_args)
+         | (MapSort (k, d, r), MapSort (k', d', r')) =>
+             (not ranked orelse k = k') andalso pairs (d, r) (d', r')
+         | (ArraySort left, ArraySort right) => pairs left right
+         | (MapSort (1, d, r), ArraySort right) =>
+             aliases andalso pairs (d, r) right
+         | (ArraySort left, MapSort (1, d, r)) =>
+             aliases andalso pairs left (d, r)
+         | _ => false)
+    in
+      matches (left, right)
+    end
 
-  (* Z3 identifies [(Array D R)] with the lambda sort [D -> R]. *)
-  fun function_components (ArraySort (domain, range)) = SOME (domain, range)
-    | function_components (MapSort (domain, range)) = SOME (domain, range)
-    | function_components _ = NONE
+  fun surface_sort_compatible (context : typecheck_context) =
+    surface_sort_matches (#solver context = SOME "Z3") false
 
-  fun z3_array_map_equivalent left right =
-    case (function_components left, function_components right) of
-      (SOME (left_domain, left_range), SOME (right_domain, right_range)) =>
-        surface_sorts_equivalent left_domain right_domain andalso
-        surface_sorts_equivalent left_range right_range
-    | _ => false
-
-  (* Surface equality as the target dialect sees it.  In Z3 a lambda *is* an
-     array, so the alias holds wherever two surfaces must agree, not only at
-     [=] and [select]. *)
   fun dialect_sorts_equivalent (context : typecheck_context) left right =
-    surface_sorts_equivalent left right orelse
-    (#solver context = SOME "Z3" andalso z3_array_map_equivalent left right)
+    let
+      val z3 = #solver context = SOME "Z3"
+      val matches = surface_sort_matches z3 z3
+    in
+      string_seq_unicode_alias left right orelse
+      matches left right orelse matches right left
+    end
 
   (* The index/element pair of anything the target dialect treats as an
      array. *)
   fun array_index_element (context : typecheck_context) surface =
     case surface of
       ArraySort (index, element) => SOME (index, element)
-    | MapSort (domain, range) =>
+    | MapSort (1, domain, range) =>
         if #solver context = SOME "Z3" then SOME (domain, range) else NONE
     | _ => NONE
 
@@ -3633,14 +3628,18 @@ local
        ConstructorSort (_, actual_args)) =>
         List.concat
           (ListPair.map surface_bindings (expected_args, actual_args))
-    | (MapSort (expected_domain, expected_range),
-       MapSort (actual_domain, actual_range)) =>
+    | (MapSort (_, expected_domain, expected_range),
+       MapSort (_, actual_domain, actual_range)) =>
         surface_bindings (expected_domain, actual_domain) @
         surface_bindings (expected_range, actual_range)
     | (ArraySort (expected_index, expected_element),
        ArraySort (actual_index, actual_element)) =>
         surface_bindings (expected_index, actual_index) @
         surface_bindings (expected_element, actual_element)
+    | (ArraySort (d, r), MapSort (1, d', r')) =>
+        surface_bindings (d, d') @ surface_bindings (r, r')
+    | (MapSort (1, d, r), ArraySort (d', r')) =>
+        surface_bindings (d, d') @ surface_bindings (r, r')
     | _ => []
 
   fun instantiate_surface_sort_with bindings subst surface_sort =
@@ -3656,8 +3655,8 @@ local
     | ConstructorSort (ty, args) =>
         ConstructorSort (Type.type_subst subst ty,
           List.map (instantiate_surface_sort_with bindings subst) args)
-    | MapSort (domain, range) =>
-        MapSort (instantiate_surface_sort_with bindings subst domain,
+    | MapSort (rank, domain, range) =>
+        MapSort (rank, instantiate_surface_sort_with bindings subst domain,
           instantiate_surface_sort_with bindings subst range)
     | ArraySort (index, element) =>
         ArraySort (instantiate_surface_sort_with bindings subst index,
@@ -3673,7 +3672,7 @@ local
       case surface_sort of
         ConstructorSort (_, args) =>
           Lib.get_first (surface_component_of_type ty) args
-      | MapSort (domain, range) =>
+      | MapSort (_, domain, range) =>
           Lib.get_first (surface_component_of_type ty) [domain, range]
       | ArraySort (index, element) =>
           Lib.get_first (surface_component_of_type ty) [index, element]
@@ -3775,7 +3774,7 @@ local
   fun expect_checked_surface_sort fn_name context loc expected_ty
       expected_surface checked =
     if checked_sort checked = expected_ty andalso
-       surface_sort_compatible expected_surface
+       surface_sort_compatible context expected_surface
          (checked_surface_sort checked) then
       checked_term checked
     else
@@ -4287,7 +4286,8 @@ local
                   List.map subst children)
             | ArraySort (index, element) =>
                 ArraySort (subst index, subst element)
-            | MapSort (domain, range) => MapSort (subst domain, subst range)
+            | MapSort (rank, domain, range) =>
+                MapSort (rank, subst domain, subst range)
         in
           subst surface
         end
@@ -4335,7 +4335,7 @@ local
                 if name = "->" andalso List.length args >= 2 then
                   let val (domains, range) =
                     Lib.front_last (surfaces checked args)
-                  in List.foldr MapSort range domains end
+                  in map_surface domains range end
                 else if name = "Array" andalso List.length args = 2 then
                   (case surfaces checked args of
                      [index, element] => ArraySort (index, element)
@@ -4437,7 +4437,7 @@ local
           val rator_sort = checked_sort rator
           val (domain_surface, range_surface) =
             case checked_surface_sort rator of
-              MapSort pair => pair
+              MapSort (_, domain, range) => (domain, range)
             | _ =>
                 type_error fn_name context loc NONE (SOME rator_sort)
                   (detail ^ " expected a map-sorted term before argument " ^
@@ -4453,7 +4453,7 @@ local
                 (detail ^ " argument " ^ Int.toString position ^
                  " sort mismatch")
           val _ =
-            if surface_sort_compatible domain_surface
+            if surface_sort_compatible context domain_surface
                 (checked_surface_sort arg) then ()
             else
               type_error fn_name context loc (SOME domain) (SOME arg_sort)
@@ -4623,9 +4623,54 @@ local
           | ("store", _) =>
               arity_mismatch "store" 3 (List.length arg_sorts)
           | _ => ()
+      fun check_indexed_callback () =
+        let
+          val equivalent = dialect_sorts_equivalent context
+          fun matches _ NONE = true
+            | matches actual (SOME expected) = equivalent actual expected
+          fun sequence_element sequence =
+            case checked_surface_sort sequence of
+              ConstructorSort (ty, [element]) =>
+                if listSyntax.is_list_type ty then SOME element else NONE
+            | _ => NONE
+          fun check callback domains result =
+            let
+              val domains = SOME (RigidSort intSyntax.int_ty) :: domains
+              fun mismatch () =
+                type_error fn_name context loc NONE NONE
+                  (builtin ^ " callback sort mismatch")
+              fun consume range [] =
+                    if matches range result then range else mismatch ()
+                | consume (MapSort (_, domain, range)) (expected :: rest) =
+                    if matches domain expected then consume range rest
+                    else mismatch ()
+                | consume _ _ = mismatch ()
+              val surface = checked_surface_sort callback
+            in
+              case surface of
+                MapSort (rank, _, _) =>
+                  if rank = List.length domains then consume surface domains
+                  else mismatch ()
+              | _ => mismatch ()
+            end
+        in
+          case (builtin, args) of
+            ("seq.mapi", [callback, _, sequence]) =>
+              SOME (check callback [sequence_element sequence] NONE)
+          | (operator, [callback, _, acc, sequence]) =>
+              if operator = "seq.foldli" orelse operator = "seq.fold_lefti"
+              then
+                let val acc = SOME (checked_surface_sort acc) in
+                  ignore (check callback [acc, sequence_element sequence] acc);
+                  NONE
+                end
+              else NONE
+          | _ => NONE
+        end
       fun check_surface_builtin () =
         let
           val dialect_sorts_equivalent = dialect_sorts_equivalent context
+          val surface_sort_compatible = surface_sort_compatible context
           val array_index_element = array_index_element context
           fun require_set operator surface =
             if is_set_surface surface then ()
@@ -4649,28 +4694,6 @@ local
               ConstructorSort (_, [pattern_sort]) =>
                 require_same_surfaces operator [sequence, pattern_sort]
             | _ => ()
-          fun require_indexed_callback operator callback domains result =
-            let
-              fun matches sort [] =
-                    Option.getOpt (Option.map (dialect_sorts_equivalent sort)
-                      result, true)
-                | matches sort (expected :: rest) =
-                    (case function_components sort of
-                       SOME (domain, range) =>
-                         Option.getOpt
-                           (Option.map (dialect_sorts_equivalent domain)
-                              expected, true) andalso matches range rest
-                     | NONE => false)
-            in
-              if matches callback domains then ()
-              else type_error fn_name context loc NONE NONE
-                (operator ^ " callback sort mismatch")
-            end
-          fun sequence_element surface =
-            case surface of
-              ConstructorSort (ty, [element]) =>
-                if listSyntax.is_list_type ty then SOME element else NONE
-            | _ => NONE
           fun require_set_args surfaces =
             (List.app (require_set name) surfaces;
              require_same_surfaces name surfaces)
@@ -4732,16 +4755,6 @@ local
                   operator = "str.replace_re_all" then
                  (require_same_surfaces operator [sequence, replacement];
                   require_regex_for operator sequence regex)
-               else if operator = "seq.mapi" then
-                 require_indexed_callback operator sequence
-                   [SOME (RigidSort intSyntax.int_ty),
-                    sequence_element replacement] NONE
-               else ()
-           | (operator, [callback, _, acc, sequence]) =>
-               if operator = "seq.foldli" orelse operator = "seq.fold_lefti"
-               then require_indexed_callback operator callback
-                 [SOME (RigidSort intSyntax.int_ty), SOME acc,
-                  sequence_element sequence] (SOME acc)
                else ()
            | _ => ());
           case (builtin, surfaces) of
@@ -4818,7 +4831,7 @@ local
         else RigidSort sort
       fun terminal_map_surface surface =
         case surface of
-          MapSort (_, range) => terminal_map_surface range
+          MapSort (_, _, range) => terminal_map_surface range
         | _ => surface
       fun result_surface_sort sort =
         case (builtin, args) of
@@ -4833,16 +4846,6 @@ local
         | ("seq.map", map :: _) =>
             ConstructorSort (sort, [terminal_map_surface
               (checked_surface_sort map)])
-        | ("seq.mapi", map :: _) =>
-            let
-              val result =
-                case function_components (checked_surface_sort map) of
-                  SOME (_, residual) =>
-                    (case function_components residual of
-                       SOME (_, range) => range
-                     | NONE => RigidSort (listSyntax.dest_list_type sort))
-                | NONE => RigidSort (listSyntax.dest_list_type sort)
-            in ConstructorSort (sort, [result]) end
         | ("seq.foldli", _ :: _ :: acc :: _) => checked_surface_sort acc
         | ("seq.fold_lefti", _ :: _ :: acc :: _) => checked_surface_sort acc
         | ("seq.to.re", [sequence]) =>
@@ -4862,7 +4865,7 @@ local
         | ("select", array :: _) =>
             (case checked_surface_sort array of
                ArraySort (_, element) => element
-             | MapSort (_, range) => range
+             | MapSort (_, _, range) => range
              | _ => RigidSort sort)
         | ("store", array :: _) => checked_surface_sort array
         | ("ite", _ :: then_term :: else_term :: _) =>
@@ -4870,7 +4873,7 @@ local
               val then_surface = checked_surface_sort then_term
               val else_surface = checked_surface_sort else_term
             in
-              if surface_sort_compatible then_surface else_surface then
+              if surface_sort_compatible context then_surface else_surface then
                 else_surface
               else then_surface
             end
@@ -4916,6 +4919,7 @@ local
                val arg_sorts = List.map checked_sort args
                val _ = check_array_builtin arg_sorts
                val _ = check_surface_builtin ()
+               val indexed_map_element = check_indexed_callback ()
                (* Z3 also lexes a leading minus as part of a numeric atom.
                   Use the logic's ordinary numeral and unary-minus overloads
                   so signed literals have the same sort as their magnitudes. *)
@@ -4963,10 +4967,13 @@ local
              in
                let
                  val result_sort = Term.type_of t
-                 val result_surface = result_surface_sort result_sort
+                 val result_surface =
+                   case indexed_map_element of
+                     SOME element => ConstructorSort (result_sort, [element])
+                   | NONE => result_surface_sort result_sort
                  fun finite_binder surface =
                    case surface of
-                     MapSort (domain, range) =>
+                     MapSort (_, domain, range) =>
                        finite_cvc5_binder_surface domain andalso
                        (case range of
                           MapSort _ => finite_binder range
@@ -5835,7 +5842,7 @@ local
               typecheck_sort_and_surface context tydict sort
             val _ =
               if checked_sort checked = expected andalso
-                 surface_sort_compatible expected_surface
+                 surface_sort_compatible context expected_surface
                    (checked_surface_sort checked) then ()
               else
                 type_error "typecheck_term" context (loc_of term_ast)
@@ -5852,7 +5859,7 @@ local
               typecheck_sort_and_surface context tydict sort
             val _ =
               if checked_sort checked = expected andalso
-                 surface_sort_compatible expected_surface
+                 surface_sort_compatible context expected_surface
                    (checked_surface_sort checked) then ()
               else
                 type_error "typecheck_term" context (loc_of term_ast)
@@ -5992,9 +5999,8 @@ local
           boolSyntax.mk_arb (Term.type_of body))
     in
       checked_term_with_surface_sort
-        (List.foldr
-          (fn ((_, _, domain), range) => MapSort (domain, range))
-          (checked_surface_sort body_checked) vars)
+        (map_surface (List.map (fn (_, _, domain) => domain) vars)
+          (checked_surface_sort body_checked))
         (Term.list_mk_abs (List.map (fn (_, var, _) => var) vars, body))
     end
 
@@ -6158,8 +6164,8 @@ local
                     else RigidSort ty
                 | ConstructorSort (ty, args) =>
                     ConstructorSort (ty, List.map polymorphic_surface args)
-                | MapSort (domain, range) =>
-                    MapSort (polymorphic_surface domain,
+                | MapSort (rank, domain, range) =>
+                    MapSort (rank, polymorphic_surface domain,
                       polymorphic_surface range)
                 | ArraySort (index, element) =>
                     ArraySort (polymorphic_surface index,
