@@ -1570,11 +1570,22 @@ local
             parse_empty_command "parse_command" open_tok CmdGetAssertions
         | "echo" =>
             let
-              val msg = command_atom "echo string"
+              val () =
+                if token_kind open_tok = AtomToken andalso
+                   token_kind cmd_tok = AtomToken then ()
+                else command_error (token_loc cmd_tok) "expected echo command"
+              val msg = command_need "echo string"
+              val () =
+                if token_kind msg = StringToken then ()
+                else command_error (token_loc msg) "expected string literal"
               val close_tok = command_need "')'"
-              val _ = command_expect ")" close_tok
+              val () =
+                if token_kind close_tok = AtomToken then
+                  command_expect ")" close_tok
+                else command_error (token_loc close_tok) "expected ')'"
             in
-              finish (CmdEcho msg) close_tok
+              finish (CmdEcho (located (token_loc msg) (token_text msg)))
+                close_tok
             end
         | "exit" => parse_empty_command "parse_command" open_tok CmdExit
         | _ =>

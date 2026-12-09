@@ -1379,6 +1379,16 @@ in
       handle Feedback.HOL_ERR _ =>
         decline name "incompatible sequence or callback types"
 
+    fun last_indexof (sequence, needle) =
+      let
+        fun elements term =
+          if Seq_Extensions.is_string term then
+            smtstring_app "smtstr_rep" [term]
+          else term
+      in
+        app "smt_seq_last_indexof" [elements sequence, elements needle]
+      end
+
     val foldli = K_zero_list (fn args =>
       case args of
         [f, i, a, s] => app "smt_seq_foldli" [f, i, a, s]
@@ -1417,7 +1427,7 @@ in
         foldli,
       z3_term "seq.last_indexof" no_attributes
         ["(seq.last_indexof (Seq A) (Seq A) Int)"]
-        (K_zero_two (fn (s, t) => app "smt_seq_last_indexof" [s, t])),
+        (K_zero_two last_indexof),
       z3_term "seq.to.re" no_attributes
         ["(seq.to.re (Seq A) (RegEx (Seq A)))"]
         (K_zero_one (Seq_Extensions.string_or_seq_one "reglan_to_re"
