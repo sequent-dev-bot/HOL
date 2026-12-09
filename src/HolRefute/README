@@ -826,7 +826,8 @@ Verdicts and trust
   are argued with their constants (Hilbert choice, case constants,
   records, typedef and quotient morphisms, replacement rows); an
   unencoded word operation becomes `unknown`, which is never definite,
-  and a term replaced by `upd_whack` keeps every model below Genuine.
+  and a term replaced by `upd_whack` caps the certainty the encoding
+  gives every model below Genuine; replay can still certify one.
   The other sent HOL facts are theorems the kernel proved, and hold in
   the real interpretation.  One read from a theorem with a hypothesis,
   an axiom, or an oracle other than the disk marker (a cheat) is
@@ -1060,10 +1061,10 @@ binding one is refused.
   value, which never holds at an atom's own representation.  Normal
   forms are compared as atom variables, so these equations are exact
   even where the representation type is not concrete.  `<abs>_CLASS S`
-  unfolds to `Quot (normal ($@ S))`, definite also where `S` is no
-  class, where HOL leaves the abstraction open: the value is a function
-  of `S` through the choice congruences, so one the specification
-  allows.
+  unfolds to `Quot (normal ($@ S))`.  Where `S` is no class, HOL leaves
+  the abstraction open; the value is then a function of `S` through the
+  choice congruences, so one the specification allows, and unknown
+  where the model does not settle the choice.
 - Codatatypes: two atoms bisimilar to the iterator's depth are one atom.
   A step compares a field whose type is a codatatype, or a function
   into one, by the previous depth's bisimulation, a function pointwise
