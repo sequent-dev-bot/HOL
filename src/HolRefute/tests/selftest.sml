@@ -103,10 +103,11 @@ local open byteTheory in end
    where a backend's timer lands between replay and publication cannot be
    fixed through [Refute].  The twenty-second is
    [Refute_ModelFinder_Assign]'s [clause_of], [clause_arity] and
-   [recursion_evidence], called by [has_evidence] in the recursion
+   [recursion_evidence], called by [has_evidence_with] in the recursion
    evidence tests: which clause sets have evidence shows through [Refute]
    only as a model's rating, which also depends on everything else the
-   model reads.  The twenty-third is
+   model reads, and a component of copies only as the specializer happens
+   to make it.  The twenty-third is
    [Refute_ModelFinder_Rep.binary_rel_types], called by "a relation's
    carriers are read curried before paired": no goal reaches its paired
    reading. *)
@@ -5527,8 +5528,9 @@ local
   val unreplayed = replayed |> upd_certify false
   fun refuted simps goal = under simps (fn () => refute unreplayed goal)
   (* Whether clause sets, read directly so that nothing is specialized or
-     dropped, have evidence that their recursion is well-founded. *)
-  fun has_evidence groups =
+     dropped, have evidence that their recursion is well-founded, with the
+     specialized [copies] among them. *)
+  fun has_evidence_with copies groups =
     let
       val context = Refute_ModelFinder_HOL.make_context (#mf mf) []
       fun group clauses =
@@ -5542,8 +5544,9 @@ local
         end
     in
       null (Refute_ModelFinder_Assign.recursion_evidence context
-        {assigned = map group groups, specifications = [], copies = []})
+        {assigned = map group groups, specifications = [], copies = copies})
     end
+  val has_evidence = has_evidence_with []
   (* Recursion under a case over another function's result, each with
      the induction theorem its definition registers. *)
   val zpg_def = TotalDefn.Define
@@ -5558,6 +5561,30 @@ local
     `zz_as_fe x = ?y z. zz_as_pg x = SOME (y, z) /\ zz_as_fe y`
     (WF_REL_TAC `measure I` >> Cases >> rw [zpg_def] >> gvs [])
   val _ = DefnBase.drop_cong ``$/\``
+  (* Two copies of a mutual group's members at one fixed [7], calling
+     each other, as the specializer makes them. *)
+  fun lex_tac tac = qexists_tac tac >>
+    rw [pairTheory.WF_LEX, relationTheory.WF_inv_image, pairTheory.LEX_DEF]
+  val zcgn_def = tDefine "zz_as_cgn"
+    `(zz_as_cgn (n : num) (c : num) =
+        if n = 0 then c else zz_as_cgm (n - 1) c) /\
+     (zz_as_cgm n c = zz_as_cgn n c)`
+    (lex_tac `inv_image ($< LEX $<)
+       (\s. case s of INL (n, c) => (n, 0n) | INR (n, c) => (n, 1n))`)
+  val zcgn = prove (``!n c. zz_as_cgn n c = c``,
+    Induct >> ONCE_REWRITE_TAC [zcgn_def] >> simp [] >>
+    ONCE_REWRITE_TAC [CONJUNCT2 zcgn_def] >> fs [])
+  fun copy_of name original body =
+    let val copy = mk_var (name, type_of body)
+    in
+      {copy = copy, fixed = [``7n``], original = original,
+       unspecialize = fn term =>
+         rhs (concl (QCONV (DEPTH_CONV BETA_CONV)
+           (subst [copy |-> body] term)))}
+    end
+  val cgn_copies =
+    [copy_of "zz_as_cgna" ``zz_as_cgn`` ``\n. zz_as_cgn n 7n``,
+     copy_of "zz_as_cgma" ``zz_as_cgm`` ``\n. zz_as_cgm n 7n``]
   val zll_def = TotalDefn.Define `zz_as_ll (SUC n) = [n] /\ zz_as_ll 0 = []`
   val _ = tDefine "zz_as_nl"
     `zz_as_nl x = case zz_as_ll x of [] => 0n | h :: t => zz_as_nl h + 1`
@@ -6199,6 +6226,27 @@ in
      guard, in the clause and the induction theorem alike. *)
   val _ = mf_test "binders a call doesn't pass move into its guard"
     (fn () => told_apart ("zz_as_fe", [], ``zz_as_fe 2``, ``~zz_as_fe 0``))
+  (* Read through their originals, the copies follow the group's induction
+     theorem; clauses whose cycle closes through calls no step has a
+     hypothesis for get none, and their true goal is never Genuine. *)
+  val _ = mf_test "a cycle of copies that follows its theorem has induction"
+    (fn () =>
+      has_evidence_with cgn_copies
+        [[``!n : num.
+               zz_as_cgna n = if n = 0 then 7n else zz_as_cgma (n - 1)``],
+         [``!n : num. zz_as_cgma n = zz_as_cgna n : num``]] andalso
+      let
+        val simps =
+          map (fn clause => prove (clause, simp [zcgn, zcgn_def]))
+            [``!n c. zz_as_cgn n c = zz_as_cgm n c``,
+             ``!n c. zz_as_cgm n c = zz_as_cgn n c``]
+        val goal = ``zz_as_cgn 3 7 = 7``
+      in
+        cex_where (circular_reason "zz_as_cgn") (refuted simps goal) andalso
+        List.all (fn config =>
+            sound_and_solved (under simps (fn () => refute config goal)))
+          [unreplayed, replayed]
+      end)
   val _ = mf_test "false goals over well-founded recursion stay Genuine"
     (fn () =>
       List.all (fn goal => cex_where is_genuine (refuted [] goal))

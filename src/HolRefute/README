@@ -273,10 +273,58 @@ Verdicts and trust
   theorem with the same conclusion.  A shape whose conditions sit in a
   different conjunct order in the clause and in the theorem, or after the call
   in the clause, gets no evidence from it.
-  A copy alone in its component is tied as its original: each copy's
-  call in its clauses is read as its original's call at the copy's fixed
-  arguments, until no copy's call is left, and a binder that a free
-  variable of the fixed arguments would fall under is renamed first.
+  A component with a specialized copy among its nodes is read through
+  originals. Each copy node stands for its original. In every clause of the
+  component, every call of a specialized copy, of a node of the component or
+  of any other copy, is replaced by the call of that copy's original with the
+  copy's fixed arguments back in their positions; if a call has too few
+  arguments for that, there is no evidence. The replacement avoids capture: a
+  binder of the clause that would capture a free variable of a copy's fixed
+  arguments is renamed first. It is repeated, an outer call before the calls
+  inside its arguments, until no call of a copy remains, since a copy's fixed
+  arguments can hold calls of other copies. The nodes that stand for one
+  original, the same constant at the same type, the original itself among them
+  if it is a node, are one member, and its clauses are the clauses of all of
+  them. The members so read are what corresponds one to one with `P_1..P_k`,
+  and everything else in the induction evidence is checked of each clause so
+  read. Every node of the component must be an assigned node with clauses and
+  no attached properties, either a constant that the induction evidence takes
+  as a member today or a specialized copy of a constant, else there is no
+  evidence. In every component, read through originals or not, an enclosing
+  guard counts as `~(t = t)` only when t, so read, mentions no component
+  member. For the induction evidence on rewritten clauses, a clause's
+  equalities are proved on the clause as sent, with a distinct fresh variable
+  for each node of the component, a copy's own head and not its original,
+  before the clause is read through originals; the rewritten clause is read
+  through originals only for the induction evidence's check that follows. For
+  a component read through originals, read `P_i v` as: for every node that
+  stands for the i-th original, and every value of that node's own variables
+  at which its fixed arguments are what v has in the fixed positions, a value
+  the model defines for the node at those values of its own variables and the
+  remaining arguments of v is the original's real value at v. A copy's real
+  value is its original at the fixed arguments, so a clause of a copy read
+  through originals says of the real constants exactly what it said of the
+  copy, and a call of a copy it reads is a call at a point of the original
+  that the called copy stands for. The argument then goes through clause by
+  clause: each clause of each node is tied to every step at its member's
+  predicate, so every node that defines a point of a step defines it by a
+  clause tied to that step, and the hypothesis used for a call speaks of every
+  node standing for the callee at that point, the called copy among them. A
+  call of a copy outside the component is checked the same way, which only
+  asks more: its value is real by its own component's evidence. Two calls that
+  are one term when read through originals can be answered by two nodes'
+  tables, two copies of one original at a common point or a copy and its
+  original, and nothing sent relates those tables while their evidence is
+  being established. So a guard is taken to be impossible only when its two
+  sides hold no member: what they then read has the same value wherever the
+  model defines it twice, an assigned constant outside the component by its
+  own evidence and anything else by the congruences between its copies, which
+  relate two copies at every pair of values of their own variables, and a
+  guard with an undefined side does not hold. The rewriting transfers the
+  property by an equality that holds whatever the members are. Two nodes that
+  stand for one original are two tables, so the equality has to hold with them
+  as two unknowns; proved after reading through originals it would hold only
+  when they are one.
   The trust base: an inductive datatype is a TypeBase datatype with no
   registered class (codatatype, quotient, typedef), and a type registered
   by hand as a datatype whose constructors are not free and inductive is

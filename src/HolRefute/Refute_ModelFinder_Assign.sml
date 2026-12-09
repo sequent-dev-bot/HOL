@@ -692,7 +692,8 @@ struct
                             (List.filter (not o mentions_member)
                                (List.concat (map tested allowed))))
                       in
-                        List.exists is_refuted allowed orelse
+                        List.exists (fn guard => is_refuted guard andalso
+                          not (mentions_member guard)) allowed orelse
                         List.exists
                           (hypothesis_covers
                              (callee, call_arguments, allowed @ read))
@@ -944,12 +945,11 @@ struct
          row = row, proper = proper}
       end
 
-  fun guarded context theorem keys members =
+  (* [members'] are [members] with their clauses rewritten on the clauses as
+     sent, before they were read through originals. *)
+  fun guarded context theorem keys members members' =
     let
       val theorem' = CONV_RULE (QCONV theorem_conv) theorem
-      val member_terms = map #1 members
-      val members' = map (fn (member, clauses) =>
-        (member, map (guarded_clause member_terms) clauses)) members
       fun changed ((_, clauses), (_, clauses')) =
         ListPair.exists (fn (clause : clause, clause' : clause) =>
           not (aconv (#source clause) (#source clause'))) (clauses, clauses')
@@ -965,7 +965,7 @@ struct
   (* Branch 3: one registered induction theorem, each clause tied to
      every step; else the same on guarded clauses and a guarded
      theorem. *)
-  fun induction context members =
+  fun induction context members rewritten =
     case DefnBase.lookup_indn (#1 (hd members)) of
         NONE => NoEvidence
       | SOME (theorem, keys) =>
@@ -974,7 +974,8 @@ struct
                   length keys <> length members then NoEvidence
           else
             (if follows context theorem keys members then Evidence
-             else if guarded context theorem keys members then Rewritten
+             else if guarded context theorem keys members (rewritten ())
+             then Rewritten
              else NoEvidence)
             handle HOL_ERR _ => NoEvidence
             | Unusable => NoEvidence
@@ -1301,8 +1302,8 @@ struct
               | _ => true
           (* Clauses are read with every copy's call made a call of its
              original, until none is left, as a copy's fixed arguments can
-             call another: a single copy through its original's theorem at
-             the copy's fixed arguments, and a copy of [COND] as the [if] it
+             call another: each copy through its original's theorem at the
+             copy's fixed arguments, and a copy of [COND] as the [if] it
              is. *)
           fun read term =
             let
@@ -1315,42 +1316,51 @@ struct
             map (fn {condition, right, source, row, proper, ...} : clause =>
               {head = head, condition = condition, right = right,
                source = read source, row = row, proper = proper}) clauses
-          fun original_member term clauses =
-            case List.find (fn {copy, ...} => aconv copy term) copies of
-                SOME {original, ...} =>
-                  SOME [(original, through_originals original clauses)]
-              | NONE => NONE
-          fun induction_members () =
-            case member_nodes of
-                [{key = Item term, clauses = clauses as _ :: _,
-                  properties = [], fixed = _ :: _}] =>
-                  original_member term clauses
-              | _ =>
-                  let
-                    val group = List.mapPartial (fn
-                        {key = Item term, clauses = clauses as _ :: _,
-                         properties = [], fixed = []} =>
-                          if is_const term
-                          then SOME (term, through_originals term clauses)
-                          else NONE
-                      | _ => NONE) member_nodes
-                  in
-                    if length group = length member_nodes then SOME group
-                    else NONE
-                  end
+          (* The original a node stands for: itself for an assigned
+             constant, its original for a copy. *)
+          fun induction_member
+                {key = Item term, clauses = clauses as _ :: _,
+                 properties = [], fixed = []} =
+                if is_const term then (term, (term, clauses))
+                else raise Unusable
+            | induction_member
+                {key = Item term, clauses = clauses as _ :: _,
+                 properties = [], fixed = _ :: _} =
+                (case List.find (fn {copy, ...} => aconv copy term) copies of
+                     SOME {original, ...} => (term, (original, clauses))
+                   | NONE => raise Unusable)
+            | induction_member _ = raise Unusable
+          (* The nodes that stand for one original are one member. *)
+          fun merge [] = []
+            | merge ((member, clauses) :: rest) =
+                let
+                  val (same, others) =
+                    List.partition (aconv member o #1) rest
+                in
+                  (member, clauses @ List.concat (map #2 same)) :: merge others
+                end
+          fun read_group group rewrite =
+            merge (map (fn (member, clauses) =>
+              (member, through_originals member (rewrite clauses))) group)
+          fun by_induction () =
+            let
+              val (node_heads, group) =
+                ListPair.unzip (map induction_member member_nodes)
+              (* Move guards while calls still name their copies. *)
+              fun rewritten () =
+                read_group group (map (guarded_clause node_heads))
+            in
+              Lib.mem (induction context (read_group group I) rewritten)
+                [Evidence, Rewritten]
+            end
+            handle HOL_ERR _ => false
+                 | Unusable => false
         in
           if null heads then NONE
           else if fixpoint member_nodes then SOME (heads, true)
           else if not self_edge then SOME (heads, true)
           else if descends members then SOME (heads, true)
-          else
-            SOME (heads,
-                  (case induction_members () handle HOL_ERR _ => NONE of
-                       SOME group =>
-                         Lib.mem (induction context group)
-                           [Evidence, Rewritten]
-                     | NONE => false) orelse
-                  corecursive members)
+          else SOME (heads, by_induction () orelse corecursive members)
         end
       val decided =
         List.mapPartial decide
