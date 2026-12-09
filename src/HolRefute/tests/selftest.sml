@@ -4905,10 +4905,14 @@ fun solver_ran (Counterexample cexs) = not (List.all from_liberal cexs)
 
 fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
 (* The sound problem alone, with replay and without. *)
-fun sound_and_solved_both config goal =
-  List.all (fn config => sound_and_solved (refute config goal))
-    [upd_genuine_only true config,
-     config |> upd_genuine_only true |> upd_certify false]
+fun sound_with_and_without_replay check config goal =
+  let val sound = upd_genuine_only true config
+  in
+    List.all (fn cfg => check (refute cfg goal))
+      [sound, upd_certify false sound]
+  end
+
+val sound_and_solved_both = sound_with_and_without_replay sound_and_solved
 (* [f ()] with [clauses] added to the theorem set [set]. *)
 fun with_set (set : Refute_Core.theorem_set) clauses f =
   let val saved = #getDB set ()
@@ -5525,15 +5529,7 @@ local
        ([[``!x. zz_as_rk1 x <=> ~~zz_as_rk2 (~x)``],
          [``!x. zz_as_rk2 x <=> zz_as_rk1 (~x)``]], [zrk1_def, zrk2_def],
         ``!x. zz_as_rk1 x``)]
-  fun under simps run =
-    let val saved = #getDB Refute_Core.refute_simp ()
-    in
-      Portable.finally
-        (fn () => #temp_setDB Refute_Core.refute_simp saved)
-        (fn () => (#temp_setDB Refute_Core.refute_simp (simps @ saved);
-                   run ()))
-        ()
-    end
+  fun under simps = with_set Refute_Core.refute_simp simps
   val replayed = mf |> upd_timeout 20.0
   val unreplayed = replayed |> upd_certify false
   fun refuted simps goal = under simps (fn () => refute unreplayed goal)
@@ -6939,14 +6935,14 @@ val _ = test "some function satisfies wf_wfrec's recursive equation"
   (fn () =>
     let
       val theorem = DB.fetch "refute" "wf_wfrec_exists"
-      val (oracles, axioms) = Tag.dest_tag (Thm.tag theorem)
+      val tag = Thm.tag theorem
       val stated =
         ``?w. !R Fn (x : 'a).
             (w R Fn x : 'b) =
               if WF R then Fn (RESTRICT (w R Fn) R x) x else refute$unknown``
     in
-      null (Thm.hyp theorem) andalso null axioms andalso
-      List.all (fn oracle => oracle = "DISK_THM") oracles andalso
+      null (Thm.hyp theorem) andalso
+      (Tag.isEmpty tag orelse Tag.isDisk tag) andalso
       aconv (concl theorem) stated
     end)
 
@@ -7811,10 +7807,7 @@ local
   val config = mf |> upd_timeout 20.0
   fun separates trues falses =
     List.all (sound_and_solved_both config) trues andalso
-    List.all (fn goal => List.all (fn config => genuine (refute config goal))
-        [upd_genuine_only true config,
-         config |> upd_genuine_only true |> upd_certify false])
-      falses
+    List.all (sound_with_and_without_replay genuine config) falses
   val _ = Datatype.Datatype `zz_rw = ZzRw real`
 in
   (* A clause at a literal argument specializes only calls at that

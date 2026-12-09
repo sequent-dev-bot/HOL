@@ -1543,9 +1543,9 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   (* An unusable clause can abort harvesting or hide an earlier equation. *)
   fun unfold_equations props =
     List.filter (fn prop =>
-      (case Lib.total boolSyntax.dest_eq (#2 (boolSyntax.strip_forall prop)) of
-           SOME (left, _) => Term.is_const (#1 (HolKernel.strip_comb left))
-         | NONE => false) orelse
+      (let val body = #2 (boolSyntax.strip_forall prop)
+       in boolSyntax.is_eq body andalso Term.is_const (term_under_def body)
+       end) orelse
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
          "ignoring refute_unfold clause that is no constant's equation";
        false)) props
