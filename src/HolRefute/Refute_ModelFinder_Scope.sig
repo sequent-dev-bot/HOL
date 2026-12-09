@@ -55,6 +55,9 @@ signature Refute_ModelFinder_Scope = sig
   val word_values : scope -> hol_type -> IntInf.int list option
   val word_value_index : scope -> hol_type -> IntInf.int -> int option
   val scopes_equivalent : scope * scope -> bool
+  (* A total order on scopes, EQUAL exactly when
+     [scopes_equivalent] holds, for keying scopes in a map. *)
+  val scope_compare : scope * scope -> order
 
   val is_self_recursive_constr_type : hol_type -> bool
   val take_at_most : int -> 'a list -> 'a list

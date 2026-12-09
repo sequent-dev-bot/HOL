@@ -944,8 +944,9 @@ fun run_instance deadline started (config : Refute_Core.config)
     val last_scope = ref (NONE : MFS.scope option)
     val next_id = ref 0
     val checked_ids = ref (Redblackset.empty Int.compare)
-    (* Each class under the first of its scopes, found by a scan. *)
-    val classes = ref ([] : (MFS.scope * scope_class) list)
+    (* Each class under a scope of it, ordered by [MFS.scope_compare]. *)
+    val classes = ref (Redblackmap.mkDict MFS.scope_compare
+                       : (MFS.scope, scope_class) Redblackmap.dict)
     val counterexamples = ref ([] : Refute_Core.counterexample list)
     val kodkod_calls = ref 0
     val met_potential = ref 0
@@ -966,10 +967,7 @@ fun run_instance deadline started (config : Refute_Core.config)
     val empty_class = {scopes = 0, generated = 0, checked = 0, distinct = []}
 
     fun class_of scope =
-      Option.getOpt
-        (AList.lookup (fn (query, key) => MFS.scopes_equivalent (key, query))
-           (!classes) scope,
-         empty_class)
+      Option.getOpt (Redblackmap.peek (!classes, scope), empty_class)
 
     (* A scope is checked when every problem of its class is. *)
     fun class_checked ({generated, checked, ...} : scope_class) =
@@ -983,21 +981,16 @@ fun run_instance deadline started (config : Refute_Core.config)
        problem reopens its class. *)
     fun update_class scope update =
       let
-        val ((key, class), others) =
-          case Portable.plucki
-                 (fn (key, _) => MFS.scopes_equivalent (key, scope))
-                 (!classes) of
-              SOME (entry, _, rest) => (entry, rest)
-            | NONE => ((scope, empty_class), !classes)
+        val class = class_of scope
         val class' = update class
       in
-        classes := (key, class') :: others;
+        classes := Redblackmap.insert (!classes, scope, class');
         bump (#completed progress)
           (completed_scopes class' - completed_scopes class)
       end
 
     fun scopes_checked () =
-      List.foldl (fn ((_, class), total) =>
+      Redblackmap.foldl (fn (_, class, total) =>
         total + completed_scopes class) 0 (!classes)
 
     fun known_id problem =
@@ -1705,7 +1698,7 @@ fun run_instance deadline started (config : Refute_Core.config)
         class_checked class andalso
         (* exactness is of the scope, as in [exact_totality] *)
         List.all (MFS.is_exact_type scope sound_finitizes)
-          all_types) (!classes)
+          all_types) (Redblackmap.listItems (!classes))
 
     fun stats donno =
       [("msec", Refute_Util.elapsed_msec started),
