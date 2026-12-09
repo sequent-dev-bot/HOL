@@ -14,12 +14,6 @@ Proof
   simp [of_frac_def, frac_def]
 QED
 
-Theorem dnm_nz[local]:
-  frac_dnm q <> 0
-Proof
-  metis_tac[FRAC_DNMPOS, INT_LT_IMP_NE]
-QED
-
 Theorem frac_eq[local]:
   b <> 0 /\ 0 < y /\ a * y = x * b ==>
   abs_rat (frac a b) = abs_rat (abs_frac (x, y))
@@ -52,7 +46,7 @@ Theorem rat_ainv_of_frac:
 Proof
   rw[of_frac_def, RAT_AINV_CALCULATE, frac_ainv_def, uminus_frac_def,
      num_def, denom_def] >>
-  irule EQ_SYM >> irule frac_eq >> simp[dnm_nz, FRAC_DNMPOS]
+  irule EQ_SYM >> irule frac_eq >> simp[ratTheory.frac_dnm_EQ0, FRAC_DNMPOS]
 QED
 
 Theorem rat_add_of_frac:
@@ -86,7 +80,7 @@ Proof
   rw[of_frac_def, RAT_MUL_CALCULATE, frac_mul_def, times_frac_def,
      num_def, denom_def] >>
   irule EQ_SYM >> irule frac_eq >>
-  simp[INT_MUL_POS_SIGN, FRAC_DNMPOS, dnm_nz]
+  simp[INT_MUL_POS_SIGN, FRAC_DNMPOS, ratTheory.frac_dnm_EQ0]
 QED
 
 Theorem rat_les_of_frac:
@@ -140,7 +134,7 @@ Proof
   Cases_on `frac_nmr q = 0`
   >- (`frac_nmr (rep_rat (abs_rat q)) = 0` by
         (mp_tac (Q.INST [`f` |-> `q`] rat_equiv_rep_abs) >>
-         simp[rat_equiv_def, INT_ENTIRE, dnm_nz]) >>
+         simp[rat_equiv_def, INT_ENTIRE, ratTheory.frac_dnm_EQ0]) >>
       fs[rat_minv_def, frac_minv_def, frac_sgn_def, frac_def,
          norm_frac_def, SGN_def]) >>
   `rat_minv (abs_rat q) = abs_rat (frac_minv q)`
