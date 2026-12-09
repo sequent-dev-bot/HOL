@@ -7813,24 +7813,6 @@ local
       falses
   val _ = Datatype.Datatype `zz_rw = ZzRw real`
 in
-  (* An unfolded equation has no premise and distinct variables. *)
-  val _ = mf_test "an unfolded equation is unconditional and general"
-    (fn () =>
-      let
-        val zz_unp_def = new_definition ("zz_unp_def",
-          ``zz_unp (x : num) = if x = 0 then 5n else 1``)
-        val premised =
-          prove (``!x. x <> 0 ==> zz_unp x = 1``, rw [zz_unp_def])
-        val zz_und_def = new_definition ("zz_und_def",
-          ``zz_und (x : num) y = if x = y then x else 0``)
-        val diagonal = prove (``!x. zz_und x x = x``, rw [zz_und_def])
-      in
-        with_set Refute_Core.refute_unfold [premised] (fn () =>
-          separates [``zz_unp 0 = 5``] [``zz_unp 0 = 1``]) andalso
-        with_set Refute_Core.refute_unfold [diagonal] (fn () =>
-          separates [``zz_und 1 2 = 0``] [``zz_und 1 2 = 2``])
-      end)
-
   (* A clause at a literal argument specializes only calls at that
      literal. *)
   val _ = mf_test "a clause at a literal holds only at that literal"
@@ -9060,8 +9042,9 @@ local
   fun check_goals check_negating k =
     List.all sound_and_solved (sound_runs (identity k)) andalso
     List.all check_negating (sound_runs (negating k))
-  val unread = check_goals (fn outcome =>
-    solver_ran outcome andalso outcome =/= NoCounterexample)
+  fun answered outcome =
+    solver_ran outcome andalso outcome =/= NoCounterexample
+  val unread = check_goals answered
   val read = check_goals genuine
   fun under put name fact check =
     let val (k, spec) = specified name
@@ -9186,6 +9169,27 @@ in
     headed (in_set Refute_Core.refute_simp) "zz_hd_simp" andalso
     headed (in_set Refute_Core.refute_psimp) "zz_hd_psimp" andalso
     headed in_defnbase "zz_hd_defn")
+
+  (* Unfolding takes an equation only with no premise and distinct
+     variables: [k] keeps its specification rather than reading
+     [\x. T], and [k2] rather than [\x x. x]. *)
+  val _ = mf_test "an unfolded equation is unconditional and general"
+    (fn () =>
+      under (in_set Refute_Core.refute_unfold) "zz_unp"
+        (fn (k, spec) => prove (``!x. x ==> (^k x <=> T)``,
+                                simp [proved (k, spec)]))
+        unread andalso
+      let
+        val spec = new_specification ("zz_und_spec", ["zz_und"],
+          prove (``?f. !x y. ~f x y = ~(x /\ y)``,
+                 qexists_tac `$/\` >> simp []))
+        val k2 = prim_mk_const {Thy = current_theory (), Name = "zz_und"}
+        val diagonal = prove (``!x. ^k2 x x = x``, metis_tac [spec])
+      in
+        with_set Refute_Core.refute_unfold [diagonal] (fn () =>
+          List.all sound_and_solved (sound_runs ``^k2 F T = F``) andalso
+          List.all answered (sound_runs ``^k2 F T = T``))
+      end)
 
   (* A refute_unfold clause with no equation or with a premise is dropped,
      so it hides none of the constant's equations. *)
