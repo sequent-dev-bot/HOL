@@ -9057,15 +9057,12 @@ local
            simp [FUN_EQ_THM, proved (k, spec)])
   fun sound_runs goal =
     map (fn config => refute (upd_genuine_only true config) goal) replays
-  fun unread k =
+  fun check_goals check_negating k =
     List.all sound_and_solved (sound_runs (identity k)) andalso
-    List.all (fn outcome =>
-        solver_ran outcome andalso outcome =/= NoCounterexample)
-      (sound_runs (negating k))
-  fun read k =
-    List.all sound_and_solved (sound_runs (identity k)) andalso
-    List.all genuine (sound_runs (negating k))
-  (* [check k] with [fact (k, spec)] put in a table by [put] *)
+    List.all check_negating (sound_runs (negating k))
+  val unread = check_goals (fn outcome =>
+    solver_ran outcome andalso outcome =/= NoCounterexample)
+  val read = check_goals genuine
   fun under put name fact check =
     let val (k, spec) = specified name
     in put name (fact (k, spec)) (fn () => check k) end

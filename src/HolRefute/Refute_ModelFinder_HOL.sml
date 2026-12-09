@@ -1540,19 +1540,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun raw_theorem_set_props set =
     List.concat (map clauses_of (rev (#getDB set ())))
 
-  (* A refute_unfold clause is an equation with no premise whose left side
-     a constant heads.  Any other is named and dropped: kept, it would
-     abort harvesting or, as the constant's latest clause, hide its
-     earlier ones. *)
+  (* An unusable clause can abort harvesting or hide an earlier equation. *)
   fun unfold_equations props =
     List.filter (fn prop =>
-      let
-        val (premises, conclusion) =
-          boolSyntax.strip_imp_only (#2 (boolSyntax.strip_forall prop))
-      in
-        null premises andalso boolSyntax.is_eq conclusion andalso
-        Lib.can pair_for_prop prop
-      end orelse
+      (case Lib.total boolSyntax.dest_eq (#2 (boolSyntax.strip_forall prop)) of
+           SOME (left, _) => Term.is_const (#1 (HolKernel.strip_comb left))
+         | NONE => false) orelse
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
          "ignoring refute_unfold clause that is no constant's equation";
        false)) props
