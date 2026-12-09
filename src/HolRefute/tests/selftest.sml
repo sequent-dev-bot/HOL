@@ -12317,9 +12317,6 @@ local
   val stripping = counting (one_model true_first)
   val finished = KK.Ended {ending = KK.Finished, message = "", errors = []}
   fun answered events = KK.static_session (events @ [finished])
-  (* Answers the [n]th request with the event the [n]th of [answers]
-     makes of it, and the later ones by a real solve of their problems,
-     rewritten. *)
   fun restaged rewrite answers =
     counting (fn request =>
       if !requests <= length answers
@@ -12348,11 +12345,11 @@ local
      scope's problem in the request it answers. *)
   fun stripped_models config goal =
     let
-      val models = ref []
+      val models_rev = ref []
       fun noting request =
         let val model = ref NONE
         in
-          models := !models @ [(request, model)];
+          models_rev := (request, model) :: !models_rev;
           capturing model (one_model_request true_first request)
         end
       fun placed ({problems, ...} : KK.request, ref (SOME (KK.Sat (i, m)))) =
@@ -12365,7 +12362,7 @@ local
     in
       replaying (K Stuck) (fn () =>
         KK.with_backend noting (fn () => refute config goal));
-      List.mapPartial placed (!models)
+      List.mapPartial placed (rev (!models_rev))
     end
   (* The model a real solve of [seed] finds for the [index]th problem of
      its first request.  [seed] differs from the goal it is staged in by a
