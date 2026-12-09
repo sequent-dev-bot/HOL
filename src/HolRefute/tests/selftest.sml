@@ -8896,6 +8896,42 @@ local
       with_set set [cheated k] (fn () => refused k) andalso
       with_set set [proved (k, spec)] (fn () => kept k)
     end
+  fun lambda_left (k, spec) =
+    prove (mk_eq (mk_abs (x, mk_comb (k, mk_neg x)), mk_abs (x, mk_neg x)),
+           simp [FUN_EQ_THM, proved (k, spec)])
+  fun sound_runs goal =
+    map (fn config => refute (upd_genuine_only true config) goal) replays
+  fun unread k =
+    List.all sound_and_solved (sound_runs (identity k)) andalso
+    List.all (fn outcome =>
+        solver_ran outcome andalso outcome =/= NoCounterexample)
+      (sound_runs (negating k))
+  fun read k =
+    List.all sound_and_solved (sound_runs (identity k)) andalso
+    List.all genuine (sound_runs (negating k))
+  (* [check k] with [fact (k, spec)] put in a table by [put] *)
+  fun under put name fact check =
+    let val (k, spec) = specified name
+    in put name (fact (k, spec)) (fn () => check k) end
+  fun headed put name =
+    under put (name ^ "_lambda") lambda_left unread andalso
+    under put (name ^ "_twin") proved read
+  fun in_set set _ fact = with_set set [fact]
+  (* [fact] beside the twin in [refute_unfold], before and after it *)
+  fun beside_twin fact name =
+    List.all (fn (suffix, order) =>
+        under (fn _ => fn facts =>
+                 with_set Refute_Core.refute_unfold (order facts))
+          (name ^ suffix) (fn ks => (fact ks, proved ks)) read)
+      [("_first", fn (a, b) => [a, b]), ("_last", fn (a, b) => [b, a])]
+  fun bare (k, spec) = prove (mk_comb (k, T), simp [proved (k, spec)])
+  fun premised (k, spec) =
+    prove (mk_forall (x, mk_imp (x, mk_eq (mk_comb (k, x), x))),
+           simp [proved (k, spec)])
+  fun in_defnbase name fact f =
+    (save_thm (name ^ "_thm", fact);
+     DefnBase.register_defn {tag = "user", thmname = name ^ "_thm"};
+     f ())
 in
   val _ = mf_test "a cheated clause in a user set is refused" (fn () =>
     user_set Refute_Core.refute_simp "zz_rf_simp" andalso
@@ -8966,6 +9002,24 @@ in
           genuine_certified (refute mf goal) andalso
           refused_potential (refute (upd_certify false mf) goal))
       end)
+
+  (* A true fact whose left side is an abstraction, here
+     [(\x. k ~x) = (\x. ~x)], is no equation of [k] in any table: the true
+     goal [identity k] has no Genuine model and the false goal [negating k]
+     no NoCounterexample.  The well-formed twin [identity k] keeps the false
+     goal Genuine. *)
+  val _ = mf_test "a fact headed by an abstraction is no equation" (fn () =>
+    headed (in_set Refute_Core.refute_unfold) "zz_hd_unfold" andalso
+    headed (in_set Refute_Core.refute_simp) "zz_hd_simp" andalso
+    headed (in_set Refute_Core.refute_psimp) "zz_hd_psimp" andalso
+    headed in_defnbase "zz_hd_defn")
+
+  (* A refute_unfold clause with no equation or with a premise is dropped,
+     so it hides none of the constant's equations. *)
+  val _ = mf_test "a refute_unfold clause that is no equation is dropped"
+    (fn () =>
+      beside_twin bare "zz_hd_bare" andalso
+      beside_twin premised "zz_hd_premised")
 end
 
 (* Kodkodi writes an external SAT solver's CNF file itself and never

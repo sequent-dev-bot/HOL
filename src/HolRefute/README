@@ -890,10 +890,16 @@ goal whose truth depends on the completed value gets no Genuine
 counterexample.  A `refute_simp` or `refute_psimp` theorem is split into
 clauses at every conjunction, also under its quantifiers; a
 `refute_unfold` theorem only at its top-level conjunctions.  Each clause
-is keyed on the head constant under its conclusion, looking through a
-negation; one with no constant head is dropped when the tables are built
-rather than aborting harvesting, and in a `refute_simp` or
-`refute_psimp` theorem takes the whole theorem with it.  A constant's
+is keyed on the head of its conclusion's left side, or, in a
+`refute_simp` or `refute_psimp` theorem, of the conclusion itself when
+that is no equation, looking through a negation; never on a constant
+inside an abstraction or a connective there, so the eta form
+`(\x. c x) = (\x. t)`, though a true equation of `c`, is not read as
+one.  A `refute_unfold` clause must be an equation with no premise.  One
+that is not, or has no constant head, is dropped when the tables are
+built rather than aborting harvesting or hiding the constant's other
+clauses, and in a `refute_simp` or `refute_psimp` theorem takes the
+whole theorem with it.  A constant's
 `refute_simp` clauses replace its DefnBase equations, and its
 `refute_psimp` clauses stand in for a constant without either, ahead of
 its raw definition.  Either set acts only if every clause of every
