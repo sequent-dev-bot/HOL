@@ -5734,15 +5734,17 @@ in
       never_genuine (refuted [zbad_def] ``zz_as_bad k 5 = 0``) andalso
       cex_where (circular_reason "zz_as_bad")
         (refuted [zbad_def] ``zz_as_bad k 5 = 1``))
-  val _ = mf_test "a nested call gets evidence only as a clean hypothesis"
+  val _ = mf_test
+    "a nested call gets evidence where its hypothesis covers it"
     (fn () =>
-      never_genuine (refuted [znest_def] ``zz_as_nest n = 0``) andalso
-      cex_where (circular_reason "zz_as_nest")
-        (refuted [znest_def] ``zz_as_nest 1 = 1``) andalso
-      never_genuine (refuted [] ``zz_as_ncond n = 0``) andalso
-      cex_where (circular_reason "zz_as_ncond")
-        (refuted [] ``zz_as_ncond 1 = 1``) andalso
-      cex_where is_genuine (refuted [] ``zz_as_nclean 1 = 1``))
+      List.all (fn (simps, false_goal, true_goal) =>
+          cex_where is_genuine (refuted simps false_goal) andalso
+          List.all (fn config =>
+              sound_and_solved (under simps (fn () => refute config true_goal)))
+            [unreplayed, replayed])
+        [([znest_def], ``zz_as_nest 1 = 1``, ``zz_as_nest n = 0``),
+         ([], ``zz_as_ncond 1 = 1``, ``zz_as_ncond n = 0``),
+         ([], ``zz_as_nclean 1 = 1``, ``zz_as_nclean n = 0``)])
   val _ = mf_test "induction evidence ties each clause to every step"
     (fn () =>
       List.all (fn (groups, goal) =>
@@ -6274,6 +6276,46 @@ in
             told_apart (#1 (dest_const (#1 (strip_comb goal))), [],
                         mk_eq (goal, ``1n``), mk_eq (goal, ``0n``)))
           [``zz_rc_u r``, ``zz_rc_p m 3``, ``zz_rc_q m 3``])
+  end
+  (* A guard [?v b. g] of a hypothesis is met by its conjuncts at one
+     instance of [v] and [b]. *)
+  local
+    val zdec_def = TotalDefn.Define
+      `zz_ex_dec (n : num) = if n = 0 then NONE else SOME (n - 1, [n])`
+    val _ = tDefine "zz_ex_f"
+      `zz_ex_f (n : num) =
+         case zz_ex_dec n of NONE => 0n | SOME (a, b) => zz_ex_f a`
+      (WF_REL_TAC `measure I` >> rw [zdec_def])
+    val _ = DefnBase.register_indn
+      (prove (``!P. (!n. (!a. (?v b. zz_ex_dec n = SOME v /\ v = (a, b)) ==>
+                              P a) ==> P n) ==> !n. P n``,
+              rpt strip_tac >> irule (theorem "zz_ex_f_ind") >> metis_tac []),
+       [{Thy = current_theory (), Name = "zz_ex_f"}])
+    val zc1_def = TotalDefn.Define `zz_ctl1 (b : bool) = T`
+    val _ = DefnBase.register_indn
+      (prove (``!P. (!b. (~zz_ctl1 b ==> P b) ==> P b) ==> !b. P b``,
+              rw [zc1_def]),
+       [{Thy = current_theory (), Name = "zz_ctl1"}])
+  in
+    val _ = mf_test "an existential guard is met by its conjuncts"
+      (fn () =>
+        told_apart ("zz_ex_f", [], ``zz_ex_f n = 1``, ``zz_ex_f n = 0``))
+    (* The theorem's only hypothesis is guarded by [~zz_ctl1 b], which
+       mentions the member: that condition serves no call inside it, so
+       the true clause has no evidence and its true goal is never
+       Genuine. *)
+    val _ = mf_test "a call in a condition is not served by that condition"
+      (fn () =>
+        let
+          val clauses =
+            [prove (``!b. ~zz_ctl1 b ==> zz_ctl1 b = F``, rw [zc1_def])]
+          val goal = ``zz_ctl1 T``
+        in
+          cex_where (circular_reason "zz_ctl1") (refuted clauses goal) andalso
+          List.all (fn config =>
+              sound_and_solved (under clauses (fn () => refute config goal)))
+            [unreplayed, replayed]
+        end)
   end
   val _ = mf_test "false goals over well-founded recursion stay Genuine"
     (fn () =>

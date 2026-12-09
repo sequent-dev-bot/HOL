@@ -180,23 +180,72 @@ Verdicts and trust
   every further binding, so no instance of the clause defines a point of
   the step.  Without a clash, any other pair, or a binding that fails
   the occurs check, is no evidence.  Otherwise, with σ the bindings,
-  every member call in the clause under σ has its predicate's arity and
-  is under a guard that σ makes `~(t = t)`, or is an instance, for that
-  hypothesis's own ȳ only, of a hypothesis of the step under σ whose
-  guards and argument mention no member and whose guards are conditions
-  of the clause or branch guards enclosing the call.
+  every member call in the clause under σ has its predicate's arity and is
+  under a guard that σ makes `~(t = t)`, or an instance, for that
+  hypothesis's own ȳ only, of a hypothesis of that step under σ whose
+  instantiated guards are met by the guards that serve the call. The guards
+  that serve a call are, under σ, the conjuncts of the clause's condition
+  and the call's branch guards, with one limit: a conjunct of the condition
+  that mentions a component member serves only calls in the clause's right
+  side, never a call in the condition. Branch guards arise in two ways only:
+  in `if t then a else b` the conjuncts of t are branch guards of everything
+  inside a, and `~t` of everything inside b; in `g ==> t` the conjuncts of g
+  are branch guards of everything inside t. A call inside a test, an
+  antecedent or another call's argument has the branch guards of that
+  position and no others. The instantiated guards and argument may mention
+  component members: the call's actual arguments and the clause guards used
+  for the comparison are checked at their occurrences in the clause, and a
+  guard met by (b), (c) or (e) need only hold of the real constants. Before
+  a clause is read, each variable bound inside it is renamed apart from
+  every other variable of the clause, bound or free, and from the theorem's
+  variables; a call under a binder of the clause is checked with the bound
+  variable as one more variable of the clause that σ does not bind. This is
+  evidence because every step instance then holds for "the value the model
+  defines is the real one", and the kernel theorem gives that everywhere:
+  the defined value is the clause's right side evaluated classically. Call a
+  subterm settled at a valuation when it has the same value with the members
+  read as the model defines them, the tables' undefined rows filled with the
+  real values, and read as the real constants. Take a step instance whose
+  hypotheses hold. The condition first: its member-free conjuncts are
+  settled; where one fails the condition fails in both readings, and where
+  all hold every call inside another conjunct is at an instance of a
+  hypothesis whose guards are met by the member-free conjuncts and the
+  branch guards inside that conjunct, read as below, so every conjunct is
+  settled. Then the right side, where the condition holds, from the outside
+  in: a test is read before the branches it guards and a call's arguments
+  before the call, each under the guards that serve it, which have been read
+  already, are settled and hold. Under a binder of the clause the body is
+  read at every value of the bound variable, which is fresh, under the same
+  outer guards and the branch guards inside the binder, so the bound term is
+  settled by extensionality; the one substitution of a covering hypothesis
+  may depend on that variable. A call so reached has a settled argument. The
+  hypothesis it is an instance of is a statement about the real constants,
+  and each of its instantiated guards holds of the real constants: one that
+  is a guard serving the call, because that guard is settled and holds;
+  `t = t`, always; an equation (b) reads, because C is the sole constructor,
+  or because C's tester, or every other constructor's negated tester, is a
+  guard serving the call, already read, settled and holding, so that it
+  holds at the real value of e; an existential guard, by (e). A variable of
+  ȳ takes the real value of the term it was given, whatever that term is. A
+  replacement by a kernel theorem holds of the real constants at every
+  value. The hypothesis's instantiated argument is, as a term, the call's
+  argument, which is settled. So the hypothesis gives that the model's value
+  at the call is the real one, and the call is settled. A call under a guard
+  that is `~(t = t)` with t member-free is never reached. So the condition
+  and the right side have the values the real constants' defining clause
+  gives them. Nothing about who registered the theorem is trusted.
   Before a call is compared with a hypothesis of a step, the hypothesis's
   argument `a` under σ may be replaced by a term a', and each of its guards
   under σ and the ȳ instance by a term g', when a hypothesis-free kernel
   theorem that passes the induction theorem's check (proved by the kernel
   alone) proves the original equal to the replacement and the replacement
   has no free variable the original lacks. The call is then compared with a'
-  and the clause's guards with g'; the conditions that the instantiated
-  guards and argument mention no component member hold of the original and
-  of the replacement. The tool uses this for three purposes. First, an
-  application in a hypothesis of a case constant that the clauses hold
-  compiled and the theorem does not, `pair_CASE`, is put in the form the
-  clauses have it in, `f x y` for `pair_CASE (x,y) f` and
+  and the clause's guards with g'. Only the result after the replacements is
+  compared with the call's argument and met by the guards that serve the
+  call, by (b), (c) and (e) included. The tool uses this for three purposes.
+  First, an application in a hypothesis of a case constant that the clauses
+  hold compiled and the theorem does not, `pair_CASE`, is put in the form
+  the clauses have it in, `f x y` for `pair_CASE (x,y) f` and
   `f (FST s) (SND s)` otherwise, beta-reduced. Second, after (d)'s
   replacement, a record's field accessor or field update function applied to
   the record's constructor is reduced by the theorem that defines it on the
@@ -212,36 +261,33 @@ Verdicts and trust
   instance, whatever the variables' values, so every instance of every step
   still holds for P read as before, and the rest of the argument is
   unchanged.
-  Four additions to what the induction evidence reads in a clause. (a) A
+  Five additions to what the induction evidence reads in a clause. (a) A
   member occurrence in `t` of a subterm `g ==> t` of a condition or right
   side is under the branch guards that are the conjuncts of g, as an
-  occurrence in the first branch of an `if` is under its test. (b) Where
-  the guards of a call (the clause's condition conjuncts and the call's
-  enclosing branch guards, under σ) hold the tool's tester of a
-  constructor C at a term e, or the negation of the tool's tester at e of
-  every other constructor of C's datatype (none, for a datatype with one
-  constructor), and e mentions no component member, the equation
-  `e = C s_1 .. s_n` counts among those guards: each s_i is the tool's
-  selector term of C's i-th argument at e in the form its case compilation
-  writes it (for an argument of a pair type, the pair, nested as the type
-  is, of its factors' selectors). C is a constructor of an inductive
-  datatype in structural descent's sense, or `SUC`, or `,`. (c) An
+  occurrence in the first branch of an `if` is under its test. (b) Where the
+  guards that serve a call hold the tool's tester of a constructor C at a
+  term e, or the negation of the tool's tester at e of every other
+  constructor of C's datatype (none, for a datatype with one constructor),
+  the equation `e = C s_1 .. s_n` counts among those guards: each s_i is the
+  tool's selector term of C's i-th argument at e in the form its case
+  compilation writes it (for an argument of a pair type, the pair, nested as
+  the type is, of its factors' selectors). C is a constructor of an
+  inductive datatype in structural descent's sense, or `SUC`, or `,`. (c) An
   instantiated guard of a hypothesis that is `t = t` needs no counterpart
-  among the clause's guards. The instance of a hypothesis's own ȳ stays
-  one substitution for the whole hypothesis; a variable of ȳ that the
-  call's argument does not fix may be given any term that mentions no
-  component member. Why this is evidence: (a) the value of `g ==> t` does
-  not depend on t where g is false, so the right side's classical value
-  depends on a call in t only where g holds. (b) In the extension the
-  tool's tester of C holds exactly of the values C builds, and where it
-  holds the tool's selectors of C return C's arguments: this is the
-  datatype part of condition (2), on which structural descent and every
-  sent compiled case already rest. The constructors of an inductive
-  datatype are exhaustive, so where every other constructor's tester is
-  false C's holds. So the equation holds wherever the guards it is read
-  from hold. (c) `t = t` holds. The rest of the argument is unchanged:
-  every call the classical value depends on is at an instance of a
-  hypothesis of that step whose guards hold.
+  among the clause's guards. The instance of a hypothesis's own ȳ stays one
+  substitution for the whole hypothesis; a variable of ȳ that the call's
+  argument does not fix may be given any term. Why this is evidence: (a) the
+  value of `g ==> t` does not depend on t where g is false, so the right
+  side's classical value depends on a call in t only where g holds. (b) In
+  the extension the tool's tester of C holds exactly of the values C builds,
+  and where it holds the tool's selectors of C return C's arguments: this is
+  the datatype part of condition (2), on which structural descent and every
+  sent compiled case already rest. The constructors of an inductive datatype
+  are exhaustive, so where every other constructor's tester is false C's
+  holds. So the equation holds wherever the guards it is read from hold. (c)
+  `t = t` holds. The rest of the argument is unchanged: every call the
+  classical value depends on is at an instance of a hypothesis of that step
+  whose guards hold.
   (d) Where the equation `e = C s_1 .. s_n` counts among a call's guards by
   (b), an occurrence of `e` in the hypothesis's argument or in one of its
   guards, under σ and the ȳ instance, none of whose variables is bound
@@ -257,6 +303,15 @@ Verdicts and trust
   replaced argument and the replaced guards have the values of the original
   ones: the call is at an instance of the hypothesis as the theorem states
   it, and that instance's guards hold.
+  (e) An instantiated guard of a hypothesis that is `?z̄. g_1 /\ .. /\ g_n`
+  is met when the variables z̄ are given terms, substituted without capture
+  and found as the unfixed variables of ȳ are, under which every g_i is met
+  as a guard of the hypothesis is: one of the clause's guards, an equation
+  (b) reads, `t = t` by (c), or again a guard of this form, after the
+  replacements of the kernel-equal paragraph and (d). Why this is evidence:
+  where the call's guards hold, each g_i under those terms holds of the real
+  constants, exactly as a guard written outside the quantifier would, so the
+  terms' values are witnesses and the quantified guard holds.
   The tool reads `SUC`'s tester as `~(0 = e)` or `~(e = 0)` (the negated
   tester of `0`), with selector `e - 1`; `num`'s empty constructor list
   never counts as every other tester negated. A one-constructor datatype

@@ -438,12 +438,11 @@ struct
     handle HOL_ERR _ => []
 
   (* Inside out, a record's field accessor or update function at a term
-     [e] of a type with one constructor, where [e] mentions nothing
-     [excluded] and no variable a binder around it binds, read at [e]'s
-     equation [e = C s] and reduced by the type's own accessor or update
-     theorem, an abstraction's application to the field then
-     beta-reduced once. *)
-  fun opened_records context excluded =
+     [e] of a type with one constructor, where no variable a binder around
+     [e] binds, read at [e]'s equation [e = C s] and reduced by the type's
+     own accessor or update theorem, an abstraction's application to the
+     field then beta-reduced once. *)
+  fun opened_records context =
     let
       fun field_function term =
         let
@@ -467,8 +466,7 @@ struct
           val _ = case MFH.constructors_for context (type_of record) of
                       [_] => ()
                     | _ => raise Unusable
-          val _ = if excluded record orelse
-                     List.exists (fn variable => free_in variable record)
+          val _ = if List.exists (fn variable => free_in variable record)
                        around
                   then raise Unusable else ()
           val constructed = case read_equations context [] record of
@@ -516,8 +514,8 @@ struct
     end
 
   (* [theta] extended over [bindable] so that [left] and [right] become
-     the same term, with no residue [excluded]. *)
-  fun unified excluded bindable theta (left, right) =
+     the same term. *)
+  fun unified bindable theta (left, right) =
     let
       val left = subst theta left
       val right = subst theta right
@@ -526,7 +524,7 @@ struct
            (free_varsl [left, right])) left right
     in
       if List.all (fn {redex, residue} =>
-           mem redex bindable andalso not (excluded residue)) env andalso
+           mem redex bindable) env andalso
          aconv (subst env left) (subst env right)
       then
         SOME (map (fn {redex, residue} => redex |-> subst env residue) theta @
@@ -606,12 +604,8 @@ struct
       fun is_member term = mem term member_terms
       fun mentions_member term = can (find_term is_member) term
       fun in_form term =
-        let
-          val next =
-            in_clause_form (opened_records context mentions_member term)
-        in
-          if aconv next term then term else in_form next
-        end
+        let val next = in_clause_form (opened_records context term)
+        in if aconv next term then term else in_form next end
       fun mentions_predicate term =
         List.exists (fn predicate => free_in predicate term) predicates
       fun predicate_application term =
@@ -708,20 +702,18 @@ struct
                         val unfixed = List.filter (fn variable =>
                           not (List.exists (aconv variable o #redex)
                                  call_subst)) bound
-                        val solve = unified mentions_member unfixed
-                        fun ground term =
+                        fun ground unfixed term =
                           not (List.exists (fn variable =>
                                  free_in variable term) unfixed)
                         (* A guard, in the clauses' form once instantiated,
                            holds as [t = t], as one of [allowed] or as an
                            equation they hold by a tester. *)
-                        fun options theta guard =
+                        fun options unfixed theta guard =
                           let val guard = in_form (subst theta guard)
                           in
                             (if is_eq guard then
                                (lhs guard, rhs guard) ::
-                               (if ground (lhs guard) andalso
-                                   not (mentions_member (lhs guard))
+                               (if ground unfixed (lhs guard)
                                 then map (fn equation => (guard, equation))
                                        (read_equations context allowed
                                           (lhs guard))
@@ -730,37 +722,58 @@ struct
                             map (fn guard' => (guard, guard')) allowed
                           end
                         (* One instance of the unfixed variables for every
-                           guard: ground guards first, then each order. *)
-                        fun discharged theta [] = true
-                          | discharged theta guards =
-                              case List.partition (ground o subst theta)
-                                     guards of
-                                  (first :: rest, others) =>
-                                    Option.isSome (Lib.get_first
-                                      (fn pair => solve theta pair)
-                                      (options theta first)) andalso
-                                    discharged theta (rest @ others)
-                                | ([], others) =>
-                                    List.exists (fn index =>
+                           guard: ground guards first, then each order.  A
+                           guard that is [?z. g] in the clauses' form is
+                           also met by its conjuncts with [z] unfixed. *)
+                        fun discharged unfixed theta [] = true
+                          | discharged unfixed theta guards =
+                              let
+                                val solve = unified unfixed
+                                fun opened guard rest =
+                                  let
+                                    val (quantified, body) = strip_exists
+                                      (in_form (subst theta guard))
+                                    val fresh =
+                                      map (genvar o type_of) quantified
+                                  in
+                                    not (null quantified) andalso
+                                    discharged (fresh @ unfixed) theta
+                                      (strip_conj (subst (ListPair.map op|->
+                                         (quantified, fresh)) body) @ rest)
+                                  end
+                                fun try_guards _ [] = false
+                                  | try_guards previous (guard :: remaining) =
                                       let
                                         val rest =
-                                          List.take (others, index) @
-                                          List.drop (others, index + 1)
+                                          List.revAppend (previous, remaining)
                                       in
                                         List.exists (fn pair =>
                                           case solve theta pair of
                                               SOME theta' =>
-                                                discharged theta' rest
+                                                discharged unfixed theta' rest
                                             | NONE => false)
-                                          (options theta
-                                             (List.nth (others, index)))
-                                      end) (List.tabulate (length others, I))
+                                          (options unfixed theta guard) orelse
+                                        opened guard rest orelse
+                                        try_guards (guard :: previous)
+                                          remaining
+                                      end
+                              in
+                                case List.partition
+                                       (ground unfixed o subst theta) guards of
+                                    (first :: rest, others) =>
+                                      let val remaining = rest @ others
+                                      in
+                                        (Option.isSome (Lib.get_first
+                                           (fn pair => solve theta pair)
+                                           (options unfixed theta first))
+                                         andalso
+                                         discharged unfixed theta remaining)
+                                        orelse opened first remaining
+                                      end
+                                  | ([], others) => try_guards [] others
+                              end
                       in
-                        null call_types andalso
-                        not (List.exists mentions_member
-                               (call_arguments @
-                                map (subst call_subst) originals @ guards))
-                        andalso discharged [] guards
+                        null call_types andalso discharged unfixed [] guards
                       end handle HOL_ERR _ => false
                     fun tested guard =
                       let
@@ -770,15 +783,16 @@ struct
                         if is_eq guard then [lhs guard, rhs guard]
                         else if is_comb guard then [rand guard] else []
                       end
-                    (* A call's guards, with the equations they hold by a
-                       tester at each member-free term they test. *)
-                    fun covered (callee, call_arguments, guards) =
+                    (* A call's serving guards, with the equations they
+                       hold by a tester: the clause's condition conjuncts,
+                       only the member-free ones for a call in the
+                       condition, and the call's branch guards. *)
+                    fun covered serving (callee, call_arguments, guards) =
                       let
-                        val allowed = conditions @ guards
+                        val allowed = serving @ guards
                         val read =
                           List.concat (map (read_equations context allowed)
-                            (List.filter (not o mentions_member)
-                               (List.concat (map tested allowed))))
+                            (List.concat (map tested allowed)))
                       in
                         List.exists (fn guard => is_refuted guard andalso
                           not (mentions_member guard)) allowed orelse
@@ -788,9 +802,11 @@ struct
                           hypotheses
                       end
                   in
-                    List.all covered
-                      (List.concat (map (walk []) premises) @
-                       walk [] (subst sigma right))
+                    List.all
+                      (covered (List.filter (not o mentions_member)
+                                  conditions))
+                      (List.concat (map (walk []) premises)) andalso
+                    List.all (covered conditions) (walk [] (subst sigma right))
                   end
         in
           not (List.exists mentions_member arguments) andalso
