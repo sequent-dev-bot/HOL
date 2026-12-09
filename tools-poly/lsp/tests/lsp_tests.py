@@ -4252,16 +4252,19 @@ def test_walk_budget_diagnostic_offers_to_raise_the_budget():
     raised far enough makes the same walk answer.  Without the last
     one this would pass on a server that offered a button that did
     nothing."""
+    proof_line = (
+        "  ALL_TAC >> (fn g => (OS.Process.sleep (Time.fromSeconds 1); "
+        "REFL_TAC g))"
+    )
     src = ("Theory gs_action\n"
            "Ancestors arithmetic\n\n"
            "Theorem slow_one:\n"
            "  0 = 0\n"
            "Proof\n"
-           "  ALL_TAC >> (fn g => (OS.Process.sleep (Time.fromSeconds 1); "
-           "REFL_TAC g))\n"
+           f"{proof_line}\n"
            "QED\n")
     uri = "file:///tmp/gs_action.sml"
-    END = len(src.splitlines()[6])
+    END = len(proof_line)
 
     # An interruptible wait gives the 1ms timer time to fire and keeps
     # the runtime independent of the kernel.
@@ -4306,7 +4309,6 @@ def test_walk_budget_diagnostic_offers_to_raise_the_budget():
         assert_true("error" not in (ran or {}),
                     f"the command ran ({ran!r})")
 
-        # With enough budget, the same walk answers.
         _request(c, 7304, "workspace/executeCommand",
                  {"command": "hol.setWalkBudget", "arguments": [60000]})
         again = _send_goalstate(c, 7305, uri, 6, END, timeout=90)
