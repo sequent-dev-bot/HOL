@@ -86,13 +86,15 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
         EQUAL => Type.compare (left_ty, right_ty)
       | order => order
 
+  fun constructor_key constructor =
+    (MFH.constructor_name constructor,
+     MFH.constructor_result_type constructor)
+
   val constr_map = Util.identity_memo
     (fn (data_types : data_type_spec list) =>
       List.foldr (fn (data_type, table) =>
         List.foldr (fn (spec : constr_spec, table) =>
-          Redblackmap.insert
-            (table, (MFH.constructor_name (#const spec),
-                     MFH.constructor_result_type (#const spec)), spec))
+          Redblackmap.insert (table, constructor_key (#const spec), spec))
           table (#constrs data_type))
         (Redblackmap.mkDict compare_constructor_keys) data_types)
 
@@ -223,29 +225,40 @@ structure Refute_ModelFinder_Scope :> Refute_ModelFinder_Scope = struct
       Util.same_type left_ty right_ty andalso left_card = right_card)
       (left, right)
 
-  fun same_constr_specs (left, right) =
-    ListPair.allEq (fn (left : constr_spec, right : constr_spec) =>
-      same_constructor (#const left) (#const right) andalso
-      #delta left = #delta right andalso
-      #epsilon left = #epsilon right andalso
-      #exclusive left = #exclusive right andalso
-      #explicit_max left = #explicit_max right andalso
-      #total left = #total right) (left, right)
+  fun then_compare EQUAL next = next ()
+    | then_compare order _ = order
 
-  fun same_data_type_specs (left, right) =
-    ListPair.allEq (fn (left : data_type_spec,
-                        right : data_type_spec) =>
-      Util.same_type (#typ left) (#typ right) andalso
-      #card left = #card right andalso #co left = #co right andalso
-      #self_rec left = #self_rec right andalso
-      #complete left = #complete right andalso
-      #concrete left = #concrete right andalso
-      #deep left = #deep right andalso
-      same_constr_specs (#constrs left, #constrs right)) (left, right)
+  fun constr_spec_compare (left : constr_spec, right : constr_spec) =
+    then_compare (compare_constructor_keys
+      (constructor_key (#const left), constructor_key (#const right)))
+      (fn () =>
+    then_compare (list_compare Int.compare
+      ([#delta left, #epsilon left, #explicit_max left],
+       [#delta right, #epsilon right, #explicit_max right])) (fn () =>
+    list_compare bool_compare
+      ([#exclusive left, #total left], [#exclusive right, #total right])))
 
-  fun scopes_equivalent (left : scope, right : scope) =
-    same_data_type_specs (#data_types left, #data_types right) andalso
-    same_card_assigns (#card_assigns left, #card_assigns right)
+  fun data_type_spec_compare (left : data_type_spec,
+                              right : data_type_spec) =
+    let
+      fun flags (spec : data_type_spec) =
+        [#co spec, #self_rec spec, #1 (#complete spec), #2 (#complete spec),
+         #1 (#concrete spec), #2 (#concrete spec), #deep spec]
+    in
+      then_compare (Type.compare (#typ left, #typ right)) (fn () =>
+      then_compare (Int.compare (#card left, #card right)) (fn () =>
+      then_compare (list_compare bool_compare (flags left, flags right))
+        (fn () => list_compare constr_spec_compare
+                    (#constrs left, #constrs right))))
+    end
+
+  fun scope_compare (left : scope, right : scope) =
+    then_compare (list_compare data_type_spec_compare
+      (#data_types left, #data_types right)) (fn () =>
+    list_compare (pair_compare (Type.compare, Int.compare))
+      (#card_assigns left, #card_assigns right))
+
+  fun scopes_equivalent scopes = scope_compare scopes = EQUAL
 
   fun rank_of_row (_, candidates) = length candidates
 

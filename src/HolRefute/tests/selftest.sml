@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Twenty-three deliberate reaches outside the [Refute] signature.  One is a
+(* Twenty-four deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -109,7 +109,11 @@ local open byteTheory in end
    model reads.  The twenty-third is
    [Refute_ModelFinder_Rep.binary_rel_types], called by "a relation's
    carriers are read curried before paired": no goal reaches its paired
-   reading. *)
+   reading.  The twenty-fourth is [Refute_ModelFinder_Scope]'s
+   [scope_compare] and [scopes_equivalent], on scopes over contexts from
+   [Refute_ModelFinder_HOL.make_context], called by "scopes apart in any
+   compared field are ordered apart": which scopes share a class shows
+   through [Refute] only as a count of completed scopes. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -12269,6 +12273,94 @@ fun scripted calls events after (req : KK.request) : KK.session =
 val true_goal = ``(n : num) < 3 ==> n <> 5``
 val model_goal = ``(n : num) <> 2``
 
+local
+  structure MFS = Refute_ModelFinder_Scope
+  val hol_ctxt = Refute_ModelFinder_HOL.make_context (#mf mf) []
+  fun scope_of card_assigns data_types : MFS.scope =
+    {hol_ctxt = hol_ctxt, binarize = false, card_assigns = card_assigns,
+     bits = 0, bisim_depth = 0, data_types = data_types,
+     ofs = (Redblackmap.mkDict Type.compare, 0)}
+  fun data_type typ card co self_rec complete concrete deep constrs =
+    {typ = typ, card = card, co = co, self_rec = self_rec,
+     complete = complete, concrete = concrete, deep = deep,
+     constrs = constrs} : MFS.data_type_spec
+  fun constr const delta epsilon exclusive explicit_max total =
+    {const = const, delta = delta, epsilon = epsilon, exclusive = exclusive,
+     explicit_max = explicit_max, total = total} : MFS.constr_spec
+  val some = ``SOME : num -> num option``
+  val cards = [(``:num``, 2)]
+  val opt = ``:num option``
+  val no = (false, false)
+  fun with_constr c =
+    scope_of cards [data_type opt 3 false false no no false [c]]
+  fun with_data d = scope_of cards [d [constr some 0 1 false 2 true]]
+  val scope = with_constr (constr some 0 1 false 2 true)
+  (* One scope per compared field, each differing from [scope] there. *)
+  val apart =
+    [with_data (data_type ``:bool option`` 3 false false no no false),
+     with_data (data_type opt 4 false false no no false),
+     with_data (data_type opt 3 true false no no false),
+     with_data (data_type opt 3 false true no no false),
+     with_data (data_type opt 3 false false (true, false) no false),
+     with_data (data_type opt 3 false false (false, true) no false),
+     with_data (data_type opt 3 false false no (true, false) false),
+     with_data (data_type opt 3 false false no (false, true) false),
+     with_data (data_type opt 3 false false no no true),
+     scope_of cards [data_type opt 3 false false no no false []],
+     scope_of cards [],
+     with_constr (constr ``NONE : num option`` 0 1 false 2 true),
+     with_constr (constr ``SOME : bool -> bool option`` 0 1 false 2 true),
+     with_constr (constr some 1 1 false 2 true),
+     with_constr (constr some 0 0 false 2 true),
+     with_constr (constr some 0 1 true 2 true),
+     with_constr (constr some 0 1 false 3 true),
+     with_constr (constr some 0 1 false 2 false),
+     scope_of [(``:bool``, 2)] (#data_types scope),
+     scope_of [(``:num``, 3)] (#data_types scope),
+     scope_of [] (#data_types scope)]
+  (* The fields a scope's search does not depend on. *)
+  val same =
+    {hol_ctxt = Refute_ModelFinder_HOL.make_context (#mf mf) [``T``],
+     binarize = true, card_assigns = cards, bits = 5,
+     bisim_depth = 1, data_types = #data_types scope,
+     ofs = (Redblackmap.mkDict Type.compare, 7)} : MFS.scope
+  fun agree (left, right) =
+    MFS.scopes_equivalent (left, right) =
+      (MFS.scope_compare (left, right) = EQUAL) andalso
+    MFS.scope_compare (left, right) =
+      Portable.flip_order (MFS.scope_compare (right, left))
+in
+  val _ = test "scopes apart in any compared field are ordered apart"
+    (fn () =>
+      List.all (fn other =>
+        agree (scope, other) andalso
+        MFS.scope_compare (scope, other) <> EQUAL) apart andalso
+      agree (scope, same) andalso MFS.scopes_equivalent (scope, same))
+end
+
+(* Every problem of this goal is trivially false, and one at a larger card
+   has larger bounds: a search that kept them would grow its heap with the
+   square of the card it reached.  The live heap is sampled after a full
+   collection at each batch the solver is handed. *)
+val _ = mf_test "a search keeps no trivially false problem alive"
+  (fn () =>
+    let
+      fun live () =
+        (PolyML.fullGC ();
+         let val stats = PolyML.Statistics.getLocalStats ()
+         in #sizeHeap stats - #sizeHeapFreeLastGC stats end)
+      val samples = ref []
+      fun sampling req =
+        (samples := live () :: !samples; KK.kodkodi_session req)
+      val result = KK.with_backend sampling (fn () =>
+        refute (mf |> upd_card [(NONE, Portable.upto 1 2000)])
+          ``~FINITE univ(:num)``)
+      val first = List.last (!samples)
+    in
+      progress_has ["scopes completed 2000 of 2000 emitted"] result andalso
+      List.foldl LargeInt.max first (!samples) - first < 100 * 1048576
+    end)
+
 (* The session of a real solver, with its events and the search's calls
    to it logged. *)
 fun spied log (req : KK.request) : KK.session =
@@ -12289,6 +12381,20 @@ fun spied log (req : KK.request) : KK.session =
      cancel = fn () => (note "cancel"; cancel ()),
      close = fn () => (note "close"; close ())}
   end
+
+(* Every problem of this goal is trivially false: its batch is answered
+   without Kodkodi, so it is not cached, and a repeated call submits it
+   again. *)
+val _ = mf_test "a batch of trivially false problems is not cached"
+  (fn () =>
+    let
+      val log = ref []
+      fun call () =
+        refute (mf |> upd_card [(NONE, [3])]) ``~FINITE univ(:num)``
+    in
+      KK.with_backend (spied log) (fn () => (call (); call ()));
+      length (List.filter (String.isPrefix "submit") (!log)) = 2
+    end)
 
 (* [problem] with its formula True: any bounds-valid model satisfies it. *)
 fun with_true_formula ({comment, settings, univ_card, tuple_assigns, bounds,

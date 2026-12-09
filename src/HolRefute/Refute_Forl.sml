@@ -1907,7 +1907,9 @@ structure Refute_Forl :> Refute_Forl = struct
 
   (* A batch that ended by itself without a message is cached whole: the
      same problems under the same limits are answered from it, as long as
-     the backend that answered it is still the one in place. *)
+     the backend that answered it is still the one in place.  A batch of
+     trivially false problems is answered without Kodkodi anyway, so it is
+     not cached: the cache would only keep its problems alive. *)
   fun submit (request : request) : session =
     let
       val {debug, overlord, max_file_size, max_solutions, problems, ...} =
@@ -1938,7 +1940,9 @@ structure Refute_Forl :> Refute_Forl = struct
           {next = next', cancel = cancel, close = close}
         end
     in
-      if debug orelse overlord then start request
+      if debug orelse overlord orelse
+         List.all is_problem_trivially_false problems
+      then start request
       else
         case Refute_Session.read cached_session of
             SOME (cached_key, events) =>
