@@ -4908,10 +4908,21 @@ fun solver_ran (Counterexample cexs) = not (List.all from_liberal cexs)
 
 fun sound_and_solved outcome = never_genuine outcome andalso solver_ran outcome
 (* The sound problem alone, with replay and without. *)
-fun sound_and_solved_both config goal =
-  List.all (fn config => sound_and_solved (refute config goal))
-    [upd_genuine_only true config,
-     config |> upd_genuine_only true |> upd_certify false]
+fun sound_with_and_without_replay check config goal =
+  let val sound = upd_genuine_only true config
+  in
+    List.all (fn cfg => check (refute cfg goal))
+      [sound, upd_certify false sound]
+  end
+
+val sound_and_solved_both = sound_with_and_without_replay sound_and_solved
+(* [f ()] with [clauses] added to the theorem set [set]. *)
+fun with_set (set : Refute_Core.theorem_set) clauses f =
+  let val saved = #getDB set ()
+  in
+    Portable.finally (fn () => #temp_setDB set saved)
+      (fn () => (#temp_setDB set (clauses @ saved); f ())) ()
+  end
 (* A search that finished with no model, Potential ones discarded: replay
    dropping a sound model it contradicts, or a timeout, ends otherwise. *)
 fun no_sound_model config goal =
@@ -5521,15 +5532,7 @@ local
        ([[``!x. zz_as_rk1 x <=> ~~zz_as_rk2 (~x)``],
          [``!x. zz_as_rk2 x <=> zz_as_rk1 (~x)``]], [zrk1_def, zrk2_def],
         ``!x. zz_as_rk1 x``)]
-  fun under simps run =
-    let val saved = #getDB Refute_Core.refute_simp ()
-    in
-      Portable.finally
-        (fn () => #temp_setDB Refute_Core.refute_simp saved)
-        (fn () => (#temp_setDB Refute_Core.refute_simp (simps @ saved);
-                   run ()))
-        ()
-    end
+  fun under simps = with_set Refute_Core.refute_simp simps
   val replayed = mf |> upd_timeout 20.0
   val unreplayed = replayed |> upd_certify false
   fun refuted simps goal = under simps (fn () => refute unreplayed goal)
@@ -7077,7 +7080,8 @@ in
          ``refute$safe_The (\b : bool. b) = refute$safe_The (\b. b /\ T)``,
          ``refute$abs_fmap' (\n : num. SOME T) =
            refute$abs_fmap' (\n. SOME F)``,
-         ``!q. refuteRat$of_frac q = refuteRat$of_frac q``]
+         ``!q. refuteRat$of_frac q = refuteRat$of_frac q``,
+         ``!R Fn (x : num). refute$wf_wfrec R Fn x = (0 : num)``]
       andalso
       List.all (fn config =>
           unknown_with "refute name in user goal"
@@ -7096,6 +7100,24 @@ in
             (refute mf_short ``FEMPTY |+ (0n, T) = FEMPTY``)))
         [fupdate_clause, fupdate_instance])
 end
+
+(* [wf_wfrec] has no definition: the finder reads it as a function that
+   satisfies [wf_wfrec'_def]'s equation with itself in [wf_wfrec]'s place,
+   which this stored theorem shows exists. *)
+val _ = test "some function satisfies wf_wfrec's recursive equation"
+  (fn () =>
+    let
+      val theorem = DB.fetch "refute" "wf_wfrec_exists"
+      val tag = Thm.tag theorem
+      val stated =
+        ``?w. !R Fn (x : 'a).
+            (w R Fn x : 'b) =
+              if WF R then Fn (RESTRICT (w R Fn) R x) x else refute$unknown``
+    in
+      null (Thm.hyp theorem) andalso
+      (Tag.isEmpty tag orelse Tag.isDisk tag) andalso
+      aconv (concl theorem) stated
+    end)
 
 (* The finder's own statement binding a reserved name is user input: an
    atom variable's quantifier ranges over the atoms only.  The tables
@@ -7951,6 +7973,43 @@ val _ = mf_test "the replacement rows hold at their edges"
         [``SUM_IMAGE I {1; 2} = 4``, ``rat$rat_minv 0 = 1``,
          ``!x : real. x / 1 = 0``]
     end)
+
+(* Each true goal has no Genuine model and each false one is Genuine, from
+   the sound problem, with replay and without. *)
+local
+  val config = mf |> upd_timeout 20.0
+  fun separates trues falses =
+    List.all (sound_and_solved_both config) trues andalso
+    List.all (sound_with_and_without_replay genuine config) falses
+  val _ = Datatype.Datatype `zz_rw = ZzRw real`
+in
+  (* A clause at a literal argument specializes only calls at that
+     literal. *)
+  val _ = mf_test "a clause at a literal holds only at that literal"
+    (fn () =>
+      let
+        val zz_slt_def = TotalDefn.Define `zz_slt (m : num) = m + 5`
+        val at_zero = prove (``zz_slt 0 = 5``, simp [zz_slt_def])
+      in
+        with_set Refute_Core.refute_simp [at_zero] (fn () =>
+          separates [``zz_slt 1 = 6``] [``zz_slt 0 = 6``])
+      end)
+
+  (* [TC] at a relation over functions takes boxed arguments. *)
+  val _ = mf_test "TC reads a relation over functions boxed"
+    (fn () =>
+      separates
+        [``!(R : (num -> bool) -> (num -> bool) -> bool) f g h.
+             R f g /\ R g h ==> TC R f h``]
+        [``!(R : (num -> bool) -> (num -> bool) -> bool) f h.
+             TC R f h ==> R f h``])
+
+  (* A [real] atom stands for a fraction: it gives witnesses, and a
+     universal over [real] is never exact, also inside a datatype. *)
+  val _ = mf_test "a real atom gives witnesses only" (fn () =>
+    separates [``?a. case a of ZzRw x => x * x = 2``]
+      [``!a. case a of ZzRw x => x <> 1``])
+end
 
 (* A value with no atom, an unknown or one outside the carrier, is never
    read as a definite one: not through a set applied to it, at either
@@ -8814,6 +8873,31 @@ in
         lets small = 7 andalso MFNT.expand_shared small = small_chain
       end)
 
+  (* A shared node is bound just inside the binder of its innermost free
+     variable: [s] over [x] and [y] inside [All y], [t] over [x] alone
+     outside it. *)
+  val _ = test "a shared node is bound inside its innermost binder"
+    (fn () =>
+      let
+        val x = MFNT.BoundName (0, bool_ty, MFR.Formula Util.Neut, "x")
+        val y = MFNT.BoundName (1, bool_ty, MFR.Formula Util.Neut, "y")
+        fun all variable body =
+          MFNT.Op2 (MFNT.All, bool_ty, neut, variable, body)
+        val s = and_ x y
+        val t = not_ x
+        val goal = all x (all y (and_ (and_ s (not_ s)) (and_ t (not_ t))))
+        val shared = MFNT.share_nut (MFNT.new_cache ()) goal
+      in
+        MFNT.expand_shared shared = goal andalso
+        (case shared of
+             MFNT.Op2 (MFNT.All, _, _, _,
+               MFNT.Op3 (MFNT.Let, _, _, _, outer,
+                 MFNT.Op2 (MFNT.All, _, _, _,
+                   MFNT.Op3 (MFNT.Let, _, _, _, inner, _)))) =>
+               outer = t andalso inner = s
+           | _ => false)
+      end)
+
   (* Kodkod reads a choice guard's operand as the sound problem, so no
      binding of it may be placed outside the guard, where the enclosing
      problem would read it. *)
@@ -8990,14 +9074,6 @@ val _ = mf_test "a negated refute_simp clause keys on its head constant"
         (refute card2 ``zoo_simp_neg 0 \/ LHD (l : num llist) = SOME 0``)
     end)
 
-(* [f ()] with [clauses] added to the theorem set [set]. *)
-fun with_set (set : Refute_Core.theorem_set) clauses f =
-  let val saved = #getDB set ()
-  in
-    Portable.finally (fn () => #temp_setDB set saved)
-      (fn () => (#temp_setDB set (clauses @ saved); f ())) ()
-  end
-
 (* A user clause set that misses arguments leaves them unknown, also where
    the constant is reached retyped to a frac carrier, so these true goals
    have no Genuine model.  Only the clauses sent for the constant at its
@@ -9133,15 +9209,13 @@ local
            simp [FUN_EQ_THM, proved (k, spec)])
   fun sound_runs goal =
     map (fn config => refute (upd_genuine_only true config) goal) replays
-  fun unread k =
+  fun check_goals check_negating k =
     List.all sound_and_solved (sound_runs (identity k)) andalso
-    List.all (fn outcome =>
-        solver_ran outcome andalso outcome =/= NoCounterexample)
-      (sound_runs (negating k))
-  fun read k =
-    List.all sound_and_solved (sound_runs (identity k)) andalso
-    List.all genuine (sound_runs (negating k))
-  (* [check k] with [fact (k, spec)] put in a table by [put] *)
+    List.all check_negating (sound_runs (negating k))
+  fun answered outcome =
+    solver_ran outcome andalso outcome =/= NoCounterexample
+  val unread = check_goals answered
+  val read = check_goals genuine
   fun under put name fact check =
     let val (k, spec) = specified name
     in put name (fact (k, spec)) (fn () => check k) end
@@ -9198,7 +9272,8 @@ in
       val _ = take_out ()
     in
       refused_unknown no_counterexample outcome andalso
-      List.exists (String.isSubstring "axiom") (reasons_of outcome)
+      List.exists (String.isSubstring "axiom zz_rf_axiom_ax")
+        (reasons_of outcome)
     end)
 
   val _ = mf_test "a cached table refuses as a fresh one does" (fn () =>
@@ -9235,6 +9310,25 @@ in
           refused_potential (refute (upd_certify false mf) goal))
       end)
 
+  (* A presentation rebound to a cheated theorem under the same name, with
+     no theory change, is read afresh. *)
+  val _ = mf_test "a presentation rebound to a cheated theorem is refused"
+    (fn () =>
+      let
+        val (k, spec) = specified "zz_rf_rebound"
+        val name = "zz_rf_rebound_thm"
+        fun bind theorem =
+          (DB.bindl (current_theory ())
+             [(name, theorem,
+               {private = false, loc = DB.Unknown, class = DB.Thm})];
+           DefnBase.register_defn {tag = "user", thmname = name})
+        val _ = bind (proved (k, spec))
+        val warm = kept k
+      in
+        bind (cheated k);
+        warm andalso refused k
+      end)
+
   (* A true fact whose left side is an abstraction, here
      [(\x. k ~x) = (\x. ~x)], is no equation of [k] in any table: the true
      goal [identity k] has no Genuine model and the false goal [negating k]
@@ -9245,6 +9339,27 @@ in
     headed (in_set Refute_Core.refute_simp) "zz_hd_simp" andalso
     headed (in_set Refute_Core.refute_psimp) "zz_hd_psimp" andalso
     headed in_defnbase "zz_hd_defn")
+
+  (* Unfolding takes an equation only with no premise and distinct
+     variables: [k] keeps its specification rather than reading
+     [\x. T], and [k2] rather than [\x x. x]. *)
+  val _ = mf_test "an unfolded equation is unconditional and general"
+    (fn () =>
+      under (in_set Refute_Core.refute_unfold) "zz_unp"
+        (fn (k, spec) => prove (``!x. x ==> (^k x <=> T)``,
+                                simp [proved (k, spec)]))
+        unread andalso
+      let
+        val spec = new_specification ("zz_und_spec", ["zz_und"],
+          prove (``?f. !x y. ~f x y = ~(x /\ y)``,
+                 qexists_tac `$/\` >> simp []))
+        val k2 = prim_mk_const {Thy = current_theory (), Name = "zz_und"}
+        val diagonal = prove (``!x. ^k2 x x = x``, metis_tac [spec])
+      in
+        with_set Refute_Core.refute_unfold [diagonal] (fn () =>
+          List.all sound_and_solved (sound_runs ``^k2 F T = F``) andalso
+          List.all answered (sound_runs ``^k2 F T = T``))
+      end)
 
   (* A refute_unfold clause with no equation or with a premise is dropped,
      so it hides none of the constant's equations. *)

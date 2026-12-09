@@ -138,9 +138,8 @@ End
    is proved solely under [WF R]; outside that premise this port has
    nothing to agree or disagree with, so [unknown] is honest rather than
    an arbitrary guess at [the_fun]'s unconstrained choice.  wf_wfrec'
-   carries the same guard for the same reason, so a goal naming
-   refute$wf_wfrec directly is constrained no more strongly than HOL
-   constrains WFREC.  Upstream's wfrec' instead falls through to
+   carries the same guard for the same reason.  Upstream's wfrec'
+   instead falls through to
    THE y. wfrec_rel R (\f x. F (cut f R x) x) x y, wfrec's definitional
    body; HOL4 reaches WFREC's value only through the_fun, so there is no
    relational characterization to fall through to. *)
@@ -148,6 +147,19 @@ Definition wfrec'_def:
   wfrec' (R : 'a -> 'a -> bool) (Fn : ('a -> 'b) -> 'a -> 'b) x =
     if WF R then wf_wfrec' R Fn x else unknown
 End
+
+(* wf_wfrec has no definition: what the [wf_wfrec -> wf_wfrec'] row needs
+   is that some function satisfies wf_wfrec'_def's equation with itself in
+   wf_wfrec's place.  Read as such a function, wf_wfrec is wf_wfrec'. *)
+Theorem wf_wfrec_exists:
+  ?w. !R Fn (x : 'a).
+    w R Fn x : 'b =
+      if WF R then Fn (RESTRICT (w R Fn) R x) x else unknown
+Proof
+  qexists_tac `\R Fn x. if WF R then WFREC R Fn x else unknown` >>
+  rw[] >> `(\x. WFREC R Fn x) = WFREC R Fn` by simp[FUN_EQ_THM] >>
+  metis_tac[relationTheory.WFREC_THM]
+QED
 
 (* int_mod, int_quot and int_rem are specifications over all of int, so
    the sound problem cannot send them.  These agree with them wherever
@@ -404,12 +416,6 @@ Proof
   metis_tac[gcdTheory.GCD_EFFICIENTLY, gcdTheory.GCD_SYM]
 QED
 
-Theorem Num_eq_0[local]:
-  Num a = 0 <=> a = 0
-Proof
-  Cases_on `a` >> gvs[]
-QED
-
 Theorem num_cases[local]:
   !x. x = &Num x \/ x = -&Num x
 Proof
@@ -433,9 +439,9 @@ Proof
   qabbrev_tac `c = gcd$gcd (Num a) (Num b)` >>
   `divides c (Num a) /\ divides c (Num b)`
     by metis_tac[gcdTheory.GCD_IS_GREATEST_COMMON_DIVISOR] >>
-  `c <> 0` by gvs[Abbr`c`, Num_eq_0] >>
+  `c <> 0` by gvs[Abbr`c`, integerTheory.NUM_EQ0] >>
   `?q. Num b = q * c` by metis_tac[dividesTheory.divides_def] >>
-  `q <> 0` by (strip_tac >> gvs[Num_eq_0]) >>
+  `q <> 0` by (strip_tac >> gvs[integerTheory.NUM_EQ0]) >>
   `&q * &c = &Num b` by simp[integerTheory.INT_MUL] >>
   `Num b DIV c = q`
     by metis_tac[arithmeticTheory.MULT_DIV,
@@ -459,14 +465,16 @@ QED
 Theorem nat_lcm_lcm[local]:
   0 < x /\ 0 < y ==> nat_lcm (Num x) (Num y) = gcd$lcm (Num x) (Num y)
 Proof
-  rw[nat_lcm_def, gcdTheory.lcm_def, nat_gcd_gcd, Num_eq_0] >> intLib.ARITH_TAC
+  rw[nat_lcm_def, gcdTheory.lcm_def, nat_gcd_gcd, integerTheory.NUM_EQ0] >>
+  intLib.ARITH_TAC
 QED
 
 Theorem nat_lcm_pos:
   0 < x /\ 0 < y ==> 0 < nat_lcm (Num x) (Num y)
 Proof
   rw[nat_lcm_lcm] >> irule gcdTheory.LCM_POS >>
-  simp[arithmeticTheory.NOT_ZERO_LT_ZERO, Num_eq_0] >> intLib.ARITH_TAC
+  simp[arithmeticTheory.NOT_ZERO_LT_ZERO, integerTheory.NUM_EQ0] >>
+  intLib.ARITH_TAC
 QED
 
 Theorem nat_lcm_div_mul:

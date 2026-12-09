@@ -1540,19 +1540,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
   fun raw_theorem_set_props set =
     List.concat (map clauses_of (rev (#getDB set ())))
 
-  (* A refute_unfold clause is an equation with no premise whose left side
-     a constant heads.  Any other is named and dropped: kept, it would
-     abort harvesting or, as the constant's latest clause, hide its
-     earlier ones. *)
+  (* An unusable clause can abort harvesting or hide an earlier equation. *)
   fun unfold_equations props =
     List.filter (fn prop =>
-      let
-        val (premises, conclusion) =
-          boolSyntax.strip_imp_only (#2 (boolSyntax.strip_forall prop))
-      in
-        null premises andalso boolSyntax.is_eq conclusion andalso
-        Lib.can pair_for_prop prop
-      end orelse
+      (let val body = #2 (boolSyntax.strip_forall prop)
+       in boolSyntax.is_eq body andalso Term.is_const (term_under_def body)
+       end) orelse
       (Refute_Core.Private.warn "Refute_ModelFinder_HOL" "make_tables"
          "ignoring refute_unfold clause that is no constant's equation";
        false)) props
@@ -1634,33 +1627,41 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
         else Refute_Session.publish theory_generation (fn _ => ref ())
       end)
 
-  (* [userdefs] names each registered definition presentation: a
+  (* [userdefs] holds each registered definition presentation: a
      [DefnBase.register_defn] on an existing theorem changes the tables
      without any theory delta.  It reads them through [live_userdefs],
      for the stale entries described there. *)
   type theory_stamp =
     {generation : unit ref, sets : thm list list,
-     userdefs : KernelSig.kernelname list}
+     userdefs : (KernelSig.kernelname * DefnBase.defn_thm) list}
 
   fun theory_stamp () : theory_stamp =
     {generation = Refute_Session.read theory_generation,
      sets = map (fn set => #getDB set ())
        [Refute_Core.refute_unfold, Refute_Core.refute_simp,
         Refute_Core.refute_psimp],
-     userdefs = map #thmname (live_userdefs ())}
+     userdefs = map (fn {thmname, thm, ...} => (thmname, thm))
+       (live_userdefs ())}
+
+  (* a theorem's tag decides whether its clauses are refused *)
+  fun same_thm l r =
+    Portable.pointer_eq (l, r) orelse
+    (Term.identical (Thm.concl l) (Thm.concl r) andalso
+     ListPair.allEq (Lib.uncurry Term.identical) (Thm.hyp l, Thm.hyp r)
+     andalso Tag.dest_tag (Thm.tag l) = Tag.dest_tag (Thm.tag r))
+
+  fun same_presentation ((lname, lthm), (rname, rthm)) =
+    lname = rname andalso
+    (case (lthm, rthm) of
+         (DefnBase.STDEQNS l, DefnBase.STDEQNS r) => same_thm l r
+       | (DefnBase.OTHER l, DefnBase.OTHER r) => same_thm l r
+       | _ => false)
 
   fun same_theory_stamp (left : theory_stamp) (right : theory_stamp) =
     #generation left = #generation right andalso
-    #userdefs left = #userdefs right andalso
-    ListPair.allEq (fn (lefts, rights) =>
-      ListPair.allEq (fn (l, r) =>
-        Portable.pointer_eq (l, r) orelse
-        (Term.identical (Thm.concl l) (Thm.concl r) andalso
-         ListPair.allEq (Lib.uncurry Term.identical)
-           (Thm.hyp l, Thm.hyp r) andalso
-         (* a theorem's tag decides whether its clauses are refused *)
-         Tag.dest_tag (Thm.tag l) = Tag.dest_tag (Thm.tag r)))
-        (lefts, rights))
+    ListPair.allEq same_presentation (#userdefs left, #userdefs right)
+    andalso
+    ListPair.allEq (ListPair.allEq (Lib.uncurry same_thm))
       (#sets left, #sets right)
 
   (* Concurrent calls may build the same value twice; either is right for
@@ -6185,13 +6186,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
          ordinary defined constant, so the encoder constrains it by its
          harvested equation, whose body reaches this row instead. *)
       ("pred_set", "SUM_IMAGE", "sum'", Equal refuteTheory.SUM_IMAGE_sum'),
-      (* wf_wfrec is a public constant of this theory, so a user goal may
-         name it directly, not just occur inside wf_wfrec'_def's own body
-         (refuteScript.sml).  Either way this row rewrites the occurrence
-         to wf_wfrec', whose guarded equation constrains it no more
-         strongly than HOL constrains WFREC. *)
+      (* A goal naming a tool theory's constant is refused, so wf_wfrec
+         occurs only inside wf_wfrec'_def's own body, which this row ties
+         into wf_wfrec''s recursive equation; wf_wfrec_exists shows a
+         function satisfying it exists. *)
       ("refute", "wf_wfrec", "wf_wfrec'",
-       Structural refuteTheory.wf_wfrec'_def),
+       Structural refuteTheory.wf_wfrec_exists),
       (* A goal that syntactically mentions relation$WFREC now routes to
          wfrec' instead of unfolding the_fun/[$@].  A function stays on
          its own clean equations, untouched by this row (see

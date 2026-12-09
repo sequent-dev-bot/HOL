@@ -94,15 +94,17 @@ repository.
   proving it false attaches a theorem, and an inconclusive replay leaves the
   substrate-derived certainty unchanged with `cert = NONE` (outside a call
   where replay refuted a Genuine-rated model-finder model of a sound
-  problem, below).  With
-  `upd_certify false`, replay is skipped.  Candidates already known to be
+  problem, or for a backend whose problem used a refused fact, below).
+  With `upd_certify false`, replay is skipped, and a refused fact still
+  caps its backend's models at Potential.  Candidates already known to be
   stuck or incomplete during testing remain `Potential` in either mode.  No
   oracle tags.
 - `certainty` and `cert` are independent axes: semantic strength vs. "a HOL
   theorem exists".  `Genuine` with `cert = NONE` is valid and expected,
   except in a call where replay refuted a Genuine-rated model-finder model
-  of a sound problem: its models without a certificate are then Potential
-  (below).
+  of a sound problem, and for a backend whose problem used a refused fact
+  (one read from a theorem the kernel did not prove): their models without
+  a certificate are then Potential (below).
 - Consequence for tests: a pin asserting any property a race can decide --
   `cert`, `backend`, `substrate`, binding shape -- must not race the
   backend pool.  A backend answering differently but correctly (e.g.
@@ -113,16 +115,18 @@ repository.
   Kodkod, and is never stricter.  Model-finder certainty comes from
   `fallback_certainty` (encoding soundness/exactness), not from whether a
   certificate was built, except in a call where replay refuted one of the
-  model finder's Genuine-rated models of a sound problem (below).  Outside
-  that case, never require a certificate for a `Genuine` model, and never
-  "fix" a test expecting `Genuine, cert = NONE` from kodkod.  See README;
+  model finder's Genuine-rated models of a sound problem, and for a
+  problem that used a refused fact (below).  Outside those cases, never
+  require a certificate for a `Genuine` model, and never "fix" a test
+  expecting `Genuine, cert = NONE` from kodkod.  See README;
   3948a7bed and 2db19131b did this and were reverted, as was 92c24de7e,
   which did it as a budget.
   `max_potential` bounds models whose *encoding* is unsound: those of
   liberal problems, and those of a problem where an assigned constant's
   recursion has no evidence that it is well-founded (its assignment does
-  not fix it) or a constant is sent with no definition, specification or
-  axiom, which are Potential unless replay certifies them, and, from the
+  not fix it), a constant is sent with no definition, specification or
+  axiom, or a refused fact is used, which are Potential unless replay
+  certifies them, and, from the
   moment replay refuted one of a backend's Genuine-rated models in a
   call, that backend's later uncertified models in the call (one kept as
   Genuine before it keeps its `max_genuine` slot and is Potential in the

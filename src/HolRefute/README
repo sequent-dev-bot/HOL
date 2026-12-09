@@ -62,7 +62,8 @@ Verdicts and trust
   strength; `cert` says whether a HOL theorem was built.  They are
   independent: `Genuine` with `cert = NONE` is valid and expected, except
   in a call where replay refuted a Genuine-rated model-finder model of a
-  sound problem, whose uncertified models are then Potential (below).
+  sound problem, and for a backend whose problem used a refused fact:
+  their uncertified models are Potential (below).
 * Substrates are untrusted accelerators.  With `certify = true` (default)
   `Refute_Cert` replays a QC hit with computeLib: true discards it, false
   attaches a theorem, stuck leaves the substrate verdict with `cert = NONE`.
@@ -78,7 +79,8 @@ Verdicts and trust
   uncertified as a deadline would.
   With `certify = false` nothing is replayed, model-finder values
   included: each result keeps its substrate or encoding certainty with
-  `cert = NONE`.
+  `cert = NONE`, and a problem that used a refused fact still has only
+  Potential models (below).
 * SETTLED, do not revisit without the owner: Refute trusts Kodkodi exactly
   as Nitpick trusts Kodkod and is never stricter.  A model-finder verdict is
   decided by the encoding (`Refute_ModelFinder_Model.fallback_certainty`),
@@ -95,8 +97,10 @@ Verdicts and trust
   the same, so a bare `new_constant` is capped too; refuteTheory's own
   constants are not.  A constant some sent axiom mentions is taken to be
   constrained by its axioms alone: one that also has a specification HOL did
-  not store would get through.  `max_potential` bounds models of the unsound
-  liberal problem, the uncertified models of these two kinds, and those of
+  not store would get through.  So are the models of a backend whose
+  problem uses a refused fact, one read from a theorem the kernel did
+  not prove (below).  `max_potential` bounds models of the unsound
+  liberal problem, the uncertified models of these three kinds, and those of
   a call where replay refuted a Genuine-rated model of a sound problem
   (below).  Of the other models of a sound problem, a Genuine one spends a
   `max_genuine` slot and a QuasiGenuine one is reported without spending
@@ -651,6 +655,18 @@ Verdicts and trust
     values, also where no atom represents the argument, and filling each
     unknown from the values the others have keeps every copy
     single-valued.
+    The extension reads a copy `s` of `c` by `c`: `s ȳ z̄`, with `ȳ` its
+    parameters and `z̄` the remaining arguments, is `c` with `ā[ȳ]` at
+    the fixed positions and `z̄` at the others.  Each clause of `s` is a
+    clause of `c` with its universally quantified variables renamed
+    apart from `ȳ` and `ā[ȳ]` put in at the fixed positions, avoiding
+    capture, so under this reading it is an instance of a theorem about
+    `c`.  A call becomes a copy's only where every fixed position holds
+    a term aconv to the copy's argument, and a position where every
+    clause has the same literal is fixed only at that literal, so a
+    clause `c 0 = 5` speaks for `c 0` and for no other call.  The
+    evidence that a recursion is well-founded reads copies through the
+    same map.
   - The iterator predecessor.  A goal or fact naming `refute$safe_The`
     is refused, so it occurs only in a codatatype's bisimulation axioms,
     as the predecessor
@@ -664,9 +680,40 @@ Verdicts and trust
     (1) is argued for the formulas they guard: `definite p` and
     `sound_definite p` are true only where `p` is definitely true,
     `is_unknown t` where `t` is unknown.  A goal naming one is refused.
-  The other cases of the term translation are not yet argued: shared
-  subterms (`share_nut`), and the preprocessing the translation
-  reads (unfolding, specialization, boxing).
+  - Shared subterms.  The translation keeps one node per distinct
+    subterm: nodes with the same operator, type, representation (with
+    its polarity) and children are one, and a result is remembered under
+    the representations of its free bound variables and the polarity, so
+    the shared graph gives what the tree would.  A formula node read at
+    two or more register positions (an operand of `~`, `/\`, `\/` or of
+    a Boolean read as a value, a formula quantifier's body, a Boolean
+    `if`'s branches) is bound once by a `let` and read by name.  Those
+    positions read a formula operand through the same formula
+    translation whatever the parent's polarity, so the name stands for
+    what the node gives there.  The binding sits just inside the binder
+    of the node's innermost free bound variable, on the path to each
+    use, and one placed elsewhere raises.  A `let` is substitution, so
+    the problem means the one without sharing.  The sound problem reads
+    every node soundly, a `sound_definite` operand included, so the rule
+    that nothing is shared across that marker is for the liberal
+    problem, whose unsatisfiability feeds exhaustion, not for (1).
+  - Boxes.  A box type is a one-constructor datatype wrapping a function
+    (one selector) or the two components of a pair (two selectors, read
+    as `FST` and `SND`).  Read as the wrapped type, with the constructor
+    and its selectors the identity (pairing and the projections for a
+    pair box), the boxed problem is the original with identities put in
+    (uncurrying reads `c (x, y)` as `c x y`), so (2) is unchanged.  In
+    the model a box is a datatype, so the cases above cover every node
+    boxing adds: a function put in a box is unknown where no atom has
+    its table; a pair put in a box is a free constructor application,
+    with no atom where no atom has its components and unknown if a
+    component is; a selector off its atoms is unknown; `=` on a box is
+    exact only on a concrete type; and an assignment's parameter takes
+    its head's argument type, so the assignment fixes the head at every
+    atom.  A congruence whose sides differ in boxing compares them at
+    their common unboxed type, never putting an unboxed side into a
+    box; sides of one box type are compared in it, where distinct atoms
+    denote distinct values.
   (2) Some total extension gives every constant and type its real
   meaning: each atom denotes a distinct real value of its type, and
   each sent constant's definite values are its real ones, or for a
@@ -734,7 +781,11 @@ Verdicts and trust
     of_frac (plus_frac q r)`, and for `real` through
     `real_of_int (num q) / real_of_int (denom q)`.  So `SUM_IMAGE`
     (`ARB` past `FINITE`, as `sum'` is), `FUPDATE`, `FEMPTY`, `FDOM`,
-    every `real` row and all `rat` rows but three.
+    every `real` row and all `rat` rows but three.  A `rat` or `real`
+    atom stands for a fraction, so it gives witnesses only: both types
+    are infinite, a scope never holds all their values, and a universal
+    over one, also through a datatype field holding one, is never
+    exact.
   - The original's specification with the replacement put in: its
     real value is one the specification allows.  So `CARD`, `int_mod`,
     `int_quot` and `int_rem`.
@@ -754,9 +805,28 @@ Verdicts and trust
     So `WF`, `FAPPLY`, and `WFREC`: off `WF R` `wfrec'` is unknown,
     and under it is `wf_wfrec'`, whose equation is `WFREC_THM`'s, with
     `WFREC R Fn` its only solution.
-  - The tool's own constant: `wf_wfrec` becomes `wf_wfrec'`.
+  - The tool's own constant: `wf_wfrec` has no definition, and a stored
+    theorem shows that some function `w` satisfies
+    `w R Fn x = if WF R then Fn (RESTRICT (w R Fn) R x) x else unknown`.
+    The extension reads `wf_wfrec` as such a `w`; then `wf_wfrec'` is
+    `w` too, so the row rewriting one to the other keeps the real
+    meaning.  A goal naming `wf_wfrec` is refused (below), so the row
+    reaches only `wf_wfrec'`'s own equation.
   A row added with `register_ersatz` or `register_frac_type` stores
   none of these, and is not argued here.
+  Unfolding replaces a constant with no clause set (and `RC` and
+  `RTC`, through the tool's own rows), where it occurs, by the right
+  side of a stored equation `c x̄ = t` when the equation has no premise
+  (hypotheses count as premises), `x̄` are distinct variables and its
+  left side is this instance of `c`; `LET`, `literal_case`, `GSPEC`, and
+  `dimindex` and `dimword` at a numeral type, are replaced by their
+  defining theorems.  Each step is an instance of a HOL theorem, so the
+  unfolded goal and axioms are HOL-equivalent to the originals, and a
+  refused theorem is refused here too.  The other rewrites of that pass
+  are argued with their constants (Hilbert choice, case constants,
+  records, typedef and quotient morphisms, replacement rows); an
+  unencoded word operation becomes `unknown`, which is never definite,
+  and a term replaced by `upd_whack` keeps every model below Genuine.
   The other sent HOL facts are theorems the kernel proved, and hold in
   the real interpretation.  One read from a theorem with a hypothesis,
   an axiom, or an oracle other than the disk marker (a cheat) is
@@ -989,7 +1059,11 @@ binding one is refused.
   The `is_unknown` premises only weaken this where a normal form has no
   value, which never holds at an atom's own representation.  Normal
   forms are compared as atom variables, so these equations are exact
-  even where the representation type is not concrete.
+  even where the representation type is not concrete.  `<abs>_CLASS S`
+  unfolds to `Quot (normal ($@ S))`, definite also where `S` is no
+  class, where HOL leaves the abstraction open: the value is a function
+  of `S` through the choice congruences, so one the specification
+  allows.
 - Codatatypes: two atoms bisimilar to the iterator's depth are one atom.
   A step compares a field whose type is a codatatype, or a function
   into one, by the previous depth's bisimulation, a function pointwise
