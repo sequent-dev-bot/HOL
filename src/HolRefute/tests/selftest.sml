@@ -12305,7 +12305,9 @@ local
     List.all capped (kodkod_cexs outcome) andalso
     not (List.exists is_genuine (kodkod_cexs outcome))
   fun first_refutes n = if n <= 1 then Refutes else Stuck
-  val config = mf |> upd_timeout 4.0
+  (* Roomy, so that a loaded machine does not cut a replay short; a test
+     that holds a replay until the deadline sets a short one of its own. *)
+  val config = mf |> upd_timeout 60.0
 in
 (* The model after the refuted one is held to the deadline, so it would be
    Genuine without a certificate.  A later call with no refutation keeps
@@ -12315,11 +12317,12 @@ val _ = mf_test "a refuted model caps the backend's uncertified ones"
   (fn () =>
     let
       val refuted = refuted_models ()
+      val held = config |> upd_timeout 4.0
       val result =
-        stripped (fn n => if n <= 1 then Refutes else Holds) config
+        stripped (fn n => if n <= 1 then Refutes else Holds) held
           ``zz_cap_probe 0 = 0``
       val twin = replaying (K Holds) (fn () =>
-        refute config ``zz_cap_probe 0 = 1``)
+        refute held ``zz_cap_probe 0 = 1``)
       val unreplayed =
         refute (config |> upd_certify false) ``zz_cap_probe 1 = 1``
     in
@@ -12456,7 +12459,6 @@ val _ = mf_test "a refutation left by a killed call does not cap the next"
   (fn () =>
     let
       val refuted = refuted_models ()
-      val config = config |> upd_timeout 60.0
       val enabled = ref false
       val _ = register_backend
         (stub "selftest-killed-replay-peer" ~77 enabled
