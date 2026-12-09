@@ -12093,6 +12093,76 @@ fun scripted calls events after (req : KK.request) : KK.session =
 val true_goal = ``(n : num) < 3 ==> n <> 5``
 val model_goal = ``(n : num) <> 2``
 
+(* Every problem of this goal is trivially false, and one at a larger card
+   has larger bounds: a search that kept them would grow its heap with the
+   square of the card it reached.  The live heap is sampled after a full
+   collection at each batch the solver is handed. *)
+val _ = mf_test "a search keeps no trivially false problem alive"
+  (fn () =>
+    let
+      fun live () =
+        (PolyML.fullGC ();
+         let val stats = PolyML.Statistics.getLocalStats ()
+         in #sizeHeap stats - #sizeHeapFreeLastGC stats end)
+      val samples = ref []
+      fun sampling req =
+        (samples := live () :: !samples; KK.kodkodi_session req)
+      val result = KK.with_backend sampling (fn () =>
+        refute (mf |> upd_card [(NONE, Portable.upto 1 2000)])
+          ``~FINITE univ(:num)``)
+      val first = List.last (!samples)
+    in
+      progress_has ["scopes completed 2000 of 2000 emitted"] result andalso
+      List.foldl LargeInt.max first (!samples) - first < 100 * 1048576
+    end)
+
+local
+  val cut = KK.Ended {ending = KK.Cut, message = "", errors = []}
+  val finished = KK.Ended {ending = KK.Finished, message = "", errors = []}
+  val goal = ``(!n : num. n < x) ==> F``
+in
+  (* The one scope has the sound problem 0 and the liberal problem 1. *)
+  val _ = mf_test "a sound problem settled by its sibling counts once"
+    (fn () =>
+      let
+        val result = KK.with_backend
+          (scripted (ref []) (fn _ => [KK.Unsat 1, KK.Unsat 0, cut])
+             (fn _ => cut)) (fn () =>
+          refute (mf |> upd_timeout 4.0 |> upd_card [(NONE, [2])]) goal)
+      in
+        progress_has ["scopes completed 1 of 1 emitted"] result
+      end)
+
+  (* The first session ends after a model of card 2's liberal problem 1,
+     so the second gets the other three problems, renumbered: its liberal
+     problem 2 is card 3's, whose sound problem 1 (2 before) it settles. *)
+  val _ = mf_test "a resubmitted liberal problem settles its own sibling"
+    (fn () =>
+      let
+        val calls = ref []
+        val count = ref 0
+        fun events _ =
+          (count := !count + 1;
+           if !count = 1 then [KK.Sat (1, []), finished]
+           else [KK.Unsat 2, cut])
+        val result = KK.with_backend (scripted calls events (fn _ => cut))
+          (fn () =>
+          refute (mf |> upd_timeout 4.0 |> upd_card [(NONE, [2, 3])]) goal)
+      in
+        List.filter (String.isPrefix "submit") (!calls) =
+          ["submit 4", "submit 3"] andalso
+        progress_has ["scopes completed 1 of 2 emitted"] result
+      end)
+
+  (* The goal is true: the solver answers its sound and liberal problems at
+     every card, and its false twin is still caught. *)
+  val _ = mf_test "a goal settled through sibling problems stays unrefuted"
+    (fn () =>
+      sound_and_solved_both mf goal andalso
+      List.all (fn config => genuine (refute config ``(n : num) < x ==> F``))
+        [mf, mf |> upd_certify false])
+end
+
 (* The session of a real solver, with its events and the search's calls
    to it logged. *)
 fun spied log (req : KK.request) : KK.session =
@@ -12113,6 +12183,20 @@ fun spied log (req : KK.request) : KK.session =
      cancel = fn () => (note "cancel"; cancel ()),
      close = fn () => (note "close"; close ())}
   end
+
+(* Every problem of this goal is trivially false: its batch is answered
+   without Kodkodi, so it is not cached, and a repeated call submits it
+   again. *)
+val _ = mf_test "a batch of trivially false problems is not cached"
+  (fn () =>
+    let
+      val log = ref []
+      fun call () =
+        refute (mf |> upd_card [(NONE, [3])]) ``~FINITE univ(:num)``
+    in
+      KK.with_backend (spied log) (fn () => (call (); call ()));
+      length (List.filter (String.isPrefix "submit") (!log)) = 2
+    end)
 
 (* [problem] with its formula True: any bounds-valid model satisfies it. *)
 fun with_true_formula ({comment, settings, univ_card, tuple_assigns, bounds,

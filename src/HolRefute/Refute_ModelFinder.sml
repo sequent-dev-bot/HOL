@@ -24,6 +24,16 @@ structure Util = Refute_ModelFinder_Util
 type term = Term.term
 type hol_type = Type.hol_type
 type rich_problem = MFK.rich_problem
+(* A problem of a batch.  A liberal problem's [sibling] is the id of its
+   scope's sound problem, which its being unsatisfiable settles too. *)
+type batch_problem = {id : int, sibling : int option, problem : rich_problem}
+(* The generated scopes equivalent to one another: how many there are, how
+   many problems they have and how many of them are checked, and those of
+   their problems that are not trivially false, with their ids, to keep new
+   ones distinct. *)
+type scope_class =
+  {scopes : int, generated : int, checked : int,
+   distinct : (int * rich_problem) list}
 
 (* Display of kodkod witnesses, through the backend's [render] hook. *)
 
@@ -517,9 +527,6 @@ fun rich_problems_equivalent (left : rich_problem, right : rich_problem) =
     (#scope (metadata left), #scope (metadata right)) andalso
   KK.problems_equivalent (raw_problem left, raw_problem right)
 
-fun rich_member problem = List.exists (fn other =>
-  rich_problems_equivalent (problem, other))
-
 fun distinct_ints values = Listsort.sort Int.compare (Lib.mk_set values)
 
 fun certainty_is_genuine Refute_Core.Genuine = true
@@ -926,9 +933,19 @@ fun run_instance deadline started (config : Refute_Core.config)
        wfs = map (fn (_, value) => value = SOME true) (#wf mf),
        sound_finitizes = sound_finitizes,
        total_consts = #total_consts mf}
-    val generated_problems = ref ([] : rich_problem list)
-    val generated_scopes = ref ([] : MFS.scope list)
-    val checked_problems = ref ([] : rich_problem list)
+    (* What the search reads of the problems it generated is kept as counts
+       and flags: a problem that is trivially false is then kept only by its
+       batch. *)
+    val problems_generated = ref 0
+    val unknown_value_seen = ref false
+    val sound_seen = ref false
+    val nontrivial_sound_seen = ref false
+    val nontrivial_liberal_seen = ref false
+    val last_scope = ref (NONE : MFS.scope option)
+    val next_id = ref 0
+    val checked_ids = ref (Redblackset.empty Int.compare)
+    (* Each class under the first of its scopes, found by a scan. *)
+    val classes = ref ([] : (MFS.scope * scope_class) list)
     val counterexamples = ref ([] : Refute_Core.counterexample list)
     val kodkod_calls = ref 0
     val met_potential = ref 0
@@ -946,45 +963,80 @@ fun run_instance deadline started (config : Refute_Core.config)
     fun add_error reason =
       error_reasons := Refute_Core.add_reason (reason, !error_reasons)
 
-    fun problem_count problems scope = length (List.filter (fn problem =>
-      MFS.scopes_equivalent (#scope (metadata problem), scope)) problems)
+    val empty_class = {scopes = 0, generated = 0, checked = 0, distinct = []}
 
-    fun scope_checked scope =
+    fun class_of scope =
+      case List.find (fn (key, _) => MFS.scopes_equivalent (key, scope))
+             (!classes) of
+          SOME (_, class) => class
+        | NONE => empty_class
+
+    (* A scope is checked when every problem of its class is. *)
+    fun class_checked ({generated, checked, ...} : scope_class) =
+      generated > 0 andalso generated = checked
+
+    fun completed_scopes (class as {scopes, ...} : scope_class) =
+      if class_checked class then scopes else 0
+
+    (* [#completed progress] follows every change, as [scopes_checked]
+       does: a scope joining a checked class completes at once, and a new
+       problem reopens its class. *)
+    fun update_class scope update =
       let
-        val generated = problem_count (!generated_problems) scope
-        val checked = problem_count (!checked_problems) scope
+        val (found, others) = List.partition
+          (fn (key, _) => MFS.scopes_equivalent (key, scope)) (!classes)
+        val (key, class) = case found of
+            entry :: _ => entry
+          | [] => (scope, empty_class)
+        val class' = update class
       in
-        generated > 0 andalso generated = checked
+        classes := (key, class') :: others;
+        bump (#completed progress)
+          (completed_scopes class' - completed_scopes class)
       end
 
     fun scopes_checked () =
-      length (List.filter scope_checked (!generated_scopes))
+      List.foldl (fn ((_, class), total) =>
+        total + completed_scopes class) 0 (!classes)
 
-    (* progress tracking.  A result arrives for
-       one problem at a time, so only the scopes equivalent to that
-       problem's are looked at: counting every scope for every result made
-       a large batch cost more than the solver took to finish it. *)
-    fun update_checked problems indices =
-      List.app (fn index =>
-        if index >= 0 andalso index < length problems then
-          let
-            val problem = List.nth (problems, index)
-            val scope = #scope (metadata problem)
-            val affected = List.filter
-              (fn other => MFS.scopes_equivalent (scope, other))
-              (!generated_scopes)
-            fun completed () =
-              length (List.filter scope_checked affected)
-          in
-            if rich_member problem (!checked_problems) then ()
-            else
-              let val completed_before = completed ()
-              in
-                checked_problems := problem :: !checked_problems;
-                bump (#completed progress) (completed () - completed_before)
-              end
-          end
-        else ()) indices
+    fun known_id problem =
+      Option.map #1 (List.find (fn (_, other) =>
+          rich_problems_equivalent (problem, other))
+        (#distinct (class_of (#scope (metadata problem)))))
+
+    fun note_generated scope_batch (problems : batch_problem list) =
+      (List.app (fn scope =>
+         (last_scope := SOME scope;
+          update_class scope (fn {scopes, generated, checked, distinct} =>
+            {scopes = scopes + 1, generated = generated, checked = checked,
+             distinct = distinct})))
+         scope_batch;
+       List.app (fn {id, problem, ...} =>
+         let
+           val trivial = KK.is_problem_trivially_false (raw_problem problem)
+           val {unsound, unknown_value, scope, ...} = metadata problem
+         in
+           bump problems_generated 1;
+           if unknown_value then unknown_value_seen := true else ();
+           if unsound then () else sound_seen := true;
+           if trivial then ()
+           else if unsound then nontrivial_liberal_seen := true
+           else nontrivial_sound_seen := true;
+           update_class scope (fn {scopes, generated, checked, distinct} =>
+             {scopes = scopes, generated = generated + 1, checked = checked,
+              distinct = if trivial then distinct
+                         else (id, problem) :: distinct})
+         end)
+         problems)
+
+    (* Checking a problem twice counts once. *)
+    fun mark_checked scope id =
+      if Redblackset.member (!checked_ids, id) then ()
+      else
+        (checked_ids := Redblackset.add (!checked_ids, id);
+         update_class scope (fn {scopes, generated, checked, distinct} =>
+           {scopes = scopes, generated = generated, checked = checked + 1,
+            distinct = distinct}))
 
     fun make_base (problem : rich_problem) : Refute_Core.counterexample =
       {backend = "kodkod", substrate = "kodkod",
@@ -1094,7 +1146,7 @@ fun run_instance deadline started (config : Refute_Core.config)
        solver ends by itself after a model (Kodkodi stops at the first
        model unless it was asked for several), the problems without a
        result are submitted again, as upstream's loop did. *)
-    fun solve_batch state first_time problems =
+    fun solve_batch state first_time (problems : batch_problem list) =
       let
         (* Once replay refuted one of this call's models, the search goes
            on for a certified one, from the liberal problems too: the
@@ -1122,7 +1174,7 @@ fun run_instance deadline started (config : Refute_Core.config)
             val _ = enter_phase progress "solving"
           in
           let
-            val raw_problems = map raw_problem problems
+            val raw_problems = map (raw_problem o #problem) problems
           in
           (* Interrupts stay masked from the
              submission until the handler below is in place, so no
@@ -1139,10 +1191,8 @@ fun run_instance deadline started (config : Refute_Core.config)
                max_solutions = max_solutions,
                problems = raw_problems}
             val indices = Portable.upto 0 (length problems - 1)
-            (* Problems whose result arrived, and sound problems that need
-               no solving since their liberal sibling is unsatisfiable. *)
+            (* Problems whose result arrived. *)
             val received = ref ([] : int list)
-            val co_indices = ref ([] : int list)
             val model_handled = ref false
             (* [finish] has counted the session's errors *)
             val errors_counted = ref false
@@ -1150,27 +1200,17 @@ fun run_instance deadline started (config : Refute_Core.config)
                                max_genuine, donno)
 
             (* A liberal problem that is unsatisfiable settles its sound
-               sibling too, so the sibling's scope counts as checked. *)
-            fun note_unsat index =
-              let
-                val sound_index = index - 1
-              in
-                if sound_index >= 0 andalso
-                   #unsound (metadata (List.nth (problems, index))) andalso
-                   MFS.scopes_equivalent
-                     (#scope (metadata (List.nth (problems, sound_index))),
-                      #scope (metadata (List.nth (problems, index))))
-                then (co_indices := sound_index :: !co_indices;
-                      update_checked problems [sound_index])
-                else ()
-              end
-
+               sibling too, so both count as checked. *)
             fun on_unsat index =
-              (received := index :: !received;
-               bump (#finished progress) 1;
-               update_checked problems [index];
-               note_unsat index;
-               false)
+              let
+                val {id, sibling, problem} = List.nth (problems, index)
+                val scope = #scope (metadata problem)
+              in
+                received := index :: !received;
+                bump (#finished progress) 1;
+                mark_checked scope id;
+                Option.app (mark_checked scope) sibling
+              end
 
             (* A model kept after the call's
                deadline ends the search: carrying on would only wait for
@@ -1184,10 +1224,9 @@ fun run_instance deadline started (config : Refute_Core.config)
                 val _ = received := index :: !received
                 val _ = bump (#finished progress) 1
                 val _ = model_handled := true
-                val problem = List.nth (problems, index)
-                val is_liberal = #unsound (metadata problem)
-                val _ = if is_liberal then update_checked problems [index]
-                        else ()
+                val {id, problem, ...} = List.nth (problems, index)
+                val {scope, unsound = is_liberal, ...} = metadata problem
+                val _ = if is_liberal then mark_checked scope id else ()
                 fun commit_model_state found potential genuine =
                   let val state = (found, potential, genuine, donno)
                   in
@@ -1340,13 +1379,14 @@ fun run_instance deadline started (config : Refute_Core.config)
                 else ()
               end
 
+            (* A sound problem whose liberal sibling was unsatisfiable is
+               checked without a result of its own. *)
             fun remaining_problems (_, max_potential, _, _) =
-              Util.filter_out_indices
-                (distinct_ints (!received @ !co_indices)) problems
-              |> (fn values =>
-                if max_potential <= 0 andalso not (refuted ()) then
-                  List.filter (not o #unsound o metadata) values
-                else values)
+              Util.filter_out_indices (distinct_ints (!received)) problems
+              |> List.filter (fn {id, problem, ...} =>
+                   not (Redblackset.member (!checked_ids, id)) andalso
+                   (max_potential > 0 orelse refuted () orelse
+                    not (#unsound (metadata problem))))
 
             fun finish ending message errors =
               let
@@ -1423,7 +1463,7 @@ fun run_instance deadline started (config : Refute_Core.config)
                let
                  fun drain () =
                    case #next session () of
-                       KK.Unsat index => (ignore (on_unsat index); drain ())
+                       KK.Unsat index => (on_unsat index; drain ())
                      | KK.Sat (index, _) =>
                          (received := index :: !received;
                           bump (#finished progress) 1;
@@ -1437,7 +1477,7 @@ fun run_instance deadline started (config : Refute_Core.config)
 
             fun loop () =
               case #next session () of
-                  KK.Unsat index => (ignore (on_unsat index); loop ())
+                  KK.Unsat index => (on_unsat index; loop ())
                 | KK.Sat (index, bounds) =>
                     if on_sat (index, bounds) then
                       let val (found, max_potential, max_genuine, donno) =
@@ -1524,6 +1564,8 @@ fun run_instance deadline started (config : Refute_Core.config)
         val _ = check_deadline deadline
         val params = assembly_params deadline mf all_types solver
           free_names nonsel_names nondef_us def_us need_us scope
+        (* The id the scope's sound problem was kept under, or matched. *)
+        val sound_id = ref (NONE : int option)
         fun add assemble unsound (kept, unknown) =
           let
               (* progress tracking. *)
@@ -1543,16 +1585,35 @@ fun run_instance deadline started (config : Refute_Core.config)
                    unsound of
                 NONE => (lost_since begun; (kept, unknown + 1))
               | SOME problem =>
-                  if rich_member problem (!generated_problems) then
+                  let
+                    fun fresh () =
+                      let val id = !next_id
+                      in
+                        next_id := id + 1;
+                        (SOME id,
+                         {id = id, problem = problem,
+                          sibling = if unsound then !sound_id else NONE}
+                         :: kept)
+                      end
+                    val (id, kept) =
+                      case (known_id problem, kept) of
+                          (SOME id, _) => (SOME id, kept)
+                        | (NONE, (previous : batch_problem) :: _) =>
+                            if KK.problems_equivalent
+                                 (raw_problem (#problem previous),
+                                  raw_problem problem)
+                            then
+                              (if MFS.scopes_equivalent
+                                    (#scope (metadata (#problem previous)),
+                                     scope)
+                               then SOME (#id previous) else NONE,
+                               kept)
+                            else fresh ()
+                        | (NONE, []) => fresh ()
+                  in
+                    if unsound then () else sound_id := id;
                     (kept, unknown)
-                  else
-                    (case kept of
-                         previous :: _ =>
-                           if KK.problems_equivalent
-                                (raw_problem previous, raw_problem problem)
-                           then (kept, unknown)
-                           else (problem :: kept, unknown)
-                       | [] => ([problem], unknown))
+                  end
           end
         val begun = Time.now ()
         (* The work the variants of a scope share
@@ -1582,20 +1643,13 @@ fun run_instance deadline started (config : Refute_Core.config)
       end
 
     fun potential_only_warning () =
-      let
-        val (unsound, sound) = List.partition
-          (#unsound o metadata) (!generated_problems)
-      in
-        if not (null sound) andalso
-           List.all (KK.is_problem_trivially_false o raw_problem) sound andalso
-           List.exists
-             (not o KK.is_problem_trivially_false o raw_problem) unsound
-        then
-          Refute_Core.Private.say 1
-            ("Refute warning: preprocessing left only potentially spurious " ^
-             "model-finder problems for the given scopes\n")
-        else ()
-      end
+      if !sound_seen andalso not (!nontrivial_sound_seen) andalso
+         !nontrivial_liberal_seen
+      then
+        Refute_Core.Private.say 1
+          ("Refute warning: preprocessing left only potentially spurious " ^
+           "model-finder problems for the given scopes\n")
+      else ()
 
     fun run_batch last scope_batch state =
       let
@@ -1608,10 +1662,7 @@ fun run_instance deadline started (config : Refute_Core.config)
         val problems = rev newest_first
         val _ = bump (#offered progress) (length problems)
         val _ = last_donno := donno
-        (* Order-free: only filtered, partitioned and counted. *)
-        val _ = generated_problems :=
-          List.revAppend (problems, !generated_problems)
-        val _ = generated_scopes := !generated_scopes @ scope_batch
+        val _ = note_generated scope_batch problems
         val _ = if last then potential_only_warning () else ()
       in
         solve_batch
@@ -1647,15 +1698,13 @@ fun run_instance deadline started (config : Refute_Core.config)
        go UNSAT together and exhaustion would answer NoCounterexample to a
        proposition and its negation alike. *)
     fun total_scope_search () =
-      !fully_exhausted andalso
-      not (List.exists (#unknown_value o metadata) (!generated_problems))
-        andalso
+      !fully_exhausted andalso not (!unknown_value_seen) andalso
       not (List.exists Type.is_vartype all_types) andalso
-      List.exists (fn scope =>
-        scope_checked scope andalso
+      List.exists (fn (scope, class) =>
+        class_checked class andalso
         (* exactness is of the scope, as in [exact_totality] *)
         List.all (MFS.is_exact_type scope sound_finitizes)
-          all_types) (!generated_scopes)
+          all_types) (!classes)
 
     fun stats donno =
       [("msec", Refute_Util.elapsed_msec started),
@@ -1663,7 +1712,7 @@ fun run_instance deadline started (config : Refute_Core.config)
        ("scopes", !scopes_emitted),
        ("scopes_skipped", !skipped),
        ("scopes_checked", scopes_checked ()),
-       ("problems", length (!generated_problems)),
+       ("problems", !problems_generated),
        ("batches", !batch_count),
        ("kodkod_calls", !kodkod_calls),
        ("donno", donno),
@@ -1695,9 +1744,9 @@ fun run_instance deadline started (config : Refute_Core.config)
       " of " ^ Int.toString (!scopes_emitted) ^ " emitted scopes"
 
     fun frontier_reason () =
-      case rev (!generated_scopes) of
-          [] => []
-        | (scope : MFS.scope) :: _ =>
+      case !last_scope of
+          NONE => []
+        | SOME scope =>
             ["searched up to size: " ^
              String.concatWith ", "
                (map format_scope_assignment
