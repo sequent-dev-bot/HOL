@@ -6247,6 +6247,34 @@ in
             sound_and_solved (under simps (fn () => refute config goal)))
           [unreplayed, replayed]
       end)
+  (* An induction theorem states its hypotheses with record updates and
+     FUPDATE, applied or passed bare, which the clauses hold as the
+     record's constructor and selectors and the tool's replacement
+     constant. *)
+  local
+    val _ = Datatype.Datatype `zz_rc_r = <| rc_n : num; rc_b : bool |>`
+    val _ = tDefine "zz_rc_u"
+      `zz_rc_u (r : zz_rc_r) =
+         if r.rc_n = 0 then 0n else zz_rc_u (r with rc_n := r.rc_n - 1)`
+      (WF_REL_TAC `measure (\r. r.rc_n)` >> simp [])
+    val _ = tDefine "zz_rc_p"
+      `zz_rc_p (m : num |-> num) (n : num) =
+         if n = 0 then 0n else zz_rc_p (m |+ (n, n)) (n - 1)`
+      (WF_REL_TAC `measure SND` >> simp [])
+    val _ = tDefine "zz_rc_q"
+      `zz_rc_q (m : num |-> num) (n : num) =
+         if n = 0 then 0n else zz_rc_q (FOLDL FUPDATE m [(n, n)]) (n - 1)`
+      (WF_REL_TAC `measure SND` >> simp [])
+  in
+    (* Each definition returns 0, so [= 1] is false and [= 0] true. *)
+    val _ = mf_test
+      "record updates and FUPDATE in a call are read as the clauses hold them"
+      (fn () =>
+        List.all (fn goal =>
+            told_apart (#1 (dest_const (#1 (strip_comb goal))), [],
+                        mk_eq (goal, ``1n``), mk_eq (goal, ``0n``)))
+          [``zz_rc_u r``, ``zz_rc_p m 3``, ``zz_rc_q m 3``])
+  end
   val _ = mf_test "false goals over well-founded recursion stay Genuine"
     (fn () =>
       List.all (fn goal => cex_where is_genuine (refuted [] goal))

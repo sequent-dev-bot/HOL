@@ -186,22 +186,33 @@ Verdicts and trust
   guards and argument mention no member and whose guards are conditions
   of the clause or branch guards enclosing the call.
   Before a call is compared with a hypothesis of a step, the hypothesis's
-  argument `a` under σ may be replaced by a term a', and each of its
-  guards under σ and the ȳ instance by a term g', when a hypothesis-free
-  kernel theorem that passes the induction theorem's check (proved by the
-  kernel alone) proves the original equal to the replacement and the
-  replacement has no free variable the original lacks. The call is then
-  compared with a' and the clause's guards with g'; the conditions that
-  the instantiated guards and argument mention no component member hold of
-  the original and of the replacement. The tool uses this for one purpose:
-  an application of `pair_CASE` in a hypothesis is put in the form the
+  argument `a` under σ may be replaced by a term a', and each of its guards
+  under σ and the ȳ instance by a term g', when a hypothesis-free kernel
+  theorem that passes the induction theorem's check (proved by the kernel
+  alone) proves the original equal to the replacement and the replacement
+  has no free variable the original lacks. The call is then compared with a'
+  and the clause's guards with g'; the conditions that the instantiated
+  guards and argument mention no component member hold of the original and
+  of the replacement. The tool uses this for three purposes. First, an
+  application in a hypothesis of a case constant that the clauses hold
+  compiled and the theorem does not, `pair_CASE`, is put in the form the
   clauses have it in, `f x y` for `pair_CASE (x,y) f` and
-  `f (FST s) (SND s)` otherwise, beta-reduced. Nothing in the clauses is
-  replaced. Why this is evidence: the step instance with the replacements
-  is equivalent in HOL to the original instance, whatever the variables'
-  values, so every instance of every step still holds for P read as
-  before, and the rest of the argument is unchanged.
-  Three additions to what the induction evidence reads in a clause. (a) A
+  `f (FST s) (SND s)` otherwise, beta-reduced. Second, after (d)'s
+  replacement, a record's field accessor or field update function applied to
+  the record's constructor is reduced by the theorem that defines it on the
+  constructor, `acc_i (C x_1 .. x_n) = x_i` or
+  `upd_i f (C x_1 .. x_n) = C x_1 .. (f x_i) .. x_n`, instantiated; where
+  the update's function is an abstraction, its application to the field is
+  then beta-reduced once, as the clauses hold it, and nothing else is
+  reduced. Third, a constant that the clauses hold as the tool's replacement
+  constant is put as the replacement, where a theorem stored in the tool's
+  theory proves the constant equal to the replacement: `FEMPTY`, `FUPDATE`
+  and `FDOM`. Nothing in the clauses is replaced. Why this is evidence: the
+  step instance with the replacements is equivalent in HOL to the original
+  instance, whatever the variables' values, so every instance of every step
+  still holds for P read as before, and the rest of the argument is
+  unchanged.
+  Four additions to what the induction evidence reads in a clause. (a) A
   member occurrence in `t` of a subterm `g ==> t` of a condition or right
   side is under the branch guards that are the conjuncts of g, as an
   occurrence in the first branch of an `if` is under its test. (b) Where
@@ -231,6 +242,21 @@ Verdicts and trust
   from hold. (c) `t = t` holds. The rest of the argument is unchanged:
   every call the classical value depends on is at an instance of a
   hypothesis of that step whose guards hold.
+  (d) Where the equation `e = C s_1 .. s_n` counts among a call's guards by
+  (b), an occurrence of `e` in the hypothesis's argument or in one of its
+  guards, under σ and the ȳ instance, none of whose variables is bound
+  around it, may be replaced by `C s_1 .. s_n`. This comes before the
+  kernel-equal replacement: the call is compared with the result of both,
+  and the clause's guards with the guards' results. The two may be repeated
+  in turn: (d) applies again to the result, with an `e` the reduction
+  produced. The tool uses this for one purpose: `e` as the record argument
+  of a field accessor or field update function of a record type whose
+  constructor is C. Why this is evidence: by (b) the equation holds wherever
+  the guards it is read from hold, and those are the call's guards. So
+  wherever the right side's classical value depends on the call, the
+  replaced argument and the replaced guards have the values of the original
+  ones: the call is at an instance of the hypothesis as the theorem states
+  it, and that instance's guards hold.
   The tool reads `SUC`'s tester as `~(0 = e)` or `~(e = 0)` (the negated
   tester of `0`), with selector `e - 1`; `num`'s empty constructor list
   never counts as every other tester negated. A one-constructor datatype
@@ -238,7 +264,7 @@ Verdicts and trust
   An implication is read by `is_imp_only`, so a negation is not one. The
   unfixed variables of ȳ get one instance meeting all that hypothesis's
   guards together, found syntactically, with no prover and no rewriting
-  beyond the pair form above.
+  beyond the forms above.
   Induction evidence on rewritten clauses: "A component that none of the three
   rules before it gives evidence (no self-call, structural descent, a
   registered induction theorem) is tried once more under the induction

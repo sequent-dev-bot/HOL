@@ -377,6 +377,9 @@ struct
     end
 
   local
+    val replacement_constants =
+      [refuteTheory.FEMPTY_fempty', refuteTheory.FUPDATE_eq_fupdate',
+       refuteTheory.FDOM_eq_fdom']
     fun pair_case_conv term =
       let val {pairtm, ...} = pairSyntax.dest_pair_case term
       in
@@ -385,20 +388,20 @@ struct
          TRY_CONV (RATOR_CONV BETA_CONV THENC TRY_CONV BETA_CONV)) term
       end
   in
-    (* [term] with its pair cases in the clauses' compiled form, by a
-       kernel theorem. *)
+    (* [term] with its pair cases in the clauses' compiled form and
+       [FEMPTY], [FUPDATE] and [FDOM] as the clauses' replacement
+       constants, by a kernel theorem. *)
     fun in_clause_form term =
-      if not (can (find_term pairSyntax.is_pair_case) term) then term
-      else
-        let
-          val theorem = QCONV (REDEPTH_CONV pair_case_conv) term
-          val replacement = rhs (concl theorem)
-        in
-          if Refute_Util.trusted theorem andalso
-             List.all (fn variable => free_in variable term)
-               (free_vars replacement)
-          then replacement else raise Unusable
-        end
+      let
+        val theorem = QCONV (REDEPTH_CONV pair_case_conv THENC
+          PURE_REWRITE_CONV replacement_constants) term
+        val replacement = rhs (concl theorem)
+      in
+        if Refute_Util.trusted theorem andalso
+           List.all (fn variable => free_in variable term)
+             (free_vars replacement)
+        then replacement else raise Unusable
+      end
   end
 
   (* The equations [e = C s] that [guards] hold through the tool's testers
@@ -433,6 +436,84 @@ struct
         end
     end
     handle HOL_ERR _ => []
+
+  (* Inside out, a record's field accessor or update function at a term
+     [e] of a type with one constructor, where [e] mentions nothing
+     [excluded] and no variable a binder around it binds, read at [e]'s
+     equation [e = C s] and reduced by the type's own accessor or update
+     theorem, an abstraction's application to the field then
+     beta-reduced once. *)
+  fun opened_records context excluded =
+    let
+      fun field_function term =
+        let
+          val (operator, record) = dest_comb term
+          val fields = case Refute_TypeBase.fetch (type_of record) of
+                           SOME info => map #2 (TypeBasePure.fields_of info)
+                         | NONE => []
+          fun among select candidate =
+            List.exists (same_const candidate o select) fields
+        in
+          if among #accessor operator then SOME (operator, NONE, record)
+          else if is_comb operator andalso among #fupd (rator operator) then
+            SOME (operator, SOME (rand operator), record)
+          else NONE
+        end
+      fun opened around (operator, update, record) =
+        let
+          val info = case Refute_TypeBase.fetch (type_of record) of
+                         SOME info => info
+                       | NONE => raise Unusable
+          val _ = case MFH.constructors_for context (type_of record) of
+                      [_] => ()
+                    | _ => raise Unusable
+          val _ = if excluded record orelse
+                     List.exists (fn variable => free_in variable record)
+                       around
+                  then raise Unusable else ()
+          val constructed = case read_equations context [] record of
+                                [equation] => rhs equation
+                              | _ => raise Unusable
+          val theorems = List.filter Refute_Util.trusted
+            (TypeBasePure.accessors_of info @ TypeBasePure.updates_of info)
+          val reduced = rhs (concl
+            (FIRST_CONV (map REWR_CONV theorems)
+               (mk_comb (operator, constructed))))
+        in
+          case update of
+              SOME function =>
+                if is_abs function then
+                  let
+                    val (_, fields) = strip_comb constructed
+                    val (_, updated) = strip_comb reduced
+                    val index = Lib.index (not o uncurry aconv)
+                      (ListPair.zip (fields, updated))
+                  in
+                    rhs (concl (funpow (length updated - 1 - index) RATOR_CONV
+                      (RAND_CONV BETA_CONV) reduced))
+                  end
+                else reduced
+            | NONE => reduced
+        end
+      fun walk around term =
+        if is_abs term then
+          let val (variable, body) = dest_abs term
+          in mk_abs (variable, walk (variable :: around) body) end
+        else if is_comb term then
+          let
+            val term = mk_comb (walk around (rator term),
+                                walk around (rand term))
+          in
+            case field_function term of
+                SOME parts =>
+                  (opened around parts handle HOL_ERR _ => term
+                                            | Unusable => term)
+              | NONE => term
+          end
+        else term
+    in
+      walk []
+    end
 
   (* [theta] extended over [bindable] so that [left] and [right] become
      the same term, with no residue [excluded]. *)
@@ -524,6 +605,13 @@ struct
               then () else raise Unusable
       fun is_member term = mem term member_terms
       fun mentions_member term = can (find_term is_member) term
+      fun in_form term =
+        let
+          val next =
+            in_clause_form (opened_records context mentions_member term)
+        in
+          if aconv next term then term else in_form next
+        end
       fun mentions_predicate term =
         List.exists (fn predicate => free_in predicate term) predicates
       fun predicate_application term =
@@ -609,7 +697,7 @@ struct
                       let
                         val originals = map (subst sigma) hyp_arguments
                         val pattern =
-                          list_mk_comb (hyp_head, map in_clause_form originals)
+                          list_mk_comb (hyp_head, map in_form originals)
                         val (call_subst, call_types) = match_terml []
                           (HOLset.addList (empty_varset,
                              List.filter (fn variable =>
@@ -628,7 +716,7 @@ struct
                            holds as [t = t], as one of [allowed] or as an
                            equation they hold by a tester. *)
                         fun options theta guard =
-                          let val guard = in_clause_form (subst theta guard)
+                          let val guard = in_form (subst theta guard)
                           in
                             (if is_eq guard then
                                (lhs guard, rhs guard) ::

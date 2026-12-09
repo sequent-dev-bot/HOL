@@ -966,6 +966,18 @@ Proof
   rw [IN_DEF]
 QED
 
+Theorem FUPDATE_eq_fupdate':
+  FUPDATE = fupdate'
+Proof
+  simp [FUN_EQ_THM, FUPDATE_fupdate']
+QED
+
+Theorem FDOM_eq_fdom':
+  FDOM = fdom'
+Proof
+  simp [FUN_EQ_THM, FDOM_fdom']
+QED
+
 Theorem fapply'_guard:
   fapply' fm k = if k IN FDOM fm then FAPPLY fm k else unknown
 Proof
