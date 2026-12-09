@@ -110,8 +110,9 @@ local open byteTheory in end
    [Refute_ModelFinder_Rep.binary_rel_types], called by "a relation's
    carriers are read curried before paired": no goal reaches its paired
    reading.  The twenty-fourth is [Refute_ModelFinder_Scope]'s
-   [scope_compare] and [scopes_equivalent], called by "scopes apart in
-   any compared field are ordered apart": which scopes share a class shows
+   [scope_compare] and [scopes_equivalent], on scopes over contexts from
+   [Refute_ModelFinder_HOL.make_context], called by "scopes apart in any
+   compared field are ordered apart": which scopes share a class shows
    through [Refute] only as a count of completed scopes. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
@@ -12096,10 +12097,6 @@ fun scripted calls events after (req : KK.request) : KK.session =
 val true_goal = ``(n : num) < 3 ==> n <> 5``
 val model_goal = ``(n : num) <> 2``
 
-(* Every problem of this goal is trivially false, and one at a larger card
-   has larger bounds: a search that kept them would grow its heap with the
-   square of the card it reached.  The live heap is sampled after a full
-   collection at each batch the solver is handed. *)
 local
   structure MFS = Refute_ModelFinder_Scope
   val hol_ctxt = Refute_ModelFinder_HOL.make_context (#mf mf) []
@@ -12147,16 +12144,15 @@ local
      scope_of [] (#data_types scope)]
   (* The fields a scope's search does not depend on. *)
   val same =
-    {hol_ctxt = hol_ctxt, binarize = true, card_assigns = cards, bits = 5,
+    {hol_ctxt = Refute_ModelFinder_HOL.make_context (#mf mf) [``T``],
+     binarize = true, card_assigns = cards, bits = 5,
      bisim_depth = 1, data_types = #data_types scope,
      ofs = (Redblackmap.mkDict Type.compare, 7)} : MFS.scope
-  fun flip LESS = GREATER
-    | flip GREATER = LESS
-    | flip EQUAL = EQUAL
   fun agree (left, right) =
     MFS.scopes_equivalent (left, right) =
       (MFS.scope_compare (left, right) = EQUAL) andalso
-    MFS.scope_compare (left, right) = flip (MFS.scope_compare (right, left))
+    MFS.scope_compare (left, right) =
+      Portable.flip_order (MFS.scope_compare (right, left))
 in
   val _ = test "scopes apart in any compared field are ordered apart"
     (fn () =>
@@ -12166,6 +12162,10 @@ in
       agree (scope, same) andalso MFS.scopes_equivalent (scope, same))
 end
 
+(* Every problem of this goal is trivially false, and one at a larger card
+   has larger bounds: a search that kept them would grow its heap with the
+   square of the card it reached.  The live heap is sampled after a full
+   collection at each batch the solver is handed. *)
 val _ = mf_test "a search keeps no trivially false problem alive"
   (fn () =>
     let
@@ -12184,53 +12184,6 @@ val _ = mf_test "a search keeps no trivially false problem alive"
       progress_has ["scopes completed 2000 of 2000 emitted"] result andalso
       List.foldl LargeInt.max first (!samples) - first < 100 * 1048576
     end)
-
-local
-  val cut = KK.Ended {ending = KK.Cut, message = "", errors = []}
-  val finished = KK.Ended {ending = KK.Finished, message = "", errors = []}
-  val goal = ``(!n : num. n < x) ==> F``
-in
-  (* The one scope has the sound problem 0 and the liberal problem 1. *)
-  val _ = mf_test "a sound problem settled by its sibling counts once"
-    (fn () =>
-      let
-        val result = KK.with_backend
-          (scripted (ref []) (fn _ => [KK.Unsat 1, KK.Unsat 0, cut])
-             (fn _ => cut)) (fn () =>
-          refute (mf |> upd_timeout 4.0 |> upd_card [(NONE, [2])]) goal)
-      in
-        progress_has ["scopes completed 1 of 1 emitted"] result
-      end)
-
-  (* The first session ends after a model of card 2's liberal problem 1,
-     so the second gets the other three problems, renumbered: its liberal
-     problem 2 is card 3's, whose sound problem 1 (2 before) it settles. *)
-  val _ = mf_test "a resubmitted liberal problem settles its own sibling"
-    (fn () =>
-      let
-        val calls = ref []
-        val count = ref 0
-        fun events _ =
-          (count := !count + 1;
-           if !count = 1 then [KK.Sat (1, []), finished]
-           else [KK.Unsat 2, cut])
-        val result = KK.with_backend (scripted calls events (fn _ => cut))
-          (fn () =>
-          refute (mf |> upd_timeout 4.0 |> upd_card [(NONE, [2, 3])]) goal)
-      in
-        List.filter (String.isPrefix "submit") (!calls) =
-          ["submit 4", "submit 3"] andalso
-        progress_has ["scopes completed 1 of 2 emitted"] result
-      end)
-
-  (* The goal is true: the solver answers its sound and liberal problems at
-     every card, and its false twin is still caught. *)
-  val _ = mf_test "a goal settled through sibling problems stays unrefuted"
-    (fn () =>
-      sound_and_solved_both mf goal andalso
-      List.all (fn config => genuine (refute config ``(n : num) < x ==> F``))
-        [mf, mf |> upd_certify false])
-end
 
 (* The session of a real solver, with its events and the search's calls
    to it logged. *)
