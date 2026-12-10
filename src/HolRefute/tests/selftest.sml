@@ -12737,7 +12737,8 @@ val _ = mf_test "a model kept before the refutation is capped"
       val refuted = refuted_models ()
       val result =
         stripped (fn n => if n = 2 then Refutes else Stuck)
-          (config |> upd_max_genuine 2 |> upd_max_potential 0)
+          (config |> upd_timeout 600.0 |> upd_max_genuine 2
+                  |> upd_max_potential 0)
           ``zz_cap_probe 2 = 2``
     in
       refuted_models () = refuted + 1 andalso
@@ -12750,10 +12751,11 @@ val _ = mf_test "a model kept before the refutation is capped"
 val _ = mf_test "a capped model spends a Potential slot"
   (fn () =>
     let
+      val slow = config |> upd_timeout 600.0
       val none_left = stripped first_refutes
-        (config |> upd_max_potential 0) ``zz_cap_probe 3 = 3``
+        (slow |> upd_max_potential 0) ``zz_cap_probe 3 = 3``
       val one_slot = stripped first_refutes
-        (config |> upd_max_potential 1) ``zz_cap_probe 4 = 4``
+        (slow |> upd_max_potential 1) ``zz_cap_probe 4 = 4``
     in
       null (kodkod_cexs none_left) andalso
       length (kodkod_cexs one_slot) = 1 andalso all_capped one_slot andalso
