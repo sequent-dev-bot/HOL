@@ -85,17 +85,31 @@ val _ =
          | _ => false)
   else if mode = "stream" then
     (* The first problem's result arrives while the solver still runs, and
-       cancelling stops the solver. *)
+       cancelling stops the solver.  A solver that obeys TERM is not held
+       for the old fixed second of grace: the fastest of three cancels,
+       so that load slows one only, ends within half of it. *)
     let
-      val session = session_for 60 256 [problem, problem]
-      val first = #next session ()
-      val running = alive ()
-      val _ = #cancel session ()
-      val leftover = #close session ()
+      fun cancel_one () =
+        let
+          val session = session_for 60 256 [problem, problem]
+          val first = #next session ()
+          val running = alive ()
+          val start = Time.now ()
+          val _ = #cancel session ()
+          val took = Time.toReal (Time.now () - start)
+          val leftover = #close session ()
+        in
+          check "a finished problem is delivered while the solver still runs"
+            (first = Unsat 0 andalso running);
+          check "cancel stops the solver"
+            (not (alive ()) andalso leftover = 0);
+          print ("cancel took " ^ Real.toString took ^ " s\n");
+          took
+        end
+      val timings = List.tabulate (3, fn _ => cancel_one ())
     in
-      check "a finished problem is delivered while the solver still runs"
-        (first = Unsat 0 andalso running);
-      check "cancel stops the solver" (not (alive ()) andalso leftover = 0)
+      check "cancel ends without waiting out the grace"
+        (List.exists (fn elapsed => elapsed < 0.5) timings)
     end
   else if mode = "stubborn" then
     let

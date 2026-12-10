@@ -1399,25 +1399,38 @@ structure Refute_Forl :> Refute_Forl = struct
         val setsid = valOf (setsid_executable ())
         val sleep = valOf (sleep_executable ())
         val supervised =
-          (* The watchdog also bounds the supervisor's trap.  In particular,
-             a stopped child can otherwise leave its [wait] (and hence the
-             masked ML-side reap) blocked forever. *)
-          "timer=" ^ shell_quote sleep ^ "; terminate() { " ^
-          "trap '' TERM INT; " ^
-          "kill -TERM -$child 2>/dev/null; " ^
-          "(\"$timer\" 1; kill -KILL -$child 2>/dev/null; " ^
-          "kill -KILL $$ 2>/dev/null) & watchdog=$!; " ^
-          "wait \"$child\"; kill \"$watchdog\" 2>/dev/null; " ^
-          "wait \"$watchdog\" 2>/dev/null; exit 130; }; " ^
+          (* [stop] sends the group TERM once it exists, then polls every
+             50 ms while the group, or before the group is seen the unreaped
+             launcher, is there, and after 20 polls (1 s) KILLs both: a
+             stopped or TERM-ignoring group cannot hold the supervisor
+             longer.  A fractional [sleep] is GNU's or BSD's; with one that
+             refuses it, the 20 polls pass at once and end in the KILL.  The
+             group is probed again after the launcher: once the launcher is
+             gone, its group exists or never will.  Each signal follows,
+             with only shell builtins between, a [kill -0] that found the
+             group or the launcher before it was reaped, and either keeps
+             the ID from reuse.  A signal can reach another process only if
+             the PID counter wraps in that gap, or, when the launcher exits
+             before making its group, within the one poll after a shell
+             reaps it. *)
+          "timer=" ^ shell_quote sleep ^ "; " ^
+          "group() { kill -0 -$child 2>/dev/null && launcher=; }; " ^
+          "stop() { launcher=$1; polls=0; termed=; while group || " ^
+          "{ [ -n \"$launcher\" ] && kill -0 $launcher 2>/dev/null; } || " ^
+          "group; do if [ $polls -ge 20 ]; then " ^
+          "[ -z \"$launcher\" ] || kill -KILL $launcher 2>/dev/null; " ^
+          "kill -KILL -$child 2>/dev/null; return 0; fi; " ^
+          "[ -n \"$termed\" ] || " ^
+          "{ kill -TERM -$child 2>/dev/null && termed=1; }; " ^
+          "\"$timer\" 0.05; polls=$((polls + 1)); done; }; " ^
+          "terminate() { trap '' TERM INT; stop $child; exit 130; }; " ^
           "cancelled=; trap 'cancelled=1' TERM INT; " ^
           shell_quote setsid ^ " /bin/sh -c " ^ shell_quote command ^
           " & child=$!; trap 'terminate' TERM INT; " ^
           "if [ -n \"$cancelled\" ]; then terminate; fi; " ^
           "wait \"$child\"; status=$?; " ^
           "printf '%s\\n' \"$status\" > " ^ shell_quote code_path ^ "; " ^
-          "if kill -TERM -$child 2>/dev/null; then " ^
-          "(\"$timer\" 1; kill -KILL -$child 2>/dev/null) & reaper=$!; " ^
-          "wait \"$reaper\" 2>/dev/null; fi; exit \"$status\""
+          "trap '' TERM INT; stop; exit \"$status\""
       in
         Unix.execute ("/bin/sh", ["-c", supervised])
       end) ()
