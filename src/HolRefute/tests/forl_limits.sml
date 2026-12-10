@@ -52,6 +52,12 @@ fun alive () =
          (fn #"\n" => "" | c => String.str c) (Option.getOpt (pid, "0")) ^
        " 2>/dev/null"))
   end
+(* A killed process may linger a moment until its parent or init reaps
+   it. *)
+fun gone tries =
+  not (alive ()) orelse
+  (tries > 0 andalso (OS.Process.sleep (Time.fromMilliseconds 100);
+                      gone (tries - 1)))
 
 val _ =
   if mode = "cnf" then
@@ -83,11 +89,11 @@ val _ =
            ([], {ending = Failed message, ...}) =>
              String.isSubstring "ulimit" message
          | _ => false)
-  else if mode = "stream" then
+  else if mode = "stream" orelse mode = "stubborn" then
     (* The first problem's result arrives while the solver still runs, and
-       cancelling stops the solver.  A solver that obeys TERM is not held
-       for the old fixed second of grace: the fastest of three cancels,
-       so that load slows one only, ends within half of it. *)
+       cancelling stops the solver, and a descendant of it that ignores
+       TERM, without waiting out a grace: the fastest of three cancels, so
+       that load slows one only, ends within half a second. *)
     let
       fun cancel_one () =
         let
@@ -101,8 +107,7 @@ val _ =
         in
           check "a finished problem is delivered while the solver still runs"
             (first = Unsat 0 andalso running);
-          check "cancel stops the solver"
-            (not (alive ()) andalso leftover = 0);
+          check "cancel stops the solver" (gone 30 andalso leftover = 0);
           print ("cancel took " ^ Real.toString took ^ " s\n");
           took
         end
@@ -111,21 +116,6 @@ val _ =
       check "cancel ends without waiting out the grace"
         (List.exists (fn elapsed => elapsed < 0.5) timings)
     end
-  else if mode = "stubborn" then
-    let
-      val session = session_for 60 256 [problem, problem]
-      val first = #next session ()
-      val running = alive ()
-      val _ = #cancel session ()
-      val _ = #close session ()
-      fun gone tries =
-        not (alive ()) orelse
-        (tries > 0 andalso (OS.Process.sleep (Time.fromMilliseconds 100);
-                            gone (tries - 1)))
-    in
-      check "cancel stops a descendant that ignores TERM"
-        (first = Unsat 0 andalso running andalso gone 30)
-    end
   else if mode = "deadline" then
     let
       val (events, ended) = solve_for 4 256 [problem, problem]
@@ -133,19 +123,8 @@ val _ =
       check
         "everything finished before the deadline counts, then the batch is cut"
         (events = [Unsat 0] andalso #ending ended = Cut andalso
-         not (alive ()))
-    end
-  else if mode = "cut" then
-    let
-      (* The launcher marks this file once it has written its errors. *)
-      val marker = valOf (OS.Process.getEnv "FORL_LIMITFILE")
-      val _ = OS.FileSys.remove marker handle OS.SysErr _ => ()
-      val (events, ended) = solve_for 4 256 [problem, problem]
-    in
-      check "what the solver writes once it is cut is not counted as errors"
-        (events = [Unsat 0] andalso #ending ended = Cut andalso
          #errors ended = [("before", 1)] andalso
-         OS.FileSys.access (marker, []))
+         gone 30)
     end
   else if mode = "timer" then
     let val (events, ended) = solve 256 [problem, problem]

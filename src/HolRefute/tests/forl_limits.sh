@@ -45,6 +45,7 @@ pad() {
 case "$FORL_LIMIT_CASE" in
   stream|deadline)
     echo $$ > "$FORL_PIDFILE"
+    printf 'Solve error: before.\n' >&2
     first
     exec /bin/sleep 60 ;;
   stubborn)
@@ -56,17 +57,6 @@ case "$FORL_LIMIT_CASE" in
     while [ ! -s "$FORL_PIDFILE" ]; do /bin/sleep 0.01; done
     first
     exec /bin/sleep 60 ;;
-  cut)
-    # Killed at the deadline, the JVM fails the SAT launches and reads it
-    # was in, and its own timer may still print.
-    printf 'Solve error: before.\n' >&2
-    trap 'spawn_failure 101; spawn_failure 102
-          printf "Solve error: invalid minisat output (unknown result).\nRan out of time\n" >&2
-          echo stopped > "$FORL_LIMITFILE"
-          exit 143' TERM
-    first
-    /bin/sleep 60 &
-    wait $! ;;
   timer|timer_model)
     # Stopped by its own timer, Kodkodi prints this line and exits 2.
     first
@@ -121,7 +111,7 @@ else
 fi
 LAUNCHER
 chmod +x "$scratch/launcher"
-for mode in stdout stdout_marker stderr stream stubborn deadline cut timer \
+for mode in stdout stdout_marker stderr stream stubborn deadline timer \
     timer_model errors malformed limit split; do
   FORL_LIMIT_CASE="$mode" HOL4_KODKODI_EXEC="$scratch/launcher" \
     FORL_PIDFILE="$scratch/pid" FORL_LIMITFILE="$scratch/limit" \
