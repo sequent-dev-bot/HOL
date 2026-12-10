@@ -18,22 +18,37 @@ struct
 
   fun is_true term = Term.aconv term boolSyntax.T
   fun is_false term = Term.aconv term boolSyntax.F
-  fun value_term term =
-    is_true term orelse is_false term orelse
-    numSyntax.is_numeral term orelse intSyntax.is_int_literal term orelse
-    stringSyntax.is_char_literal term orelse
-    stringSyntax.is_string_literal term orelse
-    (listSyntax.is_list term andalso
-     List.all value_term (#1 (listSyntax.dest_list term)))
+  fun new_table () =
+    SmtPointerTable.new
+      {hint = SmtReplayImport.pointer_code 16, initial = 31, plateau = 4093}
+  fun value_term values =
+    let
+      fun is_value term =
+        is_true term orelse is_false term orelse
+        numSyntax.is_numeral term orelse intSyntax.is_int_literal term orelse
+        stringSyntax.is_char_literal term orelse
+        (case Lib.total listSyntax.dest_cons term of
+           SOME cons =>
+             SmtPointerTable.memo values term (fn () => cons_value cons)
+         | NONE => listSyntax.is_nil term)
+      (* Walk the spine without memoizing suffixes that share a hint. *)
+      and cons_value (head, tail) =
+        is_value head andalso
+        (case Lib.total listSyntax.dest_cons tail of
+           SOME cons => cons_value cons
+         | NONE => listSyntax.is_nil tail)
+    in
+      is_value
+    end
 
   (* a variable, constant or value 0 (values stay whole in an abstraction),
      an application 1 + its deepest operand *)
-  fun depth term =
-    if value_term term then 0
+  fun depth is_value term =
+    if is_value term then 0
     else if Term.is_comb term then
       1 + List.foldl Int.max 0
-        (List.map depth (#2 (boolSyntax.strip_comb term)))
-    else if Term.is_abs term then 1 + depth (Term.body term)
+        (List.map (depth is_value) (#2 (boolSyntax.strip_comb term)))
+    else if Term.is_abs term then 1 + depth is_value (Term.body term)
     else 0
 
   fun head_name term =
@@ -73,11 +88,11 @@ struct
       | NONE => let val rules = build () in cache := SOME rules; rules end
     end
 
-  fun record (term, table) =
+  fun record is_value (term, table) =
     case head_name term of
       NONE => table
     | SOME name => Redblackmap.insert (table, name,
-        Int.max (depth term,
+        Int.max (depth is_value term,
           Option.getOpt (Redblackmap.peek (table, name), 0)))
   fun sides theorem =
     List.map left_side (Drule.CONJUNCTS (Drule.SPEC_ALL theorem))
@@ -87,7 +102,7 @@ struct
     {simpset = simpset, table = ref NONE}
   fun rules simpset = delayed (fn () => new simpset)
 
-  fun base_table ({simpset, table} : built) =
+  fun base_table is_value ({simpset, table} : built) =
     case !table of
       SOME table => table
     | NONE =>
@@ -100,7 +115,7 @@ struct
               val lefts = List.concat (List.map (sides o #2) rewrs) @
                 List.concat (List.map (fn (a, c) => sides a @ sides c)
                   ac) @ keys
-            in List.foldl record table lefts end
+            in List.foldl (record is_value) table lefts end
           val result = List.foldl fragment empty (simpLib.ssfrags_of simpset)
         in table := SOME result; result end
 
@@ -109,16 +124,16 @@ struct
   val imp_cong = Library.specialised_law boolTheory.IMP_CONG
   val imp_clauses = Library.specialised_law boolTheory.IMP_CLAUSES
   (* an operation over values, evaluated to a value *)
-  fun evaluate term =
+  fun evaluate is_value term =
     let
       val (head, operands) = boolSyntax.strip_comb term
       val _ = if Term.is_const head andalso not (null operands) andalso
-          List.all value_term operands andalso
+          List.all is_value operands andalso
           not (Lib.can Type.dom_rng (Term.type_of term))
         then () else raise Conv.UNCHANGED
       val theorem = computeLib.EVAL_CONV term
     in
-      if value_term (boolSyntax.rhs (Thm.concl theorem)) then theorem
+      if is_value (boolSyntax.rhs (Thm.concl theorem)) then theorem
       else raise Conv.UNCHANGED
     end
   fun is_spine term =
@@ -130,9 +145,6 @@ struct
       let val (a, b) = listSyntax.dest_append term in [a, b] end
     else if listSyntax.is_cons term then [#2 (listSyntax.dest_cons term)]
     else [#2 (listSyntax.dest_snoc term)]
-  fun new_table () =
-    SmtPointerTable.new
-      {hint = SmtReplayImport.pointer_code 16, initial = 31, plateau = 4093}
   fun children term =
     if Term.is_comb term then
       let val (operator, operand) = Term.dest_comb term
@@ -143,7 +155,8 @@ struct
     let
       val rules = built rules
       val simpset = #simpset rules
-      val reaches = base_table rules
+      val is_value = value_term (new_table ())
+      val reaches = base_table is_value rules
       val table = new_table ()
       (* One representative per node structure over the same operands: an
          application's is found from its operator's representative and
@@ -151,8 +164,7 @@ struct
          one representative differ only along their operator spines, and
          the kernel compares them in a step per spine node.  The nodes a
          rule builds over the operands met before are then shared with the
-         equal nodes met before.  A value is its own (values are not
-         memoised). *)
+         equal nodes met before.  A value is its own representative. *)
       val applications = SmtPointerTable.new
         {hint = fn (operator, operand) =>
            Word.+ (SmtReplayImport.pointer_code 16 operator,
@@ -163,7 +175,7 @@ struct
       val atoms = ref (Redblackmap.mkDict Term.compare)
       fun representative term =
         if Term.is_comb term then
-          if value_term term then term
+          if is_value term then term
           else
             let val (operator, operand) = Term.dest_comb term in
               SmtPointerTable.memo_with same_application applications
@@ -251,7 +263,7 @@ struct
                 end
       fun right theorem = boolSyntax.rhs (Thm.concl theorem)
       fun memo term compute =
-        if value_term term then NONE else
+        if is_value term then NONE else
         let val stored = entries term in
           case valid stored of
             SOME (guards, result) =>
@@ -272,7 +284,7 @@ struct
                 store stored guards result;
                 (* a normal form is its own normal form there *)
                 Option.app (fn theorem =>
-                  if value_term (right theorem) then ()
+                  if is_value (right theorem) then ()
                   else store (entries (right theorem)) guards NONE) result;
                 reads := #1 outer;
                 computation := #2 outer;
@@ -381,7 +393,7 @@ struct
           val visits = new_table ()
           fun atomic operand =
             Term.is_var operand orelse Term.is_const operand orelse
-            value_term operand orelse Term.is_abs operand
+            is_value operand orelse Term.is_abs operand
           fun below spine level operand x =
             if spine andalso is_spine operand andalso
                List.exists (fn y => Portable.pointer_eq (x, y))
@@ -576,7 +588,7 @@ struct
           {skeleton = skeleton, conv = conv, other = other,
            memo = outermost_first} term
       and conv term =
-        evaluate term handle Conv.UNCHANGED =>
+        evaluate is_value term handle Conv.UNCHANGED =>
           continued term (rules_step true term)
       and rewrite operands_ready term =
         Option.map (continued term)

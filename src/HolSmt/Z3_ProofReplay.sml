@@ -7836,7 +7836,7 @@ local
        but not the redexes.  After the datatype admission check on the target,
        normalize each side with srw_ss and the datatype rung's rewrites in
        the checked rewrite traversal, which admits every redex, condition
-       and result, and replay the normalized equality through the ladder.
+       and result, and use the normalized equality to prove the rewrite.
        Only a target with a datatype redex is normalized: on any other,
        simp's general normalization would send a target the datatype
        rewrites cannot touch back through the whole ladder. *)
@@ -7855,32 +7855,37 @@ local
                         boolSyntax.rhs (Thm.concl r_thm))
         val _ = not (Term.aconv l l' andalso Term.aconv r r') orelse
           raise ERR "z3_rewrite" "datatype rewrites leave the target unchanged"
+        fun transport (state', normalized) =
+          let
+            val thm = Thm.TRANS l_thm (Thm.TRANS normalized (Thm.SYM r_thm))
+            val thm = Thm.EQ_MP (Thm.ALPHA (Thm.concl thm) t) thm
+          in
+            (state_cache_thm state' thm, thm)
+          end
         (* When only one side had a redex, the other side still has Z3's
            own skeleton, which the normalization of the reduced side need
-           not reproduce: try congruence on the original target first. *)
-        val skeleton_first =
-          if Term.aconv l' r' orelse
-             not (Term.aconv l l' orelse Term.aconv r r') orelse
-             !pre_bblast_skeleton_attempted
-          then NONE
+           not reproduce: try congruence on the original target before
+           replaying the normalized equality through the full ladder. *)
+        fun original_skeleton () =
+          if !pre_bblast_skeleton_attempted orelse
+             not (Term.aconv l l' orelse Term.aconv r r') then NONE
           else
             (pre_bblast_skeleton_attempted := true;
              SOME (rewrite_profile "boolean/binder-skeleton"
                "rewrite(21a)(skeleton-first)" skeleton_congruence ()))
             handle Feedback.HOL_ERR _ => NONE
       in
-        case skeleton_first of
-          SOME result => result
-        | NONE =>
-          let
-            val (state', normalized) =
-              if Term.aconv l' r' then (state, Thm.REFL l')
-              else z3_rewrite (state, boolSyntax.mk_eq (l', r'))
-            val thm =
-              Thm.TRANS l_thm (Thm.TRANS normalized (Thm.SYM r_thm))
-            val thm = Thm.EQ_MP (Thm.ALPHA (Thm.concl thm) t) thm
+        if Term.aconv l' r' then transport (state, Thm.REFL l')
+        else
+          let val target = boolSyntax.mk_eq (l', r')
           in
-            (state_cache_thm state' thm, thm)
+            case (SOME (z3_commutativity (state, target))
+                  handle Feedback.HOL_ERR _ => NONE) of
+              SOME result => transport result
+            | NONE =>
+                case original_skeleton () of
+                  SOME result => result
+                | NONE => transport (z3_rewrite (state, target))
           end
       end) ()
     handle Feedback.HOL_ERR _ =>

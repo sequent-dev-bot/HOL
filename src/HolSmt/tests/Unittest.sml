@@ -22386,16 +22386,46 @@ end
 val datatype_normalize_test_replay =
   datatype_normalize_replay Z3_ProofReplay.replay_root_for_test
 
-fun z3_rewrite_datatype_normalize_success () =
+fun check_datatype_normalize_replay label target =
 let
-  val target = datatype_normalize_target
   val theorem = datatype_normalize_test_replay target
 in
-  assert (Thm.concl theorem ~~ target andalso List.null (Thm.hyp theorem),
-    "Z3 datatype-normalize rewrite did not prove its target");
-  check_oracle_tags "Z3 datatype-normalize rewrite" theorem;
-  assert (profile_call_count "rewrite(21a)(datatype-normalize)_OK" > 0,
-    "Z3 datatype-normalize rewrite was proved by another rung")
+  assert_concl_alpha (label, theorem, target);
+  assert_no_hyps (label, theorem);
+  check_oracle_tags label theorem
+end
+
+fun z3_rewrite_datatype_normalize_success () =
+let
+  val label = "Z3 datatype-normalize rewrite"
+  fun check target =
+    (check_datatype_normalize_replay label target;
+     assert (profile_call_count "rewrite(21a)(datatype-normalize)_OK" > 0,
+       label ^ " was proved by another rung"))
+  val two_sided = boolSyntax.mk_eq (boolSyntax.lhs datatype_normalize_target,
+    ``(f:bool -> bool)
+        (case SmtTriC (p \/ 0 = (z:int) \/ y = (x:int)) of
+           SmtTriA => F | SmtTriB _ => F | SmtTriC v => v)``)
+in
+  check datatype_normalize_target;
+  check two_sided;
+  assert (profile_call_count "rewrite(21a)(skeleton-first)" = 0,
+    label ^ " tried original congruence after rewriting both sides")
+end
+
+fun z3_rewrite_datatype_normalize_symmetry () =
+let
+  val label = "Z3 datatype-normalize equality symmetry"
+  val target =
+    ``((case SmtTriC p of
+          SmtTriA => F | SmtTriB _ => F | SmtTriC v => v) = q) <=> (q = p)``
+in
+  check_datatype_normalize_replay label target;
+  assert (profile_call_count "rewrite(21a)(datatype-normalize)_OK" = 1,
+    label ^ ": did not prove the rewrite in datatype normalization");
+  assert (profile_call_count "rewrite(21a)(skeleton-first)" = 0 andalso
+          profile_call_count "rewrite(1)(conj/disj)" = 1,
+    label ^ ": replay entered skeleton congruence or the rewrite ladder again")
 end
 
 (* The redex may be on either side: the same equation with its sides swapped
@@ -42844,6 +42874,30 @@ in
     "printing changed max_print_depth")
 end
 
+fun shared_list_literal_normal_form () =
+  let
+    val literal = Lib.funpow 25
+      (fn inner => listSyntax.mk_list ([inner, inner], Term.type_of inner))
+      boolSyntax.T
+    val predicate = Term.mk_var
+      ("p", Type.--> (Term.type_of literal, Type.bool))
+    val goal = Term.mk_comb (predicate, literal)
+    fun same_goal term = Portable.pointer_eq (term, goal)
+    fun has_goal [term] = same_goal term
+      | has_goal _ = false
+    fun prove context target =
+      (assert (has_goal context andalso same_goal target,
+        "shared list literal changed before the prover");
+       Thm.ASSUME target)
+    val rules = SmtSharedSimp.rules simpLib.empty_ss
+    val theorem = within_mutator_seconds 3
+      (SmtSharedSimp.after_budget_refusal rules [goal] prove) goal
+  in
+    assert (same_goal (Thm.concl theorem) andalso has_goal (Thm.hyp theorem),
+      "shared list literal replay changed the conclusion or hypotheses");
+    check_oracle_tags "shared list literal replay" theorem
+  end
+
 fun run_unittests () =
 let
   val () = print "Running unit tests...\n\n"
@@ -42864,6 +42918,7 @@ let
     ("string_definition_ground_values", SmtReplayStringTests.ground_values),
     ("bag_named_obligations", bag_named_obligations),
     ("library_shared_term_walks", library_shared_term_walks),
+    ("shared_list_literal_normal_form", shared_list_literal_normal_form),
     ("smt_pointer_table", smt_pointer_table),
     ("z3_shared_operand_steps", z3_shared_operand_steps),
     ("library_definition_rewrite_keeps_sharing",
@@ -43376,6 +43431,8 @@ let
       cpc_quant_miniscope_or_replay_success),
     ("z3_rewrite_datatype_normalize_success",
       z3_rewrite_datatype_normalize_success),
+    ("z3_rewrite_datatype_normalize_symmetry",
+      z3_rewrite_datatype_normalize_symmetry),
     ("z3_rewrite_datatype_normalize_one_sided",
       z3_rewrite_datatype_normalize_one_sided),
     ("z3_rewrite_datatype_normalize_declines",
