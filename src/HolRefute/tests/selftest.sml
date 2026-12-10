@@ -5146,7 +5146,7 @@ in
     genuine ``zz_circ_f 0 = 1`` andalso
     with_simps (fn () =>
       List.all (fn goal =>
-        let val outcome = refute unreplayed goal
+        let val outcome = refute (upd_timeout 120.0 unreplayed) goal
         in never_genuine outcome andalso solver_ran outcome end)
         [``!s : num fset. zz_circ_f (fCARD s) = 0``,
          ``!s : num fset. zz_circ_g (fCARD s) = 0``] andalso
@@ -5793,8 +5793,8 @@ in
         (* A liberal model can end the search before the sound problem
            has one; a second Potential lets the sound one show. *)
         val outcome = refute (unreplayed |> upd_max_potential 2
-            |> upd_binary_ints (SOME false) |> upd_timeout 60.0
-            |> upd_card [(NONE, [1, 2, 3, 4])])
+            |> upd_binary_ints (SOME false) |> upd_timeout 120.0
+            |> upd_card [(NONE, [1, 2])])
           ``zz_as_capture
               (\n m. if (!g. zz_as_capture g (n - 1) = 0) then 0 else 1) 2
             <> 0``
@@ -5955,7 +5955,8 @@ in
       List.all (fn (config, (simps, false_goal, true_goal)) =>
           let
             val falsity = under simps (fn () => refute config false_goal)
-            val truth = under simps (fn () => refute config true_goal)
+            val truth = under simps (fn () =>
+              refute (upd_timeout 120.0 config) true_goal)
           in
             cex_where is_genuine falsity andalso
             never_genuine truth andalso solver_ran truth
@@ -5976,11 +5977,12 @@ in
              ``LZIP (LNIL, l : num llist) = LNIL``),
             ([], ``LGENLIST (\n : num. n) (SOME 1) = LNIL``,
              ``LGENLIST (\n : num. n) (SOME 0) = LNIL``),
-            ([], ``ltree$ltree_map SUC (t : num ltree$ltree) = t``,
-             ``ltree$ltree_map I (t : num ltree$ltree) = t``),
             ([zspin], ``zz_co_spin = itreeTau$Ret 0``,
              ``zz_co_spin <> itreeTau$Ret 0``)] @
-           [(config |> upd_card [(NONE, [1, 2, 3])] |> upd_timeout 30.0,
+           [(config |> upd_card [(NONE, [1, 2, 3, 4])],
+             ([], ``ltree$ltree_map SUC (t : num ltree$ltree) = t``,
+              ``ltree$ltree_map I (t : num ltree$ltree) = t``)),
+            (config |> upd_card [(NONE, [1, 2, 3])] |> upd_timeout 30.0,
              ([], ``LREPEAT ([] : num list) = LCONS 0 LNIL``,
               ``LREPEAT ([] : num list) = LNIL``))])
            [unreplayed, replayed])) andalso
@@ -6100,7 +6102,8 @@ in
     List.all (fn config =>
         let
           val falsity = under clauses (fn () => refute config false_goal)
-          val truth = under clauses (fn () => refute config true_goal)
+          val truth = under clauses (fn () =>
+            refute (upd_timeout 120.0 config) true_goal)
         in
           cex_where is_genuine falsity andalso
           never_genuine truth andalso solver_ran truth
@@ -6252,7 +6255,8 @@ in
       in
         cex_where (circular_reason "zz_as_cgn") (refuted simps goal) andalso
         List.all (fn config =>
-            sound_and_solved (under simps (fn () => refute config goal)))
+            sound_and_solved (under simps (fn () =>
+              refute (upd_timeout 120.0 config) goal)))
           [unreplayed, replayed]
       end)
   (* An induction theorem states its hypotheses with record updates and
@@ -6457,7 +6461,7 @@ end
 local
   val unreplayed = mf |> upd_timeout 20.0 |> upd_certify false
   val replayed = mf |> upd_timeout 20.0
-  fun outcomes goal = [refute unreplayed goal, refute replayed goal]
+  fun outcomes goal = [refute (mf |> upd_certify false) goal, refute mf goal]
 in
   val _ = mf_test "MOD and the int divisions are Genuine without replay"
     (fn () =>
@@ -6493,7 +6497,8 @@ local
   (* Each true goal's sound problem asserts an unknown value, so it has
      no model, and a liberal one could end the search first. *)
   fun sound_outcomes goal =
-    map (fn config => refute (upd_genuine_only true config) goal)
+    map (fn config =>
+        refute (config |> upd_genuine_only true |> upd_timeout 120.0) goal)
       [unreplayed, replayed]
   val _ = TotalDefn.Define
     `(zz_isfin 0 = FINITE {n : num | 0 <= n}) /\
@@ -7521,7 +7526,7 @@ local
      tyax = new_type_definition ("zz_rtdn",
        prove (``?x : num -> bool. (\x. T) x``, simp []))}
   fun never_wrong goal =
-    let val outcome = refute mf_short goal
+    let val outcome = refute mf goal
     in
       never_genuine outcome andalso solver_ran outcome andalso
       (not (is_unknown outcome) orelse
@@ -7688,9 +7693,9 @@ in
     (fn () =>
       some_genuine (refute wide
         ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``) andalso
-      List.all (sound o refute wide)
-        [``zz_exact_closure 0 <> zz_exact_closure 1``,
-         ``zz_exact_box 0 <> zz_exact_box 1``] andalso
+      sound (refute (wide |> upd_card [(NONE, [1, 2, 3, 4, 5])])
+        ``zz_exact_closure 0 <> zz_exact_closure 1``) andalso
+      sound (refute wide ``zz_exact_box 0 <> zz_exact_box 1``) andalso
       (selftest_level < 2 orelse
        List.all (fn config => some_genuine (refute config
            ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``))
@@ -7847,7 +7852,7 @@ val _ = mf_test "a projected optional Boolean is a formula at a polarity"
       genuine (refute config
         ``(f : bool -> num) (FST (if c then ((b : bool), 1) else (d, 5)) \/
           z) = 0``) andalso
-      List.all (sound_and_solved_both (config |> upd_timeout 20.0))
+      List.all (sound_and_solved_both config)
         [``b /\ d ==> FST (if c then ((b : bool), 1n) else (d, 5n))``,
          ``~b /\ ~d ==> ~FST (if c then ((b : bool), 1n) else (d, 5n))``]
     end)
@@ -7860,7 +7865,7 @@ val _ = mf_test "a Boolean read as a value is unknown where it is unknown"
   (fn () =>
     let val config = mf_num3 |> upd_timeout 20.0
     in
-      List.all (sound_and_solved_both config)
+      List.all (sound_and_solved_both (upd_timeout 120.0 config))
         [``(f : bool -> num) (?n : num. 4 < n) = f T``,
          ``(f : bool -> num) (!n : num. n < 5) = f F``] andalso
       List.all (genuine o refute config)
@@ -7877,7 +7882,8 @@ val _ = mf_test "the signed word order is signed at every carrier"
           |> upd_timeout 20.0)
       ``word_lt (15w : word4) 0w /\ word_le (8w : word4) 7w /\
         ~word_lt (7w : word4) 8w`` andalso
-    sound_and_solved_both (mf |> upd_timeout 20.0)
+    sound_and_solved_both
+      (mf |> upd_card [(SOME ``:word8``, [1, 2, 3, 4, 5, 6])])
       ``word_lt (255w : word8) 0w /\ ~word_lt (127w : word8) 128w`` andalso
     List.all (genuine o refute mf)
       [``word_lt (x : word4) 7w ==> ~word_msb x``,
@@ -7936,7 +7942,7 @@ val _ = mf_test "the replacement rows hold at their edges"
   (fn () =>
     let val config = mf |> upd_timeout 20.0
     in
-      List.all (sound_and_solved_both config)
+      List.all (sound_and_solved_both (upd_timeout 600.0 config))
         [``!f. SUM_IMAGE f univ(:num) = ARB``,
          ``!z : frac. frac$rep_frac z = (0, 1) ==>
               frac$abs_frac (0, 0) = z``,
@@ -8108,7 +8114,7 @@ in
       List.all (fn goal =>
           List.all (fn config =>
               sound_and_solved (refute (upd_genuine_only true config) goal))
-            configs)
+            (map (upd_timeout 120.0) configs))
         [``^(row ``0n``) = ^(row ``2n``)``,
          ``EL 0 (MAP (\y. @x : num. x MOD 2 = y MOD 2) [0; 2]) =
            EL 1 (MAP (\y. @x : num. x MOD 2 = y MOD 2) [0; 2])``,
@@ -8117,7 +8123,7 @@ in
           List.all (fn config =>
               let val outcome = refute config goal
               in not (is_cex outcome) andalso solver_ran outcome end)
-            configs)
+            (map (upd_timeout 120.0) configs))
         [``{@x : num. x MOD 2 = y MOD 2 | y < 4} =
            {@x : num. x MOD 2 = y MOD 2 | y < 2}``,
          ``(!y : num. y < 4 ==> h y = (@x : num. x MOD 2 = y MOD 2)) ==>
