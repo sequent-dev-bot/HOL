@@ -1217,7 +1217,13 @@ prefers a configured native or external solver and falls back to SAT4J
 (Nitpick's smart never picks a JNI solver by itself: it tries external
 solvers, then SAT4J); JNI solvers are offered when their libraries exist
 under `jni/<platform>`, and Isabelle's `*_HOME` variables select external
-solvers.  No JVM is started at load or build time.
+solvers.  No JVM is started at load or build time.  Each Kodkodi JVM gets
+its session's directory as `java.io.tmpdir` and keeps its performance data
+out of shared memory (`-XX:+PerfDisableSharedMem`, so `jps` and `jstat` do
+not see it): the CNF files an external solver writes stay in that
+directory, which `close` removes, also when the JVM exits mid-solve.  A
+`HOL4_KODKODI_EXEC` launcher gets neither; its JVM's temporary files are
+its own to place and remove.
 
 `upd_max_file_size n` sets `mf.max_file_size`, the maximum size in MiB of
 each regular file Kodkodi or its solver writes (positive; default 1024).

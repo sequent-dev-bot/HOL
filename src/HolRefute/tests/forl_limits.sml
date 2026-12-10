@@ -5,7 +5,7 @@ val mode = Option.getOpt (OS.Process.getEnv "FORL_LIMIT_CASE", "cnf")
 (* Only the real solver's run reads the solver setting; a test launcher
    ignores the problem it is given. *)
 val solver =
-  if mode = "cnf" then
+  if mode = "cnf" orelse mode = "tmpfiles" then
     #2 (Refute_ForlSat.sat_solver_spec (Time.fromSeconds 60) "MiniSat")
   else ["MiniSat"]
 val problem : problem =
@@ -115,6 +115,50 @@ val _ =
     in
       check "cancel ends without waiting out the grace"
         (List.exists (fn elapsed => elapsed < 0.5) timings)
+    end
+  else if mode = "tmpfiles" then
+    let
+      val small_unsat : problem =
+        {comment = "small unsat problem", settings = #settings problem,
+         univ_card = 2, tuple_assigns = [],
+         bounds = [([((2, 0), "")], [TupleSet [],
+           TupleProduct (TupleAtomSeq (2, 0), TupleAtomSeq (2, 0))])],
+         int_bounds = [], expr_assigns = [],
+         formula = And (Function ((2, 0), Univ, Univ), No (Rel (2, 0)))}
+      (* Eleven pigeons in ten holes keeps MiniSat busy for minutes. *)
+      val holes = AtomSeq (10, 11)
+      val pigeonhole : problem =
+        {comment = "pigeonhole", settings = #settings problem,
+         univ_card = 21, tuple_assigns = [],
+         bounds = [([((2, 0), "")], [TupleSet [],
+           TupleProduct (TupleAtomSeq (11, 0), TupleAtomSeq (10, 11))])],
+         int_bounds = [], expr_assigns = [],
+         formula = And (Function ((2, 0), AtomSeq (11, 0), holes),
+           All ([DeclOne ((1, 0), holes)],
+                Lone (Join (Rel (2, 0), Var (1, 0)))))}
+      val roots = "\"$TMPDIR\" \"$FORL_JAVA_TMPDIR\""
+      fun shell command = OS.Process.isSuccess (OS.Process.system command)
+      (* A MiniSat process runs on a CNF file under the roots. *)
+      fun solving tries =
+        shell ("for f in $(find " ^ roots ^ " -name '*cnf'); do " ^
+               "ps -A -o comm= -o args= | awk -v f=\"$f\" " ^
+               "'$1 == \"minisat\" && index($0, f) { found = 1 } " ^
+               "END { exit !found }' && exit 0; done; exit 1") orelse
+        (tries > 0 andalso (OS.Process.sleep (Time.fromMilliseconds 100);
+                            solving (tries - 1)))
+      fun empty () = shell ("test -z \"$(find " ^ roots ^ " -mindepth 1)\"")
+      (* One solver thread: the pigeonhole problem starts once the small
+         one's result is in. *)
+      val session = session_for 120 256 [small_unsat, pigeonhole]
+      val first = #next session ()
+      val running = solving 600
+      val _ = #cancel session ()
+      val _ = #close session ()
+    in
+      check "MiniSat runs on the second problem's CNF"
+        (first = Unsat 0 andalso running);
+      check "a closed session leaves no file in either temporary directory"
+        (empty ())
     end
   else if mode = "deadline" then
     let

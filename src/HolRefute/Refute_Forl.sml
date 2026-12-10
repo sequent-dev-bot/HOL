@@ -1248,7 +1248,10 @@ structure Refute_Forl :> Refute_Forl = struct
     "'" ^ String.translate
       (fn #"'" => "'\\''" | character => String.str character) text ^ "'"
 
-  fun launcher_command () =
+  (* The JVM's temporary files, such as the CNFs an ExternalV2 solve leaves
+     when the JVM exits mid-solve, go to [directory], which [close]
+     removes; HotSpot keeps its performance data out of /tmp. *)
+  fun launcher_command directory =
     let val override = getenv "HOL4_KODKODI_EXEC"
     in
       if override <> "" then override
@@ -1260,7 +1263,9 @@ structure Refute_Forl :> Refute_Forl = struct
           val jni = jni_dir ()
         in
           String.concatWith " "
-            [shell_quote java, "-cp", shell_quote classpath,
+            [shell_quote java, "-XX:+PerfDisableSharedMem",
+             shell_quote ("-Djava.io.tmpdir=" ^ directory),
+             "-cp", shell_quote classpath,
              shell_quote ("-Djava.library.path=" ^ jni),
              "isabelle.kodkodi.Kodkodi"]
         end
@@ -1318,8 +1323,8 @@ structure Refute_Forl :> Refute_Forl = struct
      private directory, and the launcher keeps the caller's working
      directory, so it goes directly under the temporary root instead of the
      cwd.  Kodkod's External solver writes it there; kodkodi-1.5.7's
-     ExternalV2 ignores the path and creates and removes its own temporary
-     file instead. *)
+     ExternalV2 ignores the path and makes its own temporary files in the
+     session's directory ([launcher_command]). *)
   fun scratch_file_path suffix =
     path_for (temp_root ()) (unique_name ()) suffix
 
@@ -1605,16 +1610,29 @@ structure Refute_Forl :> Refute_Forl = struct
           val output_path = path_for directory stem "out"
           val error_path = path_for directory stem "err"
           val code_path = path_for directory stem "code"
-          val paths =
-            [input_path, output_path, error_path, code_path] @
+          val scratch =
             List.concat
               (List.map (fn (_, problem) => scratch_files problem)
                 indexed_problems)
+          fun entries stream =
+            case OS.FileSys.readDir stream of
+                NONE => []
+              | SOME name => OS.Path.concat (directory, name) :: entries stream
+          (* A thread of the KILLed JVM may still finish creating a file
+             after a pass, so a directory left behind is removed again. *)
+          fun remove_directory tries =
+            (List.app remove
+               (Portable.bracket (fn () => OS.FileSys.openDir directory)
+                  OS.FileSys.closeDir entries
+                handle OS.SysErr _ => []);
+             (OS.FileSys.rmDir directory handle OS.SysErr _ => ());
+             if tries > 1 andalso path_exists directory then
+               (OS.Process.sleep (Time.fromMilliseconds 50);
+                remove_directory (tries - 1))
+             else ())
           fun remove_files () =
             if overlord then ()
-            else
-              (List.app remove paths;
-               OS.FileSys.rmDir directory handle OS.SysErr _ => ())
+            else (List.app remove scratch; remove_directory 5)
           (* The solver's own limit is set when it starts, from what is
              left of the deadline then. *)
           fun arguments () =
@@ -1638,7 +1656,7 @@ structure Refute_Forl :> Refute_Forl = struct
                setup errors too, with a non-timeout status. *)
             "{ ulimit -f " ^
             IntInf.toString (IntInf.fromInt max_file_size * 2048) ^
-            " || exit 125; exec " ^ launcher_command () ^ " " ^
+            " || exit 125; exec " ^ launcher_command directory ^ " " ^
             String.concatWith " " (arguments ()) ^ "; } < " ^
             shell_quote input_path ^ " > " ^ shell_quote output_path ^
             " 2> " ^ shell_quote error_path

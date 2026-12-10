@@ -5,6 +5,28 @@ if [ -z "${HOL4_KODKODI:-}${HOL4_KODKODI_EXEC:-}" ] ||
   echo "skipped: Kodkodi file-limit regression needs Kodkodi and external MiniSat"
 else
   "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits
+  if [ -z "${HOL4_KODKODI_EXEC:-}" ]; then
+    # A JVM whose default temporary directory is one of the test's own,
+    # found the way Refute_Forl.java_executable finds Java.
+    if [ -x "${HOL4_JAVA_EXECUTABLE:-}" ]; then java=$HOL4_JAVA_EXECUTABLE
+    elif [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+      java=$JAVA_HOME/bin/java
+    else java=$(command -v java)
+    fi
+    temp=$(mktemp -d)
+    mkdir "$temp/tmp" "$temp/jtmp"
+    cat > "$temp/java" <<WRAPPER
+#!/bin/sh
+exec "$java" -Djava.io.tmpdir="$temp/jtmp" "\$@"
+WRAPPER
+    chmod +x "$temp/java"
+    status=0
+    FORL_LIMIT_CASE=tmpfiles HOL4_JAVA_EXECUTABLE="$temp/java" \
+      TMPDIR="$temp/tmp" FORL_JAVA_TMPDIR="$temp/jtmp" \
+      "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits || status=$?
+    rm -rf "$temp"
+    [ "$status" -eq 0 ]
+  fi
 fi
 # The fake-launcher cases need what any Kodkodi launch needs.
 if ! command -v setsid > /dev/null 2>&1 || [ ! -x /bin/sleep ]; then
