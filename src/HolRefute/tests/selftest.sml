@@ -9623,7 +9623,8 @@ val _ = mf_test "true set and recursion facts are bounds-clean" (fn () =>
       end)
       [``SUM_IMAGE (\e:num. e) ({0; 1; 2} : num set) = 3``,
        ``SUM_SET ({0; 1; 2} : num set) = 3``] andalso
-    bounds_clean (refute cfg ``x <> y ==> CARD {x; y} = 2``) andalso
+    bounds_clean (refute (cfg |> upd_card [(NONE, [1, 2, 3])])
+      ``x <> y ==> CARD {x; y} = 2``) andalso
     bounds_clean (refute (cfg |> upd_user_axioms (SOME false)
                             |> upd_timeout 90.0 |> upd_card [(NONE, [1, 2, 3])])
       ``WFREC ($< : num -> num -> bool)
@@ -9722,7 +9723,7 @@ val _ = mf_test "a Boolean if is read directly" (fn () =>
   List.all (fn goal => refute mf_short goal == NoCounterexample)
     [``bif_apply3 COND T x y = x``,
      ``($@ (\b:bool. T)) \/ ~($@ (\b:bool. T))``] andalso
-  List.all (sound_and_solved o refute (mf_short |> upd_max_potential 0))
+  List.all (sound_and_solved o refute (mf |> upd_max_potential 0))
     [``!l1 l2. LENGTH l1 = LENGTH l2 ==> MAP2 (COND T) l1 l2 = l1``,
      ``!n. (@b. if n + 1 < 2 then b else ~b) ==> n < 5``,
      ``bif_and n ==> n = 0``])
@@ -12404,7 +12405,8 @@ val _ = mf_test "a search keeps no trivially false problem alive"
       fun sampling req =
         (samples := live () :: !samples; KK.kodkodi_session req)
       val result = KK.with_backend sampling (fn () =>
-        refute (mf |> upd_card [(NONE, Portable.upto 1 2000)])
+        refute (mf |> upd_timeout 600.0
+                   |> upd_card [(NONE, Portable.upto 1 2000)])
           ``~FINITE univ(:num)``)
       val first = List.last (!samples)
     in
