@@ -348,7 +348,7 @@ fun assembly_params deadline (mf : Refute_Core.mf_config)
      datatype_sym_break = #datatype_sym_break mf,
      kodkod_sym_break = #kodkod_sym_break mf,
      comment = scope_comment scope,
-     solver = solver_arguments deadline solver,
+     solver = fn () => solver_arguments deadline solver,
      unsound_delay = unsound_delay deadline,
      free_names = free_names,
      nonsel_names = nonsel_names,

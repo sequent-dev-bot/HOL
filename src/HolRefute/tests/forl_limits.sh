@@ -34,10 +34,17 @@ if ! command -v setsid > /dev/null 2>&1 || [ ! -x /bin/sleep ]; then
   exit 0
 fi
 scratch=$(mktemp -d)
-trap 'rm -f "$scratch/launcher" "$scratch/pid" "$scratch/limit"; rmdir "$scratch"' EXIT HUP INT TERM
+trap 'rm -f "$scratch/launcher" "$scratch/pid" "$scratch/limit" "$scratch/cryptominisat" "$scratch/batch"; rmdir "$scratch"' EXIT HUP INT TERM
 cat > "$scratch/launcher" <<'LAUNCHER'
 #!/bin/sh
 set -eu
+if [ "$FORL_LIMIT_CASE" = cnf_paths ]; then
+  # Keeps the first batch for its solver settings and solves nothing.
+  if [ -s "$FORL_BATCHFILE" ]; then cat > /dev/null
+  else cat > "$FORL_BATCHFILE"
+  fi
+  exit 0
+fi
 cat > /dev/null
 first() { printf '*** PROBLEM 1 ***\n---OUTCOME---\nUNSATISFIABLE\n\n'; }
 sat() { printf '*** PROBLEM 2 ***\n---OUTCOME---\nSATISFIABLE\n\n'; }
@@ -139,6 +146,12 @@ for mode in stdout stdout_marker stderr stream stubborn deadline timer \
     FORL_PIDFILE="$scratch/pid" FORL_LIMITFILE="$scratch/limit" \
     "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits
 done
+# A configured legacy External solver, which the launcher never runs.
+printf '#!/bin/sh\nexit 1\n' > "$scratch/cryptominisat"
+chmod +x "$scratch/cryptominisat"
+FORL_LIMIT_CASE=cnf_paths HOL4_KODKODI_EXEC="$scratch/launcher" \
+  CRYPTOMINISAT_HOME="$scratch" FORL_BATCHFILE="$scratch/batch" \
+  "$HOLDIR/bin/hol" --gcthreads=1 run forl_limits
 (
   # A smaller inherited hard limit must fail as solver data, not an ML I/O
   # error.

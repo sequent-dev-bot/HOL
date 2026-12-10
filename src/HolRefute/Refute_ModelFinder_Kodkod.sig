@@ -16,7 +16,7 @@ signature Refute_ModelFinder_Kodkod = sig
      datatype_sym_break : int,
      kodkod_sym_break : int,
      comment : string,
-     solver : string list,
+     solver : unit -> string list,
      unsound_delay : int,
      free_names : nut list,
      nonsel_names : nut list,

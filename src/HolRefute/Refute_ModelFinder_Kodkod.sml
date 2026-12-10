@@ -3197,7 +3197,7 @@ type assembly_params =
    datatype_sym_break : int,
    kodkod_sym_break : int,
    comment : string,
-   solver : string list,
+   solver : unit -> string list,
    unsound_delay : int,
    free_names : nut list,
    nonsel_names : nut list,
@@ -3616,10 +3616,13 @@ fun assemble_variant_in
                                 | _ => NONE)
                  (free_rels @ sel_rels @ other_rels))
               universe_card formula)
+    (* Each problem gets its own [solver] arguments: an External solver's
+       CNF path among them is written while the problem is solved, and the
+       problems of one batch run at once. *)
     val problem : KK.problem =
       {comment = (if unsound then "unsound" else "sound") ^ "\n" ^ comment,
        settings =
-         kodkod_problem_settings solver bits (MFS.max_word_width scope)
+         kodkod_problem_settings (solver ()) bits (MFS.max_word_width scope)
            kodkod_sym_break (if unsound then unsound_delay else 0),
        univ_card = universe_card, tuple_assigns = [],
        bounds = bounds,

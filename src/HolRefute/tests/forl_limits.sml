@@ -1,6 +1,8 @@
 (* Isolated processes let the transcript regressions override the launcher. *)
 val _ = Thm.setCT "scratch"
 open HolKernel Parse boolLib bossLib Refute_Forl
+(* holdep records the theory the [cnf_paths] goal names. *)
+local open itreeTauTheory in end
 val mode = Option.getOpt (OS.Process.getEnv "FORL_LIMIT_CASE", "cnf")
 (* Only the real solver's run reads the solver setting; a test launcher
    ignores the problem it is given. *)
@@ -82,6 +84,30 @@ val _ =
     in
       check "CNF above 16 MiB reaches external MiniSat" accepted;
       check "lower file limit is enforced after cached success" refused
+    end
+  else if mode = "cnf_paths" then
+    let
+      open Refute
+      (* A codatatype's scopes each have a sound and a liberal problem that
+         differ, and one batch holds both. *)
+      val config = default_config |> upd_search (Only [ModelFinder])
+        |> upd_quiet true |> upd_sequential true
+        |> upd_sat_solver "CryptoMiniSat" |> upd_timeout 10.0
+      val _ = refute config
+        ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``
+      val stream =
+        TextIO.openIn (Option.valOf (OS.Process.getEnv "FORL_BATCHFILE"))
+      val batch = Portable.finally (fn () => TextIO.closeIn stream)
+        TextIO.inputAll stream
+      val lines = String.tokens (fn c => c = #"\n") batch
+      fun count prefix = length (List.filter (String.isPrefix prefix) lines)
+      val paths = List.filter (String.isSuffix ".cnf")
+        (String.tokens (fn c => c = #"\"") batch)
+    in
+      check "each problem of a mixed batch has its own CNF path"
+        (count "// sound" > 0 andalso count "// unsound" > 0 andalso
+         length paths = count "// sound" + count "// unsound" andalso
+         length (Lib.mk_set paths) = length paths)
     end
   else if mode = "inherited" then
     check "inherited hard limit returns a solver error"
