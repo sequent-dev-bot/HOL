@@ -5603,6 +5603,11 @@ local
     `zz_as_nn x = case zz_as_hn x of 0 => 0n | SUC m => zz_as_nn m + 1`
     (WF_REL_TAC `measure I` >> Cases >> rw [zhn_def] >> Cases_on `n` >>
      gvs [zhn_def])
+  val _ = tDefine "zz_as_fb"
+    `zz_as_fb (h : num -> num) (z : num) n =
+       if (case n of 0 => z | SUC m => h m) < n
+       then zz_as_fb h z (case n of 0 => z | SUC m => h m) + 1 else 0n`
+    (WF_REL_TAC `measure (SND o SND)` >> rw [])
   val _ = tDefine "zz_as_spc"
     `zz_as_spc (p : num # num) (n : num) =
        if n = 0 then 0n else zz_as_spc p (case p of (a, b) => n - 1 + a * 0)`
@@ -5677,6 +5682,13 @@ local
     ``!P. (!x. (!y z u. zz_as_pg x = SOME (y, z) /\ u = (y, z) /\
                        (case u of (a, b) => a < x) ==> P y) ==> P x) ==>
           !x. P x``
+  val _ = descending_on "zz_as_dk"
+    ``!P. (!x. (!b. 0 < x /\ (case zz_as_hn x of 0 => b | SUC m => m < x) ==>
+                    P (x - 1)) ==> P x) ==> !x. P x``
+  val _ = descending_on "zz_as_ds"
+    ``!P. (!x. (!k m. k = SUC m /\
+                      (case k of 0 => F | SUC j => 0 < x /\ x < 9) ==>
+                      P (x - 1)) ==> P x) ==> !x. P x``
   (* A clause [!x. c x <=> body] on one of the constants above, [f] in
      [body] standing for [c]. *)
   fun descending_clause name body =
@@ -6155,7 +6167,13 @@ in
      instantiated to [t = t] holds.  [zz_as_nn]'s first clause is
      [num_case_unfold]'s rewrite of its [case], the second the same with
      [0 <> e].  [zz_as_fk]'s [z] is fixed only by the tester's equation;
-     [zz_as_fh]'s pair case is read once [u] is instantiated. *)
+     [zz_as_fh]'s pair case is read once [u] is instantiated.  A [num]
+     case compiles like a datatype's, in [zz_as_nn]'s definition as in its
+     clauses; [zz_as_fb]'s induction theorem holds the [num] case its
+     clauses hold compiled, and [zz_as_dk]'s [b] is fixed only by a
+     conjunct of its hypothesis's Boolean [num] case.  [zz_as_ds]'s case
+     is a conjunction only once [k] is [SUC m], and its conjuncts are two
+     nested conditions of the clause. *)
   val _ = mf_test "a call under a compiled case has induction evidence"
     (fn () =>
       let
@@ -6181,8 +6199,19 @@ in
         List.all told_apart
           ([("zz_as_fc", [], ``zz_as_fc 2``, ``~zz_as_fc 2``),
             ("zz_as_nl", [], ``zz_as_nl 2 = 5``, ``zz_as_nl 2 = 2``)] @
-           map (fn clause => ("zz_as_nn", [clause], ``zz_as_nn 4 = 7``,
-                              ``zz_as_nn 4 = 2``)) nn_clauses @
+           map (fn clauses => ("zz_as_nn", clauses, ``zz_as_nn 4 = 7``,
+                               ``zz_as_nn 4 = 2``))
+             ([] :: map (fn clause => [clause]) nn_clauses) @
+           [("zz_as_fb", [], ``zz_as_fb h 0 3 = 7``, ``zz_as_fb h z 0 = 0``),
+            ("zz_as_dk",
+             [descending_clause "zz_as_dk"
+                ``if 0 < x /\ (case zz_as_hn x of 0 => x < 7 | SUC m => m < x)
+                  then f (x - 1) else F``],
+             ``zz_as_dk 2``, ``~zz_as_dk 2``),
+            ("zz_as_ds",
+             [descending_clause "zz_as_ds"
+                ``if 0 < x then if x < 9 then f (x - 1) else F else F``],
+             ``zz_as_ds 2``, ``~zz_as_ds 2``)] @
            map under_tester ["zz_as_fk", "zz_as_fh"])
       end)
   (* No evidence: [zz_as_zn]'s call is under no guard, so [x = SUC m]

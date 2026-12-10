@@ -246,11 +246,24 @@ Verdicts and trust
   has no free variable the original lacks. The call is then compared with a'
   and the clause's guards with g'. Only the result after the replacements is
   compared with the call's argument and met by the guards that serve the
-  call, by (b), (c) and (e) included. The tool uses this for three purposes.
-  First, an application in a hypothesis of a case constant that the clauses
-  hold compiled and the theorem does not, `pair_CASE`, is put in the form
-  the clauses have it in, `f x y` for `pair_CASE (x,y) f` and
-  `f (FST s) (SND s)` otherwise, beta-reduced. Second, after (d)'s
+  call, by (b), (c), (e) and the conjunct-by-conjunct comparison
+  included. The tool uses this for three purposes.
+  First, an application in a hypothesis of a case constant that the
+  clauses hold compiled and the theorem does not, `pair_CASE` or
+  `num_CASE`, is put in the form the clauses have it in, beta-reduced.
+  For `pair_CASE` that is `f x y` for `pair_CASE (x,y) f` and
+  `f (FST s) (SND s)` otherwise.  For `num_CASE e z f` it is `z` when e
+  is `0`, `f m` when e is `SUC m`, and otherwise
+  `if e = 0 then z else f (e - 1)`, or, where the case's result is
+  Boolean, the conjunction of implications the case compilation writes
+  for it, `(~(e = 0) ==> f (e - 1)) /\ (e = 0 ==> z)` with the tester
+  spelled as the compilation spells it; an implication of that
+  conjunction whose consequent is `T` is left out, as the compilation
+  leaves it out, and the whole is `T` when both are.  A guard of a
+  hypothesis that after replacement is a conjunction is compared
+  conjunct by conjunct: each conjunct must be among the clause's
+  guards, as for a conjunction written among a hypothesis's own guards.
+  Second, after (d)'s
   replacement, a record's field accessor or field update function applied to
   the record's constructor is reduced by the theorem that defines it on the
   constructor, `acc_i (C x_1 .. x_n) = x_i` or

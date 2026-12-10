@@ -159,11 +159,6 @@ struct
     handle Unusable => NONE
          | HOL_ERR _ => NONE
 
-  (* [num] is interpreted, so the context lists no constructors for it. *)
-  fun constructors context ty =
-    if ty = numSyntax.num then [numSyntax.zero_tm, numSyntax.suc_tm]
-    else MFH.constructors_for context ty
-
   (* Whether the rows match every tuple of values of [tys]: a column with a
      constructor is split by the constructors of its type, which must be
      known. *)
@@ -178,7 +173,7 @@ struct
           else
             let
               val constructors =
-                constructors context ty handle HOL_ERR _ => []
+                MFH.constructors_for context ty handle HOL_ERR _ => []
               fun case_of constructor =
                 let
                   val argument_tys = MFH.constructor_arg_types constructor
@@ -387,13 +382,76 @@ struct
                     else pairTheory.pair_CASE_def) THENC
          TRY_CONV (RATOR_CONV BETA_CONV THENC TRY_CONV BETA_CONV)) term
       end
+    (* What the case compilation drops: an implication of [T], and [T]
+       in a conjunction. *)
+    val implies_truth = GEN_ALL (el 2 (CONJUNCTS (SPEC_ALL IMP_CLAUSES)))
+    val truth_and = GEN_ALL (el 1 (CONJUNCTS (SPEC_ALL AND_CLAUSES)))
+    val and_truth = GEN_ALL (el 2 (CONJUNCTS (SPEC_ALL AND_CLAUSES)))
+    fun num_case_conv term =
+      let val (_, _, e) = numSyntax.dest_num_case term
+      in
+        (if aconv e numSyntax.zero_tm then
+           REWR_CONV (CONJUNCT1 arithmeticTheory.num_case_def)
+         else if numSyntax.is_suc e then
+           REWR_CONV (CONJUNCT2 arithmeticTheory.num_case_def) THENC
+           TRY_CONV BETA_CONV
+         else if type_of term = bool then
+           REWR_CONV refuteTheory.num_case_bool THENC
+           LAND_CONV (RAND_CONV (TRY_CONV BETA_CONV)) THENC
+           TRY_CONV (LAND_CONV (REWR_CONV implies_truth)) THENC
+           TRY_CONV (RAND_CONV (REWR_CONV implies_truth)) THENC
+           TRY_CONV (REWR_CONV truth_and ORELSEC REWR_CONV and_truth)
+         else
+           REWR_CONV refuteTheory.num_case_unfold THENC
+           RAND_CONV (TRY_CONV BETA_CONV)) term
+      end
+    (* Bottom-up, as [REDEPTH_CONV], except at a case applied to more
+       arguments than its arity: its arguments first, then the case, and
+       the application to each extra argument beta-reduced, as the clauses
+       hold it. *)
+    fun clause_form_conv compiles_num =
+      let
+        val case_conv =
+          if compiles_num then pair_case_conv ORELSEC num_case_conv
+          else pair_case_conv
+        fun case_arity head =
+          if same_const head pairSyntax.pair_case_tm then SOME 2
+          else if compiles_num andalso same_const head numSyntax.num_case_tm
+          then SOME 3
+          else NONE
+        fun arguments_conv term =
+          if is_comb term then
+            (RATOR_CONV arguments_conv THENC RAND_CONV depth) term
+          else ALL_CONV term
+        and applied extra term =
+          if extra = 0 then case_conv term
+          else (RATOR_CONV (applied (extra - 1)) THENC TRY_CONV BETA_CONV) term
+        and depth term =
+          let
+            val (head, arguments) = strip_comb term
+            val extra = case case_arity head of
+                            SOME arity => length arguments - arity
+                          | NONE => 0
+          in
+            if extra > 0 then
+              (arguments_conv THENC TRY_CONV (applied extra THENC depth)) term
+            else (SUB_CONV depth THENC TRY_CONV (case_conv THENC depth)) term
+          end
+      in
+        depth
+      end
   in
-    (* [term] with its pair cases in the clauses' compiled form and
-       [FEMPTY], [FUPDATE] and [FDOM] as the clauses' replacement
-       constants, by a kernel theorem. *)
+    (* [term] with its pair cases, and its [num] cases when [num]'s entry
+       is the canonical one, in the clauses' compiled form, and [FEMPTY],
+       [FUPDATE] and [FDOM] as the clauses' replacement constants, by a
+       kernel theorem. *)
     fun in_clause_form term =
       let
-        val theorem = QCONV (REDEPTH_CONV pair_case_conv THENC
+        val compiles_num =
+          case Refute_TypeBase.fetch numSyntax.num of
+              SOME info => MFH.canonical_num_entry info
+            | NONE => false
+        val theorem = QCONV (clause_form_conv compiles_num THENC
           replace_constants) term
         val replacement = rhs (concl theorem)
       in
@@ -726,8 +784,10 @@ struct
                           end
                         (* One instance of the unfixed variables for every
                            guard: ground guards first, then each order.  A
-                           guard that is [?z. g] in the clauses' form is
-                           also met by its conjuncts with [z] unfixed. *)
+                           guard that is a conjunction in the clauses' form
+                           is discharged conjunct by conjunct, and one that
+                           is [?z. g] is also met by its conjuncts with [z]
+                           unfixed. *)
                         fun discharged unfixed theta [] = true
                           | discharged unfixed theta guards =
                               let
@@ -744,6 +804,11 @@ struct
                                       (strip_conj (subst (ListPair.map op|->
                                          (quantified, fresh)) body) @ rest)
                                   end
+                                fun split guard rest =
+                                  case strip_conj (in_form (subst theta guard))
+                                   of parts as _ :: _ :: _ =>
+                                        discharged unfixed theta (parts @ rest)
+                                    | _ => false
                                 fun try_guards _ [] = false
                                   | try_guards previous (guard :: remaining) =
                                       let
@@ -756,6 +821,7 @@ struct
                                                 discharged unfixed theta' rest
                                             | NONE => false)
                                           (options unfixed theta guard) orelse
+                                        split guard rest orelse
                                         opened guard rest orelse
                                         try_guards (guard :: previous)
                                           remaining
@@ -766,6 +832,7 @@ struct
                                     (first :: rest, others) =>
                                       let val remaining = rest @ others
                                       in
+                                        split first remaining orelse
                                         (Option.isSome (Lib.get_first
                                            (fn pair => solve theta pair)
                                            (options unfixed theta first))
