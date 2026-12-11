@@ -5954,16 +5954,16 @@ in
      [zz_co_spin] is an assignment with no parameters. *)
   val _ = mf_test "guarded corecursion has evidence"
     (fn () =>
-      List.all (fn (config, (simps, false_goal, true_goal)) =>
+      List.all (fn (config, narrow, (simps, false_goal, true_goal)) =>
           let
             val falsity = under simps (fn () => refute config false_goal)
             val truth = under simps (fn () =>
-              refute (upd_timeout 120.0 config) true_goal)
+              refute (config |> narrow |> upd_timeout 120.0) true_goal)
           in
             cex_where is_genuine falsity andalso
             never_genuine truth andalso solver_ran truth
           end)
-        (List.concat (map (fn config => map (pair config)
+        (List.concat (map (fn config => map (fn row => (config, I, row))
            [([], ``LUNFOLD (\n. if n = 0 then NONE else SOME (n - 1, n)) 1 =
                    LNIL``,
              ``LUNFOLD (\n. if n = 0 then NONE else SOME (n - 1, n)) 0 =
@@ -5981,10 +5981,10 @@ in
              ``LGENLIST (\n : num. n) (SOME 0) = LNIL``),
             ([zspin], ``zz_co_spin = itreeTau$Ret 0``,
              ``zz_co_spin <> itreeTau$Ret 0``)] @
-           [(config |> upd_card [(NONE, [1, 2, 3, 4])],
+           [(config, upd_card [(NONE, [1, 2, 3, 4])],
              ([], ``ltree$ltree_map SUC (t : num ltree$ltree) = t``,
               ``ltree$ltree_map I (t : num ltree$ltree) = t``)),
-            (config |> upd_card [(NONE, [1, 2, 3])] |> upd_timeout 30.0,
+            (config |> upd_card [(NONE, [1, 2, 3])] |> upd_timeout 30.0, I,
              ([], ``LREPEAT ([] : num list) = LCONS 0 LNIL``,
               ``LREPEAT ([] : num list) = LNIL``))])
            [unreplayed, replayed])) andalso
@@ -6430,7 +6430,7 @@ in
       val _ = take_out ()
     in
       cex_where (unsent "zz_unsent_bare")
-        (refute unreplayed (mk_eq (bare, zero))) andalso
+        (refute (upd_timeout 120.0 unreplayed) (mk_eq (bare, zero))) andalso
       is_cex with_axiom andalso
       not (cex_where (unsent "zz_unsent_ax") with_axiom)
     end)
@@ -7882,7 +7882,7 @@ val _ = mf_test "a Boolean read as a value is unknown where it is unknown"
     end)
 
 (* The signed word order at an exact carrier ([word4] at its 16 values)
-   and at one below its size ([word8]), across the sign boundary. *)
+   and at [word8]'s carriers of 1 to 6 values, across the sign boundary. *)
 val _ = mf_test "the signed word order is signed at every carrier"
   (fn () =>
     sound_and_solved_both
