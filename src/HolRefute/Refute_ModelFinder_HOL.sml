@@ -7828,9 +7828,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             result
           end
 
-  (* [$@ P r1 .. rn] read as [if definite (P c) \/ sound_definite (~?x. P x)
-     then c r1 .. rn else unknown] for [c = $@ P]; [unfold_defs_in_term]'s
-     [min$@] branch says why. *)
   fun guarded_choice constant predicate rest =
     let
       val choice = Term.mk_comb (constant, predicate)
@@ -7849,9 +7846,10 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
      whacked one is read as unknown by the ordinary walk.  The
      [sound_definite] argument may have been rewritten since (skolemization
      drops its vacuous binder); it is rebuilt from [P]. *)
-  fun guarded_choice_parts whacked constant arguments =
-    case arguments of
-        guard :: value :: otherwise :: after =>
+  fun guarded_choice_parts whacked key arguments =
+    case (key, arguments) of
+        ({Thy = "bool", Name = "COND"},
+         guard :: value :: otherwise :: after) =>
           let
             val (choice, choice_arguments) = HolKernel.strip_comb value
             fun marked name tm =
@@ -7869,9 +7867,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                 (choice :: Term.rator (Term.rator guard) ::
                  connectives (Term.rand right)))
           in
-            if Term.is_const constant andalso
-               is_named_const {Thy = "bool", Name = "COND"} constant andalso
-               Term.is_const choice andalso
+            if Term.is_const choice andalso
                is_named_const {Thy = "min", Name = "@"} choice andalso
                not (null choice_arguments) andalso
                Term.same_const otherwise (unknown_value Type.alpha) andalso
@@ -8120,7 +8116,7 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
              unknown_value (Term.type_of
                (Term.list_mk_comb (constant, arguments))))
           else
-            case guarded_choice_parts whacked constant arguments of
+            case guarded_choice_parts whacked key arguments of
                 SOME {choice, predicate, rest, after} =>
                   (* A choice guarded already, by an earlier pass or a part
                      walked twice, gets its one guard again from its walked
