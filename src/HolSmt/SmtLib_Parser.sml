@@ -4633,15 +4633,15 @@ local
           ConstructorSort (ty, [element]) =>
             if listSyntax.is_list_type ty then SOME element else NONE
         | _ => NONE
-      fun check_indexed_callback () =
+      fun sequence_callback_result () =
         let
           val z3 = #solver context = SOME "Z3"
           val equivalent = dialect_sorts_equivalent context
+          val index = SOME (RigidSort intSyntax.int_ty)
           fun matches _ NONE = true
             | matches actual (SOME expected) = equivalent actual expected
           fun check callback domains result =
             let
-              val domains = SOME (RigidSort intSyntax.int_ty) :: domains
               fun mismatch () =
                 type_error fn_name context loc NONE NONE
                   (builtin ^ " callback sort mismatch")
@@ -4650,8 +4650,7 @@ local
                 | consume (MapSort (_, domain, range)) (expected :: rest) =
                     consume_arg domain range expected rest
                 | consume (ArraySort (domain, range)) (expected :: rest) =
-                    if z3 then mismatch ()
-                    else consume_arg domain range expected rest
+                    consume_arg domain range expected rest
                 | consume _ _ = mismatch ()
               and consume_arg domain range expected rest =
                 if matches domain expected then consume range rest
@@ -4661,23 +4660,42 @@ local
                 if not z3 orelse
                    (case surface of
                       MapSort (rank, _, _) => rank = List.length domains
+                    | ArraySort _ => List.length domains = 1
                     | _ => false)
                 then () else mismatch ()
             in
               consume surface domains
             end
+          fun mapped element =
+            SOME (fn sort => ConstructorSort (sort, [element]))
+          fun folded prefix callback acc sequence =
+            let
+              val surface = checked_surface_sort acc
+              val _ = check callback
+                (prefix @ [SOME surface, sequence_element sequence])
+                (SOME surface)
+            in
+              SOME (fn _ => surface)
+            end
         in
           case (builtin, args) of
-            ("seq.mapi", [callback, _, sequence]) =>
-              SOME (check callback [sequence_element sequence] NONE)
+            ("seq.map", [callback, sequence]) =>
+              if z3 then
+                mapped (check callback [sequence_element sequence] NONE)
+              else
+                (case checked_surface_sort callback of
+                   MapSort (_, _, range) => mapped range
+                 | ArraySort (_, range) => mapped range
+                 | _ => NONE)
+          | ("seq.mapi", [callback, _, sequence]) =>
+              mapped (check callback [index, sequence_element sequence] NONE)
+          | (operator, [callback, acc, sequence]) =>
+              if z3 andalso
+                 (operator = "seq.foldl" orelse operator = "seq.fold_left")
+              then folded [] callback acc sequence else NONE
           | (operator, [callback, _, acc, sequence]) =>
               if operator = "seq.foldli" orelse operator = "seq.fold_lefti"
-              then
-                let val acc = SOME (checked_surface_sort acc) in
-                  ignore (check callback [acc, sequence_element sequence] acc);
-                  NONE
-                end
-              else NONE
+              then folded [index] callback acc sequence else NONE
           | _ => NONE
         end
       fun check_surface_builtin () =
@@ -4856,11 +4874,8 @@ local
         | ("bag.map", map :: _) =>
             collection_result_surface (terminal_map_surface
               (checked_surface_sort map)) sort
-        | ("seq.map", map :: _) =>
-            ConstructorSort (sort, [terminal_map_surface
-              (checked_surface_sort map)])
-        | ("seq.foldli", _ :: _ :: acc :: _) => checked_surface_sort acc
-        | ("seq.fold_lefti", _ :: _ :: acc :: _) => checked_surface_sort acc
+        | ("seq.map", _) =>
+            ConstructorSort (sort, [RigidSort (listSyntax.dest_list_type sort)])
         | ("seq.nth", [sequence, _]) =>
             Option.getOpt (sequence_element sequence, RigidSort sort)
         | ("seq.to.re", [sequence]) =>
@@ -4934,7 +4949,7 @@ local
                val arg_sorts = List.map checked_sort args
                val _ = check_array_builtin arg_sorts
                val _ = check_surface_builtin ()
-               val indexed_map_element = check_indexed_callback ()
+               val sequence_result = sequence_callback_result ()
                (* Z3 also lexes a leading minus as part of a numeric atom.
                   Use the logic's ordinary numeral and unary-minus overloads
                   so signed literals have the same sort as their magnitudes. *)
@@ -4983,8 +4998,8 @@ local
                let
                  val result_sort = Term.type_of t
                  val result_surface =
-                   case indexed_map_element of
-                     SOME element => ConstructorSort (result_sort, [element])
+                   case sequence_result of
+                     SOME surface => surface result_sort
                    | NONE => result_surface_sort result_sort
                  fun finite_binder surface =
                    case surface of

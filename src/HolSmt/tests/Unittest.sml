@@ -6395,7 +6395,7 @@ let
          "(declare-const zs (Seq Int))\n" ^
          "(declare-const x Int)\n" ^
          "(declare-const f (-> Int Int))\n" ^
-         "(declare-const fold (-> Int (-> Int Int)))\n" ^
+         "(declare-const fold (-> Int Int Int))\n" ^
          "(assert " ^ body ^ ")\n")
     in
       case #assertions state of
@@ -6603,6 +6603,31 @@ in
   ignore (assertion z3_options
     ("(= (select (seq.nth (seq.mapi (lambda ((i Int) (x Int)) " ^
      "(lambda ((k Int)) k)) 0 xs) 0) 0) 0)"));
+  ignore (assertion z3_options
+    ("(= (seq.mapi (seq.nth (seq.map (lambda ((x Int)) " ^
+     "(lambda ((i Int) (y Int)) (= x (+ i y)))) xs) 0) 0 xs) " ^
+     "(seq.unit true))"));
+  ignore (assertion z3_options
+    "(= (seq.map ((as const (Array Int Bool)) true) xs) (seq.unit true))");
+  expect_hol_error_contains "seq.map with a two-binder group"
+    "seq.map callback sort mismatch" (fn () =>
+      ignore (assertion z3_options
+        ("(= (seq.map (lambda ((x Int) (y Int)) true) xs) " ^
+         "(seq.unit (lambda ((y Int)) true)))")));
+  List.app (fn operator =>
+    let
+      fun body result =
+        "(= (seq.mapi (" ^ operator ^
+        " (lambda ((a (-> Int Int Bool)) (x Int)) " ^ result ^
+        ") (lambda ((i Int) (y Int)) true) xs) 0 xs) (seq.unit true))"
+      val curried = body "(lambda ((i Int)) (lambda ((y Int)) true))"
+    in
+      expect_hol_error_contains (operator ^ " with a curried result")
+        (operator ^ " callback sort mismatch")
+        (fn () => ignore (assertion z3_options curried));
+      ignore (assertion neutral_options curried);
+      ignore (assertion z3_options (body "(lambda ((i Int) (y Int)) true)"))
+    end) ["seq.foldl", "seq.fold_left"];
   let
     fun evaluates (operator, body) =
       let
