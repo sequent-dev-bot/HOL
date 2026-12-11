@@ -6579,10 +6579,43 @@ in
     ("(let ((f (lambda ((a (Array Int Bool))) " ^
      "(lambda ((i Int) (x Int)) (select a x))))) " ^
      "(= (seq.mapi (f (lambda ((k Int)) true)) 0 xs) (seq.unit true)))"));
-  expect_hol_error_contains "constant array ascribing callback rank"
-    "constant array payload has the wrong range sort" (fn () =>
-      ignore (assertion z3_options (constant_callback
-        "(lambda ((i Int)) (lambda ((x Int)) true))")));
+  List.app (fn (factory, selected) =>
+    let
+      fun body applied =
+        "(let ((f " ^ factory ^ ")) " ^
+        "(= (seq.mapi " ^ applied ^ " 0 xs) (seq.unit true)))"
+    in
+      expect_hol_error_contains "mixed groups in bare Z3 application"
+        "requires select for a multi-binder Z3 group"
+        (fn () => ignore (assertion z3_options (body "(f 1 2 3)")));
+      ignore (assertion z3_options (body selected))
+    end)
+    [("(lambda ((a Int) (b Int)) (lambda ((c Int)) " ^
+      "(lambda ((i Int) (x Int)) true)))", "(select (select f 1 2) 3)"),
+     ("(lambda ((a Int)) (lambda ((b Int) (c Int)) " ^
+      "(lambda ((i Int) (x Int)) true)))", "(select (select f 1) 2 3)")];
+  expect_hol_error_contains "bare application of a full Z3 binder group"
+    "requires select for a multi-binder Z3 group" (fn () =>
+      ignore (assertion z3_options
+        "(let ((f (lambda ((a Int) (b Int)) true))) (f 1 2))"));
+  ignore (assertion z3_options
+    ("(let ((f (lambda ((x Int)) ((as const (Array Int Int)) 0)))) " ^
+     "(= (f 1 2) 0))"));
+  let val {surface_flags, ...} = typecheck z3_options
+    ("(set-logic ALL)\n(assert (let ((f (lambda ((x Int)) " ^
+     "(lambda ((i Int) (j Int)) true)))) (select (f 1) 2 3)))\n")
+  in
+    assert (not (#partial_application_used surface_flags),
+      "a fully applied Z3 factory returning a function is not partial")
+  end;
+  let val curried = constant_callback
+      "(lambda ((i Int)) (lambda ((x Int)) true))"
+  in
+    expect_hol_error_contains "constant array ascribing callback rank"
+      "constant array payload has the wrong range sort"
+      (fn () => ignore (assertion z3_options curried));
+    ignore (assertion neutral_options curried)
+  end;
   ignore (assertion z3_options
     (constant_callback "(lambda ((i Int) (x Int)) true)"));
   expect_hol_error_contains "seq.mapi with an extra binder"
@@ -6609,6 +6642,23 @@ in
      "(seq.unit true))"));
   ignore (assertion z3_options
     "(= (seq.map ((as const (Array Int Bool)) true) xs) (seq.unit true))");
+  let
+    fun with_set body = typecheck z3_options
+      ("(set-logic ALL)\n(declare-const s (Set Int))\n(assert " ^ body ^ ")\n")
+  in
+    ignore (with_set "(= (seq.map s (seq.unit 1)) (seq.unit (select s 1)))");
+    expect_hol_error_contains "Set is not a rank-two callback"
+      "seq.mapi callback sort mismatch" (fn () =>
+        ignore (with_set "(= (seq.mapi s 0 (seq.unit 1)) (seq.unit true))"))
+  end;
+  ignore (assertion z3_options
+    ("(select (select ((as const (Array Int (Set Int))) " ^
+     "(lambda ((x Int)) true)) 0) 0)"));
+  ignore (assertion z3_options
+    ("(= (seq.foldl (lambda ((a (Set Int)) (x Int)) " ^
+     "(lambda ((k Int)) (= k x))) " ^
+     "((as const (Set Int)) false) (seq.unit 1)) " ^
+     "(lambda ((k Int)) (= k 1)))"));
   expect_hol_error_contains "seq.map with a two-binder group"
     "seq.map callback sort mismatch" (fn () =>
       ignore (assertion z3_options

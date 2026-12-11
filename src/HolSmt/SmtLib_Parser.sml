@@ -3410,6 +3410,12 @@ local
       ConstructorSort (ty, _) => pred_setSyntax.is_set_type ty
     | _ => false
 
+  fun z3_array_surface true (surface as ConstructorSort (ty, [domain])) =
+        if pred_setSyntax.is_set_type ty then
+          ArraySort (domain, RigidSort Type.bool)
+        else surface
+    | z3_array_surface _ surface = surface
+
   fun is_bag_surface surface =
     case surface of
       ConstructorSort (ty, _) => bagSyntax.is_bag_ty ty
@@ -3579,7 +3585,7 @@ local
         matches (d, d') andalso matches (r, r')
       and matches (expected, actual) =
         (string_alias andalso string_seq_unicode_alias expected actual) orelse
-        (case (expected, actual) of
+        (case (z3_array_surface z3 expected, z3_array_surface z3 actual) of
            (PolySort _, _) => true
          | (RigidSort expected_ty, RigidSort actual_ty) =>
              same_sort expected_ty actual_ty orelse
@@ -3615,24 +3621,25 @@ local
   (* The index/element pair of anything the target dialect treats as an
      array. *)
   fun array_index_element (context : typecheck_context) surface =
-    case surface of
-      ArraySort (index, element) => SOME (index, element)
-    | MapSort (1, domain, range) =>
-        if #solver context = SOME "Z3" then SOME (domain, range) else NONE
-    | _ => NONE
+    let val z3 = #solver context = SOME "Z3" in
+      case z3_array_surface z3 surface of
+        ArraySort (index, element) => SOME (index, element)
+      | MapSort (1, domain, range) => if z3 then SOME (domain, range) else NONE
+      | _ => NONE
+    end
 
-  fun surface_bindings (expected, actual) =
+  fun surface_bindings z3 (expected, actual) =
     let
+      val bindings = surface_bindings z3
       fun pair_bindings (domain, range) (actual_domain, actual_range) =
-        surface_bindings (domain, actual_domain) @
-        surface_bindings (range, actual_range)
+        bindings (domain, actual_domain) @ bindings (range, actual_range)
     in
-      case (expected, actual) of
+      case (z3_array_surface z3 expected, z3_array_surface z3 actual) of
         (PolySort ty, _) => [(ty, actual)]
       | (ConstructorSort (_, expected_args),
          ConstructorSort (_, actual_args)) =>
           List.concat
-            (ListPair.map surface_bindings (expected_args, actual_args))
+            (ListPair.map bindings (expected_args, actual_args))
       | (MapSort (_, d, r), MapSort (_, d', r')) =>
           pair_bindings (d, r) (d', r')
       | (ArraySort left, ArraySort right) => pair_bindings left right
@@ -4396,7 +4403,8 @@ local
           dialect_sorts_equivalent context expected actual)
         (domain_surface, arg_surface) orelse raise Match
       val surface_subst = List.concat
-        (ListPair.map surface_bindings (domain_surface, arg_surface))
+        (ListPair.map (surface_bindings (#solver context = SOME "Z3"))
+          (domain_surface, arg_surface))
       val _ =
         List.all
           (fn (template, actual) =>
@@ -4429,23 +4437,30 @@ local
     handle Feedback.HOL_ERR _ => NONE
          | Match => NONE
 
-  and apply_checked_args fn_name context loc detail head args =
+  and apply_checked_args {ranked_select} fn_name context loc detail head args =
     let
       val z3 = #solver context = SOME "Z3"
       fun apply_one position remaining rator arg =
         let
           val rator_sort = checked_sort rator
+          fun not_callable () =
+            type_error fn_name context loc NONE (SOME rator_sort)
+              (detail ^ " expected a map-sorted term before argument " ^
+               Int.toString position)
           val (domain_surface, range_surface) =
-            case checked_surface_sort rator of
+            case z3_array_surface z3 (checked_surface_sort rator) of
               MapSort (rank, domain, range) =>
                 if z3 andalso remaining < rank then
                   type_error fn_name context loc NONE (SOME rator_sort)
                     (detail ^ " cannot partially apply a Z3 binder group")
+                else if z3 andalso rank > 1 andalso not ranked_select then
+                  type_error fn_name context loc NONE (SOME rator_sort)
+                    (detail ^ " requires select for a multi-binder Z3 group")
                 else (domain, range)
-            | _ =>
-                type_error fn_name context loc NONE (SOME rator_sort)
-                  (detail ^ " expected a map-sorted term before argument " ^
-                   Int.toString position)
+            | ArraySort (domain, range) =>
+                if z3 andalso position > 1 then (domain, range)
+                else not_callable ()
+            | _ => not_callable ()
           val (domain, _) = Type.dom_rng rator_sort
           val arg_sort = checked_sort arg
           val match_sort =
@@ -4477,7 +4492,7 @@ local
               (apply_one position remaining rator arg) rest
       val result = loop 1 (List.length args) head args
       val _ =
-        if not (List.null args) andalso
+        if not z3 andalso not (List.null args) andalso
            (case checked_surface_sort result of MapSort _ => true | _ => false)
         then note_surface_event context PartialApplicationUsed
         else ()
@@ -4552,7 +4567,7 @@ local
           else
             (case List.find map_signature signatures of
                SOME {tm, range, range_surface, ...} =>
-                 apply_checked_args fn_name context loc
+                 apply_checked_args {ranked_select = false} fn_name context loc
                    ("map-sorted symbol '" ^ name ^ "'")
                    (CheckedTerm {
                      term = tm,
@@ -4586,6 +4601,18 @@ local
           ("ArraysEx " ^ symbol ^ " arity mismatch: expected " ^
            Int.toString expected ^ " arguments, actual argument count " ^
            Int.toString actual)
+      fun grouped_selection () =
+        case (builtin, args) of
+          ("select", array :: supplied) =>
+            (case checked_surface_sort array of
+               MapSort (rank, _, _) =>
+                 if #solver context <> SOME "Z3" orelse rank = 1 then NONE
+                 else if List.length supplied = rank then
+                   SOME (apply_checked_args {ranked_select = true} fn_name
+                     context loc "ArraysEx select" array supplied)
+                 else arity_mismatch "select" (rank + 1) (List.length args)
+             | _ => NONE)
+        | _ => NONE
       fun array_dom_rng symbol array_sort =
         SOME (Type.dom_rng array_sort)
         handle Feedback.HOL_ERR _ =>
@@ -4640,6 +4667,11 @@ local
           val index = SOME (RigidSort intSyntax.int_ty)
           fun matches _ NONE = true
             | matches actual (SOME expected) = equivalent actual expected
+          fun callback_sort surface =
+            case z3_array_surface z3 surface of
+              MapSort (rank, domain, range) => SOME (rank, domain, range)
+            | ArraySort (domain, range) => SOME (1, domain, range)
+            | _ => NONE
           fun check callback domains result =
             let
               fun mismatch () =
@@ -4647,21 +4679,18 @@ local
                   (builtin ^ " callback sort mismatch")
               fun consume range [] =
                     if matches range result then range else mismatch ()
-                | consume (MapSort (_, domain, range)) (expected :: rest) =
-                    consume_arg domain range expected rest
-                | consume (ArraySort (domain, range)) (expected :: rest) =
-                    consume_arg domain range expected rest
-                | consume _ _ = mismatch ()
-              and consume_arg domain range expected rest =
-                if matches domain expected then consume range rest
-                else mismatch ()
+                | consume sort (expected :: rest) =
+                    (case callback_sort sort of
+                       SOME (_, domain, range) =>
+                         if matches domain expected then consume range rest
+                         else mismatch ()
+                     | NONE => mismatch ())
               val surface = checked_surface_sort callback
               val _ =
                 if not z3 orelse
-                   (case surface of
-                      MapSort (rank, _, _) => rank = List.length domains
-                    | ArraySort _ => List.length domains = 1
-                    | _ => false)
+                   (case callback_sort surface of
+                      SOME (rank, _, _) => rank = List.length domains
+                    | NONE => false)
                 then () else mismatch ()
             in
               consume surface domains
@@ -4683,10 +4712,9 @@ local
               if z3 then
                 mapped (check callback [sequence_element sequence] NONE)
               else
-                (case checked_surface_sort callback of
-                   MapSort (_, _, range) => mapped range
-                 | ArraySort (_, range) => mapped range
-                 | _ => NONE)
+                (case callback_sort (checked_surface_sort callback) of
+                   SOME (_, _, range) => mapped range
+                 | NONE => NONE)
           | ("seq.mapi", [callback, _, sequence]) =>
               mapped (check callback [index, sequence_element sequence] NONE)
           | (operator, [callback, acc, sequence]) =>
@@ -4944,6 +4972,9 @@ local
            SOME signatures =>
              apply_user_signature fn_name context loc name args signatures
          | NONE =>
+             case grouped_selection () of
+               SOME result => result
+             | NONE =>
              let
                val arg_terms = List.map checked_term args
                val arg_sorts = List.map checked_sort args
@@ -5415,8 +5446,8 @@ local
         else
           let
             val detail = "apply operator '" ^ operator ^ "'"
-            val checked = apply_checked_args "typecheck_term" context loc
-              detail head args
+            val checked = apply_checked_args {ranked_select = false}
+              "typecheck_term" context loc detail head args
             val dictionary_term = t_with_term_args tmdict operator []
               (checked_term head :: List.map checked_term args)
               handle Feedback.HOL_ERR holerr =>
@@ -5643,7 +5674,8 @@ local
                          val explicit = apply_operator loc syntax_loc "_" head
                            (List.map (fn force => force ()) checked_indices)
                        in
-                         apply_checked_args "typecheck_term" context loc
+                         apply_checked_args {ranked_select = false}
+                           "typecheck_term" context loc
                            "higher-order application" explicit (force_args ())
                        end
                      else raise original
@@ -5775,7 +5807,8 @@ local
               val result =
                 case checked_surface_sort head_checked of
                   MapSort _ =>
-                    apply_checked_args "typecheck_term" context loc
+                    apply_checked_args {ranked_select = false}
+                      "typecheck_term" context loc
                       "higher-order application" head_checked checked_args
                 | _ =>
                     let
@@ -5791,7 +5824,10 @@ local
                     in
                       checked_term_of t
                     end
-              val _ = note_surface_event context PartialApplicationUsed
+              val _ =
+                if #solver context <> SOME "Z3" then
+                  note_surface_event context PartialApplicationUsed
+                else ()
             in
               result
             end
