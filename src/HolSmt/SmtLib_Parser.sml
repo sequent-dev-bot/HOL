@@ -3573,7 +3573,7 @@ local
         Type.compare (right_ty, smtstr_ty) = EQUAL
     | _ => false
 
-  fun surface_sort_matches ranked aliases left right =
+  fun surface_sort_matches {ranked, aliases} left right =
     let
       fun pairs (d, r) (d', r') =
         matches (d, d') andalso matches (r, r')
@@ -3601,14 +3601,14 @@ local
     end
 
   fun surface_sort_compatible (context : typecheck_context) =
-    surface_sort_matches (#solver context = SOME "Z3") false
+    surface_sort_matches {ranked = #solver context = SOME "Z3", aliases = false}
 
   fun dialect_sorts_equivalent (context : typecheck_context) left right =
     let
       val z3 = #solver context = SOME "Z3"
-      val matches = surface_sort_matches z3 z3
+      val matches = surface_sort_matches {ranked = z3, aliases = z3}
     in
-      string_seq_unicode_alias left right orelse
+      (not z3 andalso string_seq_unicode_alias left right) orelse
       matches left right orelse matches right left
     end
 
@@ -3622,25 +3622,24 @@ local
     | _ => NONE
 
   fun surface_bindings (expected, actual) =
-    case (expected, actual) of
-      (PolySort ty, _) => [(ty, actual)]
-    | (ConstructorSort (_, expected_args),
-       ConstructorSort (_, actual_args)) =>
-        List.concat
-          (ListPair.map surface_bindings (expected_args, actual_args))
-    | (MapSort (_, expected_domain, expected_range),
-       MapSort (_, actual_domain, actual_range)) =>
-        surface_bindings (expected_domain, actual_domain) @
-        surface_bindings (expected_range, actual_range)
-    | (ArraySort (expected_index, expected_element),
-       ArraySort (actual_index, actual_element)) =>
-        surface_bindings (expected_index, actual_index) @
-        surface_bindings (expected_element, actual_element)
-    | (ArraySort (d, r), MapSort (1, d', r')) =>
-        surface_bindings (d, d') @ surface_bindings (r, r')
-    | (MapSort (1, d, r), ArraySort (d', r')) =>
-        surface_bindings (d, d') @ surface_bindings (r, r')
-    | _ => []
+    let
+      fun pair_bindings (domain, range) (actual_domain, actual_range) =
+        surface_bindings (domain, actual_domain) @
+        surface_bindings (range, actual_range)
+    in
+      case (expected, actual) of
+        (PolySort ty, _) => [(ty, actual)]
+      | (ConstructorSort (_, expected_args),
+         ConstructorSort (_, actual_args)) =>
+          List.concat
+            (ListPair.map surface_bindings (expected_args, actual_args))
+      | (MapSort (_, d, r), MapSort (_, d', r')) =>
+          pair_bindings (d, r) (d', r')
+      | (ArraySort left, ArraySort right) => pair_bindings left right
+      | (ArraySort left, MapSort (1, d, r)) => pair_bindings left (d, r)
+      | (MapSort (1, d, r), ArraySort right) => pair_bindings (d, r) right
+      | _ => []
+    end
 
   fun instantiate_surface_sort_with bindings subst surface_sort =
     case surface_sort of
