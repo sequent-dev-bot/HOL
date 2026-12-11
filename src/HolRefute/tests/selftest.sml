@@ -7085,8 +7085,9 @@ in
         val unfolding = context [``$\/``]
         val once = unfold unfolding ``@n : num. n = 0``
         val _ = #whack_weakening unfolding := false
-        val _ = unfold unfolding once
+        val (guard, _, _) = dest_cond (unfold unfolding once)
       in
+        same_const guard ``refute$unknown : bool`` andalso
         !(#whack_weakening unfolding)
       end)
 end
