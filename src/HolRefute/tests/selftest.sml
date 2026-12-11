@@ -9,7 +9,7 @@ open refutePersistentTypeTheory
 local open Refute_Rat Refute_Real in end
 local open byteTheory in end
 
-(* Twenty-four deliberate reaches outside the [Refute] signature.  One is a
+(* Twenty-five deliberate reaches outside the [Refute] signature.  One is a
    registry entry point with no user outside these tests: the composed
    display callback a registration installs, aliased here.  The second is
    [Refute_QC.strategy_run], called by "an expired deadline never claims
@@ -116,7 +116,11 @@ local open byteTheory in end
    [scope_compare] and [scopes_equivalent], on scopes over contexts from
    [Refute_ModelFinder_HOL.make_context], called by "scopes apart in any
    compared field are ordered apart": which scopes share a class shows
-   through [Refute] only as a count of completed scopes. *)
+   through [Refute] only as a count of completed scopes.  The twenty-fifth
+   is [Refute_ModelFinder_HOL.unfold_defs_in_term] on a [make_context],
+   called by the tests after "a choice without a witness atom is unknown":
+   a choice guarded twice reads as one guarded once, so how often it is
+   guarded shows through [Refute] only as the size of what is sent. *)
 val lookup_term_postprocessor =
   Refute_ModelFinder_Model.lookup_term_postprocessor
 
@@ -7031,6 +7035,60 @@ in
       bounds_clean (refute mf_short
         ``(@n : num. n < 0) = x /\ (@n : num. n < 0) = y ==> x = y``)
     end)
+end
+
+(* A second pass of the unfolding, as a copy's fixed argument gets once per
+   copy it is passed through, rebuilds a choice's one guard from its walked
+   parts rather than guarding the guarded choice again. *)
+local
+  structure MFH = Refute_ModelFinder_HOL
+  val _ = new_constant ("zz_cg_w", ``:num -> num``)
+  val zz_cg_w = prim_mk_const {Thy = current_theory (), Name = "zz_cg_w"}
+  fun context whacks = MFH.make_context (#mf (mf |> upd_whack whacks)) []
+  val unfold = MFH.unfold_defs_in_term
+  fun is_definite t = same_const t ``refute$definite``
+  fun guards t = length (find_terms is_definite t)
+in
+  val _ = test "a second unfolding pass leaves a guarded choice as it is"
+    (fn () =>
+      List.all (fn term =>
+          let
+            val unfolding = context []
+            val once = unfold unfolding term
+          in
+            guards once = 1 andalso aconv (unfold unfolding once) once
+          end)
+        [``@n : num. n = 0``, ``\P : num -> bool. $@ P``,
+         ``(@f : num -> num. f 0 = 1) 5``])
+  (* A raw term put inside a walked guard by a beta step, which the
+     inlining of a definition can do, is walked as if it had been there
+     from the start. *)
+  val _ = test "a raw choice substituted into a guard is walked as one"
+    (fn () =>
+      List.all (fn (whacks, inner, weakened) =>
+          let
+            val function = ``\y : num. @x : num. x = y + 1``
+            val twice = context whacks
+            val walked = unfold twice function
+            val _ = #whack_weakening twice := false
+            val again = unfold twice (beta_conv (mk_comb (walked, inner)))
+            val direct =
+              unfold (context whacks) (beta_conv (mk_comb (function, inner)))
+          in
+            aconv again direct andalso !(#whack_weakening twice) = weakened
+          end)
+        [([], ``@m : num. m = 3``, false),
+         ([zz_cg_w], ``@m : num. m = ^zz_cg_w 3``, true)])
+  val _ = test "a guard with a whacked connective is walked as any term"
+    (fn () =>
+      let
+        val unfolding = context [``$\/``]
+        val once = unfold unfolding ``@n : num. n = 0``
+        val _ = #whack_weakening unfolding := false
+        val _ = unfold unfolding once
+      in
+        !(#whack_weakening unfolding)
+      end)
 end
 
 (* A predicate boxed as a function atom, here a list element, is a table

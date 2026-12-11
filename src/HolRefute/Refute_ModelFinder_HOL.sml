@@ -7828,6 +7828,63 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             result
           end
 
+  (* [$@ P r1 .. rn] read as [if definite (P c) \/ sound_definite (~?x. P x)
+     then c r1 .. rn else unknown] for [c = $@ P]; [unfold_defs_in_term]'s
+     [min$@] branch says why. *)
+  fun guarded_choice constant predicate rest =
+    let
+      val choice = Term.mk_comb (constant, predicate)
+      val applied = s_betapplys (choice, rest)
+      val guard = boolSyntax.mk_disj
+        (mk_marker "definite" (s_betapply (predicate, choice)),
+         mk_marker "sound_definite"
+           (boolSyntax.mk_neg (choice_predicate_nonempty predicate)))
+    in
+      boolSyntax.mk_cond (guard, applied, unknown_value (Term.type_of applied))
+    end
+
+  (* The parts of [COND guard ($@ P r1 .. rn) unknown a1 .. am] when [guard]
+     is one [guarded_choice] built, recognized by its marker constants, which
+     no user term can name, and none of its own constants is whacked: a
+     whacked one is read as unknown by the ordinary walk.  The
+     [sound_definite] argument may have been rewritten since (skolemization
+     drops its vacuous binder); it is rebuilt from [P]. *)
+  fun guarded_choice_parts whacked constant arguments =
+    case arguments of
+        guard :: value :: otherwise :: after =>
+          let
+            val (choice, choice_arguments) = HolKernel.strip_comb value
+            fun marked name tm =
+              Term.is_comb tm andalso
+              is_named_const {Thy = "refute", Name = name} (Term.rator tm)
+            fun connectives tm =
+              if boolSyntax.is_neg tm then
+                Term.rator tm :: connectives (Term.rand tm)
+              else if boolSyntax.is_exists tm then [Term.rator tm]
+              else []
+            fun unwhacked_guard (left, right) =
+              marked "definite" left andalso
+              marked "sound_definite" right andalso
+              not (List.exists whacked
+                (choice :: Term.rator (Term.rator guard) ::
+                 connectives (Term.rand right)))
+          in
+            if Term.is_const constant andalso
+               is_named_const {Thy = "bool", Name = "COND"} constant andalso
+               Term.is_const choice andalso
+               is_named_const {Thy = "min", Name = "@"} choice andalso
+               not (null choice_arguments) andalso
+               Term.same_const otherwise (unknown_value Type.alpha) andalso
+               (case Lib.total boolSyntax.dest_disj guard of
+                    SOME parts => unwhacked_guard parts
+                  | NONE => false)
+            then
+              SOME {choice = choice, predicate = hd choice_arguments,
+                    rest = tl choice_arguments, after = after}
+            else NONE
+          end
+      | _ => NONE
+
   (* [dimindex(:N)] and [dimword(:N)] at a numeral
      type [:N] are the numerals [N] and [2 ** N], read by the kernel
      conversion before any definition is unfolded.  Unfolded, [dimword] would
@@ -8062,7 +8119,18 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
             (whack_weakening := true;
              unknown_value (Term.type_of
                (Term.list_mk_comb (constant, arguments))))
-          else if same_key key {Thy = "bool", Name = "LET"} orelse
+          else
+            case guarded_choice_parts whacked constant arguments of
+                SOME {choice, predicate, rest, after} =>
+                  (* A choice guarded already, by an earlier pass or a part
+                     walked twice, gets its one guard again from its walked
+                     parts. *)
+                  Term.list_mk_comb
+                    (guarded_choice choice (do_term depth predicate)
+                       (process_args depth rest),
+                     process_args depth after)
+              | NONE =>
+          if same_key key {Thy = "bool", Name = "LET"} orelse
                   same_key key
                     {Thy = "bool", Name = "literal_case"} then
             (case arguments of
@@ -8096,19 +8164,12 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
                  predicate :: rest =>
                    let
                      val predicate' = do_term depth predicate
-                     val choice = Term.mk_comb (constant, predicate')
-                     val applied =
-                       s_betapplys (choice, process_args depth rest)
-                     val guard = boolSyntax.mk_disj
-                       (mk_marker "definite"
-                          (s_betapply (predicate', choice)),
-                        mk_marker "sound_definite" (boolSyntax.mk_neg
-                          (choice_predicate_nonempty predicate')))
+                     val rest' = process_args depth rest
                    in
                      if choice_predicate_provably_empty context predicate
-                     then applied
-                     else boolSyntax.mk_cond (guard, applied,
-                       unknown_value (Term.type_of applied))
+                     then s_betapplys
+                       (Term.mk_comb (constant, predicate'), rest')
+                     else guarded_choice constant predicate' rest'
                    end
                | [] => do_term depth (eta_expand constant 1))
           else
