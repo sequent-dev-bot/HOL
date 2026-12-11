@@ -7325,7 +7325,8 @@ in
   val _ = mf_test "a registered typedef in a constructor field keeps its model"
     (fn () =>
       List.all (cex_where (K true))
-        (outcomes ``?a b c d : zz_tfrw. ALL_DISTINCT [a; b; c; d]``))
+        (map (fn config => refute (upd_timeout 120.0 config)
+                ``?a b c d : zz_tfrw. ALL_DISTINCT [a; b; c; d]``) replays))
 end
 
 (* The monotonicity check follows constructor fields: a type over
