@@ -3410,9 +3410,11 @@ local
       ConstructorSort (ty, _) => pred_setSyntax.is_set_type ty
     | _ => false
 
-  fun z3_array_surface true (surface as ConstructorSort (ty, [domain])) =
+  fun z3_array_surface true (ArraySort (domain, range)) =
+        MapSort (1, domain, range)
+    | z3_array_surface true (surface as ConstructorSort (ty, [domain])) =
         if pred_setSyntax.is_set_type ty then
-          ArraySort (domain, RigidSort Type.bool)
+          MapSort (1, domain, RigidSort Type.bool)
         else surface
     | z3_array_surface _ surface = surface
 
@@ -3603,10 +3605,6 @@ local
          | (MapSort (k, d, r), MapSort (k', d', r')) =>
              (not z3 orelse k = k') andalso pairs (d, r) (d', r')
          | (ArraySort left, ArraySort right) => pairs left right
-         | (MapSort (1, d, r), ArraySort right) =>
-             z3 andalso pairs (d, r) right
-         | (ArraySort left, MapSort (1, d, r)) =>
-             z3 andalso pairs left (d, r)
          | _ => false)
     in
       matches (left, right)
@@ -3732,7 +3730,7 @@ local
 
   fun apply_operator_available
       ({solver, metadata_index, ...}: typecheck_context) operator =
-    if operator = "@" andalso solver = SOME "Z3" then false
+    if solver = SOME "Z3" then false
     else
       case Redblackmap.peek (metadata_index, operator) of
         NONE => false
@@ -4458,8 +4456,14 @@ local
     let
       val z3 = #solver context = SOME "Z3"
       val _ =
-        if form = LocalApplication then require_z3_select fn_name context loc
-        else ()
+        if not z3 then ()
+        else
+          case form of
+            LocalApplication => require_z3_select fn_name context loc
+          | GroupedSelect => ()
+          | MapApplication =>
+              type_error fn_name context loc NONE NONE
+                "higher-order application is unavailable in Z3"
       fun apply_one position remaining rator arg =
         let
           val rator_sort = checked_sort rator
@@ -4477,10 +4481,6 @@ local
                   type_error fn_name context loc NONE (SOME rator_sort)
                     (detail ^ " requires select for a multi-binder Z3 group")
                 else (domain, range)
-            | ArraySort (domain, range) =>
-                if z3 andalso (position > 1 orelse form = LocalApplication)
-                then (domain, range)
-                else not_callable ()
             | _ => not_callable ()
           val (domain, _) = Type.dom_rng rator_sort
           val arg_sort = checked_sort arg
@@ -4564,12 +4564,6 @@ local
                 NONE => search rest true
               | some => (some, true)
       val (exact, matching_arity) = search signatures false
-      fun callable ({domain, range_surface, origin, ...}: function_signature) =
-        List.null domain andalso
-        (case z3_array_surface z3 range_surface of
-           MapSort _ => true
-         | ArraySort _ => z3 andalso origin = LocalBinding
-         | _ => false)
       fun ranked_underapplication ({domain, ...}: function_signature) =
         arity < List.length domain
       fun mismatch () =
@@ -4596,9 +4590,12 @@ local
       | NONE =>
           if matching_arity then mismatch ()
           else
-            (case List.find callable signatures of
+            (case if z3 then NONE
+                  else List.find
+                    (fn {domain = [], range_surface = MapSort _, ...} => true
+                      | _ => false) signatures of
                SOME {tm, range, range_surface, ...} =>
-                 apply_checked_args LocalApplication fn_name context loc
+                 apply_checked_args MapApplication fn_name context loc
                    ("application of '" ^ name ^ "'")
                    (CheckedTerm {
                      term = tm,
@@ -4616,12 +4613,13 @@ local
                   | NONE => mismatch ()))
     end
 
-  and apply_symbol fn_name context loc env name indices args =
-    apply_symbol_using t_with_term_args_raw fn_name context loc env name
-      indices args
+  and apply_symbol fn_name context loc (_, tmdict, sigdict)
+      name indices args =
+    apply_symbol_using t_with_term_args_raw fn_name context loc
+      (tmdict, peek_signatures (sigdict, name)) name indices args
 
   and apply_symbol_using read_builtin fn_name context loc
-      (tydict, tmdict, sigdict) name indices args =
+      (tmdict, signatures) name indices args =
     let
       val builtin =
         if #solver context = NONE then
@@ -4629,7 +4627,7 @@ local
         else name
       val _ =
         if builtin = "select" andalso List.null indices andalso
-           not (Option.isSome (peek_signatures (sigdict, name))) then
+           not (Option.isSome signatures) then
           require_z3_select fn_name context loc
         else ()
       fun arity_mismatch symbol expected actual =
@@ -4640,7 +4638,8 @@ local
       fun grouped_selection () =
         case (builtin, args) of
           ("select", array :: supplied) =>
-            (case checked_surface_sort array of
+            (case z3_array_surface (#solver context = SOME "Z3")
+                (checked_surface_sort array) of
                MapSort (rank, _, _) =>
                  if #solver context <> SOME "Z3" orelse rank = 1 then NONE
                  else if List.length supplied = rank then
@@ -5005,7 +5004,7 @@ local
           checked_term_of t
         end
       else if List.null indices then
-        (case peek_signatures (sigdict, name) of
+        (case signatures of
            SOME signatures =>
              apply_user_signature fn_name context loc name args signatures
          | NONE =>
@@ -5469,6 +5468,7 @@ local
   and typecheck_term_with_options elaborate_datatypes context env term_ast =
     let
       val (tydict, tmdict, sigdict) = env
+      val z3 = #solver context = SOME "Z3"
       fun check t = typecheck_term_with_options elaborate_datatypes context env t
       fun apply_operator loc syntax_loc operator head args =
         if not (apply_operator_available context operator) then
@@ -5644,8 +5644,8 @@ local
                       checked_term_with_surface_sort surface tm)
                     (elements, selections)
                   val result = apply_symbol_using t_with_args_raw
-                    "typecheck_term" context loc env name function_indices
-                    operands
+                    "typecheck_term" context loc (tmdict, NONE)
+                    name function_indices operands
                   val range = checked_surface_sort result
                   val () =
                     if result_matches range then ()
@@ -5700,6 +5700,8 @@ local
             in
               indexed force_indices force_args
               handle original as Feedback.HOL_ERR _ =>
+                if z3 then raise original
+                else
                 (case Lib.total
                     (fn () =>
                       apply_symbol "typecheck_term" context (loc_of name) env
@@ -5830,59 +5832,87 @@ local
         in
           checked_term_with_surface_sort expected_surface bag_tm
         end
-      fun application_form head =
-        case node_of head of
-          TermAscribed (ident, _) =>
-            (case node_of ident of
-               TermIdentifier name =>
-                 (case peek_signatures (sigdict, name) of
-                    SOME ({origin = LocalBinding, ...} :: _) =>
-                      LocalApplication
-                  | _ => MapApplication)
-             | _ => MapApplication)
-        | _ => MapApplication
+      fun apply_z3_name loc name qualifier args =
+        let
+          val expected =
+            Option.map (typecheck_sort_and_surface context tydict) qualifier
+          val checked_args = List.map check args
+          val signatures = peek_signatures (sigdict, name)
+          val local_head =
+            case signatures of
+              SOME ({origin = LocalBinding, tm, range, range_surface, ...}
+                  :: _) =>
+                SOME (CheckedTerm {term = tm, sort = range,
+                  surface_sort = range_surface})
+            | _ => NONE
+          val result =
+            case local_head of
+              SOME head =>
+                apply_checked_args LocalApplication "typecheck_term"
+                  context loc ("application of '" ^ name ^ "'")
+                  head checked_args
+            | NONE =>
+                apply_symbol_using t_with_term_args_raw
+                  "typecheck_term" context loc (tmdict, signatures)
+                  name [] checked_args
+        in
+          case expected of
+            NONE => result
+          | SOME (sort, surface) =>
+              let
+                fun matches term =
+                  sort = checked_sort term andalso
+                  surface_sort_compatible context surface
+                    (checked_surface_sort term)
+              in
+                if matches result orelse
+                   Option.getOpt (Option.map matches local_head, false) then
+                  result
+                else
+                  type_error "typecheck_term" context loc (SOME sort)
+                    (SOME (checked_sort result))
+                    "qualified identifier sort ascription mismatch"
+              end
+        end
       fun apply_head loc head args =
         case node_of head of
           TermIdentifier name =>
-            apply_symbol "typecheck_term" context loc env name []
+            if z3 then apply_z3_name loc name NONE args
+            else apply_symbol "typecheck_term" context loc env name []
               (List.map check args)
         | TermIndexed (name, indices) =>
             indexed_or_apply loc (loc_of head) name indices args
-        | _ =>
-            let
-              val head_checked = check head
-              val checked_args = List.map check args
-              val z3 = #solver context = SOME "Z3"
-              val checked_application =
-                case z3_array_surface z3 (checked_surface_sort head_checked) of
-                  MapSort _ => true
-                | ArraySort _ => z3
-                | _ => false
-              val result =
-                if checked_application then
-                  apply_checked_args (application_form head) "typecheck_term"
-                    context loc "higher-order application"
-                    head_checked checked_args
-                else
-                  let
-                    val arg_terms = List.map checked_term checked_args
-                    val t =
-                      Term.list_mk_comb
-                        (checked_term head_checked, arg_terms)
-                      handle Feedback.HOL_ERR holerr =>
-                        type_error "typecheck_term" context loc NONE
-                          (SOME (checked_sort head_checked))
-                          ("invalid higher-order application: " ^
-                           Feedback.message_of holerr)
-                  in
-                    checked_term_of t
-                  end
-              val _ =
-                if z3 then ()
-                else note_surface_event context PartialApplicationUsed
-            in
-              result
-            end
+        | head_node =>
+            if z3 then
+              (case head_node of
+                 TermAscribed (Located {node = TermIdentifier name, ...}, sort) =>
+                   apply_z3_name loc name (SOME sort) args
+               | _ =>
+                   type_error "typecheck_term" context loc NONE NONE
+                     "Z3 application head must be a named symbol or use select")
+            else
+              let
+                val head_checked = check head
+                val checked_args = List.map check args
+                val result =
+                  case checked_surface_sort head_checked of
+                    MapSort _ =>
+                      apply_checked_args MapApplication "typecheck_term"
+                        context loc "higher-order application"
+                        head_checked checked_args
+                  | _ =>
+                      checked_term_of (Term.list_mk_comb
+                        (checked_term head_checked,
+                         List.map checked_term checked_args)
+                        handle Feedback.HOL_ERR holerr =>
+                          type_error "typecheck_term" context loc NONE
+                            (SOME (checked_sort head_checked))
+                            ("invalid higher-order application: " ^
+                             Feedback.message_of holerr))
+                val _ = note_surface_event context PartialApplicationUsed
+              in
+                result
+              end
     in
       case node_of term_ast of
         TermIdentifier "seq.empty" =>
@@ -5905,7 +5935,8 @@ local
           (head as Located {node = TermAscribed
              (Located {node = TermIdentifier "const", ...}, sort), ...}, [payload]) =>
           if shadowed "const" then
-            let
+            if z3 then apply_head (loc_of term_ast) head [payload]
+            else let
               val expected = typecheck_sort context tydict sort
               val (_, range) = Type.dom_rng expected
                 handle Feedback.HOL_ERR _ =>

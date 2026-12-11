@@ -6617,12 +6617,46 @@ in
       ("(let ((factory ((as const (Array Bool Bool)) true))) " ^
        "(factory true))");
     check "ALL" "" "(forall ((a (Array Int Bool))) (a 1))";
-    expect_hol_error_contains "declared array is not callable"
-      "function arity mismatch" (fn () => check "ALL" array "(a 1)");
-    expect_hol_error_contains "anonymous Z3 array application"
-      "higher-order application" (fn () => check "ALL"
+    let
+      fun reject detail declarations body =
+        expect_hol_error_contains body detail
+          (fn () => check "ALL" declarations body)
+      fun same_application declarations left right =
+        let
+          val {assertions, ...} = typecheck z3_options
+            (script "ALL" declarations ("(= " ^ left ^ " " ^ right ^ ")"))
+          val reduce = Conv.REDEPTH_CONV
+            (Conv.ORELSEC (Conv.REWR_CONV boolTheory.LET_THM, Thm.BETA_CONV))
+          val reduced = Conv.QCONV reduce (hd assertions)
+          val (actual, expected) =
+            boolSyntax.dest_eq (boolSyntax.rhs (Thm.concl reduced))
+        in
+          assert (Term.aconv actual expected, left ^ " changed meaning")
+        end
+      val ranked = "(declare-fun g (Int) Bool)\n"
+    in
+      same_application array "(let ((b a)) ((as b Bool) 1))" "(select a 1)";
+      same_application array "(let ((const a)) ((as const Bool) 1))"
+        "(select a 1)";
+      same_application ranked "((as g Bool) 1)" "(g 1)";
+      List.app (fn declaration =>
+        List.app (reject "function arity mismatch" declaration)
+          ["(a 1)", "((as a (-> Int Bool)) 1)"])
+        [array, "(declare-const a (-> Int Bool))\n",
+         "(define-fun a () (-> Int Bool) (lambda ((x Int)) true))\n"];
+      reject "Z3 application head" "" "((lambda ((x Int)) true) 1)";
+      reject "Z3 application head" factory "((factory 0) 1)";
+      reject "Z3 application head"
         "(declare-fun factory (Int) (Array Int (-> Int Int Bool)))\n"
-        "((factory 0) 1 2 3)");
+        "((factory 0) 1 2 3)";
+      reject "apply operator '_' is unavailable" ""
+        "(_ (lambda ((x Int)) true) 1)";
+      reject "could not resolve indexed symbol" ranked "((_ g 5) 1)";
+      reject "could not resolve indexed symbol" array
+        "(let ((b a)) ((_ b 0) 1))";
+      reject "sort ascription mismatch" array "(let ((b a)) ((as b Int) 1))";
+      reject "unknown symbol" array "(let ((b a)) ((as b MissingSort) 1))"
+    end;
     check "ALL" "" grouped;
     expect_hol_error_contains "grouped select without ArraysEx"
       "select is unavailable" (fn () => check "QF_LIA" "" grouped);

@@ -260,9 +260,10 @@ Sequence callbacks in the Z3 reader take one binder group: one argument for
 folds. Nested unary lambdas or arrays do not count as one group. Z3 treats
 sets as unary Boolean-valued arrays. A fold's callback must return the
 accumulator's sort. Use `select` with all the indices to apply a multi-binder
-Z3 group in a logic with arrays. A locally bound Z3 array can also be
-applied one index at a time. The solver-neutral reader still accepts curried
-callbacks.
+Z3 group in a logic with arrays. Bare array application must start with
+a locally bound name and select one unary group per argument. Use explicit
+`select` for declared array constants and computed array values. The
+solver-neutral reader still accepts curried callbacks.
 Checked replay validates sequence rewrites against list and language
 semantics. Z3 4.15.8 can return an incorrect last index for some
 multi-element sequences and can report UNKNOWN for regex replacements.
