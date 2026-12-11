@@ -3473,13 +3473,19 @@ local
       | _ => false
     end
 
+  datatype signature_origin =
+    DeclaredSymbol | LocalBinding | PlaceholderConstructor
+
+  datatype application_form =
+    MapApplication | LocalApplication | GroupedSelect
+
   type function_signature = {
     tm: Term.term,
     domain: Type.hol_type list,
     domain_surface: surface_sort list,
     range: Type.hol_type,
     range_surface: surface_sort,
-    placeholder_constructor: bool
+    origin: signature_origin
   }
 
   type function_signature_dict =
@@ -4135,6 +4141,13 @@ local
        surface_flags = surface_flags}
     end
 
+  fun require_z3_select fn_name context loc =
+    if #solver context = SOME "Z3" andalso
+       not (metadata_has_term context (fn _ => true) "select") then
+      type_error fn_name context loc NONE NONE
+        "ArraysEx select is unavailable in the selected logic"
+    else ()
+
   fun add_signature name sig_entry sigdict =
     Library.extend_dict ((name, sig_entry), sigdict)
 
@@ -4172,25 +4185,29 @@ local
       val sigdict = add_signature name
         {tm = tm, domain = domain, domain_surface = domain_surface,
          range = range, range_surface = range_surface,
-         placeholder_constructor = false} sigdict
+         origin = DeclaredSymbol} sigdict
     in
       (tm, tmdict, sigdict)
     end
 
-  fun add_term_signature placeholder_constructor name tm domain domain_surface
-      range range_surface (tmdict, sigdict) =
+  fun add_term_signature origin name tm domain domain_surface range
+      range_surface (tmdict, sigdict) =
     let
       val parsefn = make_decl_parsefn name tm (List.length domain)
       val tmdict = Library.extend_dict ((name, parsefn), tmdict)
       val sigdict = add_signature name
         {tm = tm, domain = domain, domain_surface = domain_surface,
          range = range, range_surface = range_surface,
-         placeholder_constructor = placeholder_constructor} sigdict
+         origin = origin} sigdict
     in
       (tmdict, sigdict)
     end
 
-  val add_value_term_signature_with_surface = add_term_signature false
+  val add_value_term_signature_with_surface = add_term_signature DeclaredSymbol
+
+  fun add_local_signature ((name, var, surface), env) =
+    add_term_signature LocalBinding name var [] [] (Term.type_of var)
+      surface env
 
   datatype checked_sort_tree =
     CheckedSort of Type.hol_type * checked_sort_tree list
@@ -4437,9 +4454,12 @@ local
     handle Feedback.HOL_ERR _ => NONE
          | Match => NONE
 
-  and apply_checked_args {ranked_select} fn_name context loc detail head args =
+  and apply_checked_args form fn_name context loc detail head args =
     let
       val z3 = #solver context = SOME "Z3"
+      val _ =
+        if form = LocalApplication then require_z3_select fn_name context loc
+        else ()
       fun apply_one position remaining rator arg =
         let
           val rator_sort = checked_sort rator
@@ -4453,12 +4473,13 @@ local
                 if z3 andalso remaining < rank then
                   type_error fn_name context loc NONE (SOME rator_sort)
                     (detail ^ " cannot partially apply a Z3 binder group")
-                else if z3 andalso rank > 1 andalso not ranked_select then
+                else if z3 andalso rank > 1 andalso form <> GroupedSelect then
                   type_error fn_name context loc NONE (SOME rator_sort)
                     (detail ^ " requires select for a multi-binder Z3 group")
                 else (domain, range)
             | ArraySort (domain, range) =>
-                if z3 andalso position > 1 then (domain, range)
+                if z3 andalso (position > 1 orelse form = LocalApplication)
+                then (domain, range)
                 else not_callable ()
             | _ => not_callable ()
           val (domain, _) = Type.dom_rng rator_sort
@@ -4520,12 +4541,19 @@ local
           sort_list_to_string arg_sorts
     end
 
-  and apply_user_signature fn_name context loc name args signatures =
+  and apply_user_signature fn_name context loc name args
+      (signatures: function_signature list) =
     let
       val arg_terms = List.map checked_term args
       val arg_sorts = List.map checked_sort args
       val arg_surface = List.map checked_surface_sort args
       val arity = List.length args
+      val z3 = #solver context = SOME "Z3"
+      val signatures =
+        case signatures of
+          (binding as {origin = LocalBinding, ...}) :: _ =>
+            if z3 then [binding] else signatures
+        | _ => signatures
       fun search [] matching_arity = (NONE, matching_arity)
         | search ((candidate : function_signature) :: rest) matching_arity =
             if List.length (#domain candidate) <> arity then
@@ -4536,9 +4564,12 @@ local
                 NONE => search rest true
               | some => (some, true)
       val (exact, matching_arity) = search signatures false
-      fun map_signature ({domain, range_surface, ...}: function_signature) =
+      fun callable ({domain, range_surface, origin, ...}: function_signature) =
         List.null domain andalso
-        (case range_surface of MapSort _ => true | _ => false)
+        (case z3_array_surface z3 range_surface of
+           MapSort _ => true
+         | ArraySort _ => z3 andalso origin = LocalBinding
+         | _ => false)
       fun ranked_underapplication ({domain, ...}: function_signature) =
         arity < List.length domain
       fun mismatch () =
@@ -4565,10 +4596,10 @@ local
       | NONE =>
           if matching_arity then mismatch ()
           else
-            (case List.find map_signature signatures of
+            (case List.find callable signatures of
                SOME {tm, range, range_surface, ...} =>
-                 apply_checked_args {ranked_select = false} fn_name context loc
-                   ("map-sorted symbol '" ^ name ^ "'")
+                 apply_checked_args LocalApplication fn_name context loc
+                   ("application of '" ^ name ^ "'")
                    (CheckedTerm {
                      term = tm,
                      sort = range,
@@ -4596,6 +4627,11 @@ local
         if #solver context = NONE then
           SmtLib_Logics.neutral_term_spelling tmdict name
         else name
+      val _ =
+        if builtin = "select" andalso List.null indices andalso
+           not (Option.isSome (peek_signatures (sigdict, name))) then
+          require_z3_select fn_name context loc
+        else ()
       fun arity_mismatch symbol expected actual =
         type_error fn_name context loc NONE NONE
           ("ArraysEx " ^ symbol ^ " arity mismatch: expected " ^
@@ -4608,7 +4644,7 @@ local
                MapSort (rank, _, _) =>
                  if #solver context <> SOME "Z3" orelse rank = 1 then NONE
                  else if List.length supplied = rank then
-                   SOME (apply_checked_args {ranked_select = true} fn_name
+                   SOME (apply_checked_args GroupedSelect fn_name
                      context loc "ArraysEx select" array supplied)
                  else arity_mismatch "select" (rank + 1) (List.length args)
              | _ => NONE)
@@ -4821,7 +4857,8 @@ local
               if is_bag_surface set_surface then
                 type_error fn_name context loc NONE NONE
                   "ArraysEx select requires an Array sort, not a Bag"
-              else if is_set_surface set_surface then
+              else if is_set_surface set_surface andalso
+                      #solver context <> SOME "Z3" then
                 if #solver context = SOME "cvc5" then
                   type_error fn_name context loc NONE NONE
                     "Z3 Set select is unavailable in the cvc5 dialect"
@@ -5086,9 +5123,10 @@ local
           SOME (left, _) => family left
         | NONE => ty
       val scrutinee_family = family scrutinee_sort
-      fun constructor ({tm, range, placeholder_constructor, ...}:
+      fun constructor ({tm, range, origin, ...}:
           function_signature) =
-        if placeholder_constructor andalso family range = scrutinee_family
+        if origin = PlaceholderConstructor andalso
+           family range = scrutinee_family
         then Option.map (fn subst => Term.inst subst tm)
           (Lib.total (Type.match_type range) scrutinee_sort)
         else NONE
@@ -5138,7 +5176,7 @@ local
       smt_name =
     let
       fun instantiate
-          ({tm, domain, domain_surface, range, placeholder_constructor, ...}:
+          ({tm, domain, domain_surface, range, origin, ...}:
             function_signature) =
         let
           val subst = Type.match_type range scrutinee_sort
@@ -5150,7 +5188,7 @@ local
         in
           case Redblackmap.peek (constructors, hol_name) of
             SOME ctor => if Term.is_var ctor andalso
-                            not placeholder_constructor then NONE else
+                            origin <> PlaceholderConstructor then NONE else
               SOME {smt_name = smt_name, hol_name = hol_name,
                 constructor = ctor, domain = domain,
                 domain_surface = domain_surface}
@@ -5181,8 +5219,7 @@ local
       (fn ((var, surface_sort), (tmdict, sigdict)) =>
         let val name = Lib.fst (Term.dest_var var)
         in
-          add_value_term_signature_with_surface name var [] []
-            (Term.type_of var) surface_sort (tmdict, sigdict)
+          add_local_signature ((name, var, surface_sort), (tmdict, sigdict))
         end)
       (tmdict, sigdict) bindings
 
@@ -5446,7 +5483,7 @@ local
         else
           let
             val detail = "apply operator '" ^ operator ^ "'"
-            val checked = apply_checked_args {ranked_select = false}
+            val checked = apply_checked_args MapApplication
               "typecheck_term" context loc detail head args
             val dictionary_term = t_with_term_args tmdict operator []
               (checked_term head :: List.map checked_term args)
@@ -5674,7 +5711,7 @@ local
                          val explicit = apply_operator loc syntax_loc "_" head
                            (List.map (fn force => force ()) checked_indices)
                        in
-                         apply_checked_args {ranked_select = false}
+                         apply_checked_args MapApplication
                            "typecheck_term" context loc
                            "higher-order application" explicit (force_args ())
                        end
@@ -5793,6 +5830,17 @@ local
         in
           checked_term_with_surface_sort expected_surface bag_tm
         end
+      fun application_form head =
+        case node_of head of
+          TermAscribed (ident, _) =>
+            (case node_of ident of
+               TermIdentifier name =>
+                 (case peek_signatures (sigdict, name) of
+                    SOME ({origin = LocalBinding, ...} :: _) =>
+                      LocalApplication
+                  | _ => MapApplication)
+             | _ => MapApplication)
+        | _ => MapApplication
       fun apply_head loc head args =
         case node_of head of
           TermIdentifier name =>
@@ -5804,30 +5852,34 @@ local
             let
               val head_checked = check head
               val checked_args = List.map check args
+              val z3 = #solver context = SOME "Z3"
+              val checked_application =
+                case z3_array_surface z3 (checked_surface_sort head_checked) of
+                  MapSort _ => true
+                | ArraySort _ => z3
+                | _ => false
               val result =
-                case checked_surface_sort head_checked of
-                  MapSort _ =>
-                    apply_checked_args {ranked_select = false}
-                      "typecheck_term" context loc
-                      "higher-order application" head_checked checked_args
-                | _ =>
-                    let
-                      val arg_terms = List.map checked_term checked_args
-                      val t =
-                        Term.list_mk_comb
-                          (checked_term head_checked, arg_terms)
-                        handle Feedback.HOL_ERR holerr =>
-                          type_error "typecheck_term" context loc NONE
-                            (SOME (checked_sort head_checked))
-                            ("invalid higher-order application: " ^
-                             Feedback.message_of holerr)
-                    in
-                      checked_term_of t
-                    end
+                if checked_application then
+                  apply_checked_args (application_form head) "typecheck_term"
+                    context loc "higher-order application"
+                    head_checked checked_args
+                else
+                  let
+                    val arg_terms = List.map checked_term checked_args
+                    val t =
+                      Term.list_mk_comb
+                        (checked_term head_checked, arg_terms)
+                      handle Feedback.HOL_ERR holerr =>
+                        type_error "typecheck_term" context loc NONE
+                          (SOME (checked_sort head_checked))
+                          ("invalid higher-order application: " ^
+                           Feedback.message_of holerr)
+                  in
+                    checked_term_of t
+                  end
               val _ =
-                if #solver context <> SOME "Z3" then
-                  note_surface_event context PartialApplicationUsed
-                else ()
+                if z3 then ()
+                else note_surface_event context PartialApplicationUsed
             in
               result
             end
@@ -5954,9 +6006,8 @@ local
                 end) bindings
             val (tmdict, sigdict) =
               List.foldl
-                (fn ((name, var, _, surface_sort), (tmdict, sigdict)) =>
-                  add_value_term_signature_with_surface name var [] []
-                    (Term.type_of var) surface_sort (tmdict, sigdict))
+                (fn ((name, var, _, surface), env) =>
+                  add_local_signature ((name, var, surface), env))
                 (tmdict, sigdict) checked_bindings
             val body_checked =
               typecheck_term_with_options elaborate_datatypes context
@@ -5999,11 +6050,7 @@ local
     let
       val vars = List.map (checked_sorted_var context tydict) vars
       val (tmdict, sigdict) =
-        List.foldl
-          (fn ((name, var, surface_sort), (tmdict, sigdict)) =>
-            add_value_term_signature_with_surface name var [] []
-              (Term.type_of var) surface_sort (tmdict, sigdict))
-          (tmdict, sigdict) vars
+        List.foldl add_local_signature (tmdict, sigdict) vars
       val body_checked =
         typecheck_term_with_options elaborate_datatypes context
           (tydict, tmdict, sigdict) body
@@ -6045,11 +6092,7 @@ local
       val _ = reject_duplicates (HOLset.empty String.compare) vars
       val vars = List.map (checked_sorted_var context tydict) vars
       val (tmdict, sigdict) =
-        List.foldl
-          (fn ((name, var, surface_sort), (tmdict, sigdict)) =>
-            add_value_term_signature_with_surface name var [] []
-              (Term.type_of var) surface_sort (tmdict, sigdict))
-          (tmdict, sigdict) vars
+        List.foldl add_local_signature (tmdict, sigdict) vars
       val body_checked =
         typecheck_term_with_options elaborate_datatypes context
           (tydict, tmdict, sigdict) body
@@ -6263,7 +6306,7 @@ local
               val ctor_tm = Term.mk_var (ctor_name_s,
                 boolSyntax.list_mk_fun (arg_tys, datatype_ty))
               val (tmdict, sigdict) =
-                add_term_signature true ctor_name_s ctor_tm
+                add_term_signature PlaceholderConstructor ctor_name_s ctor_tm
                   arg_tys arg_surface datatype_ty datatype_surface
                   (tmdict, sigdict)
 
@@ -6587,11 +6630,7 @@ local
     end
 
   fun add_sorted_vars_to_env vars (tmdict, sigdict) =
-    List.foldl
-      (fn ((vname, var, surface_sort), (tmdict, sigdict)) =>
-        add_value_term_signature_with_surface vname var [] []
-          (Term.type_of var) surface_sort (tmdict, sigdict))
-      (tmdict, sigdict) vars
+    List.foldl add_local_signature (tmdict, sigdict) vars
 
   fun typecheck_definition_body elaborate_datatypes context loc body
       (tydict, tmdict, sigdict) vars range_type range_surface =

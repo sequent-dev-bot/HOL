@@ -6601,6 +6601,35 @@ in
   ignore (assertion z3_options
     ("(let ((f (lambda ((x Int)) ((as const (Array Int Int)) 0)))) " ^
      "(= (f 1 2) 0))"));
+  let
+    fun script logic declarations body =
+      "(set-logic " ^ logic ^ ")\n" ^ declarations ^ "(assert " ^ body ^ ")\n"
+    fun check logic declarations body =
+      ignore (typecheck z3_options (script logic declarations body))
+    val array = "(declare-const a (Array Int Bool))\n"
+    val factory = "(declare-fun factory (Int) (Array Int Bool))\n"
+    val grouped = "(select (lambda ((i Int) (j Int)) (> i j)) 1 0)"
+  in
+    check "ALL" factory "(let ((b (factory 0))) (b 1))";
+    List.app (check "ALL" array)
+      ["(let ((b a)) (b 1))", "(let ((b a)) ((as b (Array Int Bool)) 1))"];
+    check "ALL" factory
+      ("(let ((factory ((as const (Array Bool Bool)) true))) " ^
+       "(factory true))");
+    check "ALL" "" "(forall ((a (Array Int Bool))) (a 1))";
+    expect_hol_error_contains "declared array is not callable"
+      "function arity mismatch" (fn () => check "ALL" array "(a 1)");
+    expect_hol_error_contains "anonymous Z3 array application"
+      "higher-order application" (fn () => check "ALL"
+        "(declare-fun factory (Int) (Array Int (-> Int Int Bool)))\n"
+        "((factory 0) 1 2 3)");
+    check "ALL" "" grouped;
+    expect_hol_error_contains "grouped select without ArraysEx"
+      "select is unavailable" (fn () => check "QF_LIA" "" grouped);
+    expect_hol_error_contains "implicit select without ArraysEx"
+      "select is unavailable" (fn () => check "QF_LIA" ""
+        "(let ((f (lambda ((i Int)) true))) (f 1))")
+  end;
   let val {surface_flags, ...} = typecheck z3_options
     ("(set-logic ALL)\n(assert (let ((f (lambda ((x Int)) " ^
      "(lambda ((i Int) (j Int)) true)))) (select (f 1) 2 3)))\n")
@@ -6650,6 +6679,18 @@ in
     expect_hol_error_contains "Set is not a rank-two callback"
       "seq.mapi callback sort mismatch" (fn () =>
         ignore (with_set "(= (seq.mapi s 0 (seq.unit 1)) (seq.unit true))"))
+  end;
+  let
+    fun select index = #assertions (typecheck z3_options
+      ("(set-logic ALL)\n(declare-const s (Set (-> Int Int Bool)))\n" ^
+       "(assert (select s " ^ index ^ "))\n"))
+  in
+    assert (List.exists pred_setSyntax.is_in
+      (select "(lambda ((i Int) (j Int)) true)"),
+      "Z3 Set select should construct a membership term");
+    expect_hol_error_contains "Z3 Set select index has the wrong rank"
+      "ArraysEx select surface sort mismatch" (fn () =>
+        ignore (select "(lambda ((i Int)) (lambda ((j Int)) true))"))
   end;
   ignore (assertion z3_options
     ("(select (select ((as const (Array Int (Set Int))) " ^
