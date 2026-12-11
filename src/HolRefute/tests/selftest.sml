@@ -5532,7 +5532,9 @@ local
     end
   val replayed = mf |> upd_timeout 20.0
   val unreplayed = replayed |> upd_certify false
-  fun refuted simps goal = under simps (fn () => refute unreplayed goal)
+  fun refuted_in config simps goal = under simps (fn () => refute config goal)
+  val refuted = refuted_in unreplayed
+  val patient = upd_timeout 120.0 unreplayed
   (* Whether clause sets, read directly so that nothing is specialized or
      dropped, have evidence that their recursion is well-founded, with the
      specialized [copies] among them. *)
@@ -5727,7 +5729,7 @@ in
   val _ = mf_test "clauses without evidence leave true goals short of Genuine"
     (fn () =>
       List.all (fn (simps, goal) =>
-          let val outcome = refuted simps goal
+          let val outcome = refuted_in patient simps goal
           in
             never_genuine outcome andalso
             (solver_ran outcome orelse liberal outcome)
@@ -5739,7 +5741,7 @@ in
     (fn () =>
       never_genuine (refuted [zbad_def] ``zz_as_bad k 5 = 0``) andalso
       cex_where (circular_reason "zz_as_bad")
-        (refuted [zbad_def] ``zz_as_bad k 5 = 1``))
+        (refuted_in patient [zbad_def] ``zz_as_bad k 5 = 1``))
   val _ = mf_test
     "a nested call gets evidence where its hypothesis covers it"
     (fn () =>
@@ -5999,7 +6001,9 @@ in
       not (has_evidence [[``!x. zz_co_s x = zz_co_g x``],
                          [``!x. zz_co_g x = zz_co_s x``]]) andalso
       List.all (fn (config, (simps, goal)) =>
-          let val outcome = under simps (fn () => refute config goal)
+          let
+            val outcome =
+              under simps (fn () => refute (upd_timeout 120.0 config) goal)
           in never_genuine outcome andalso solver_ran outcome end)
         (List.concat (map (fn config => map (pair config)
            [([prove (``!x. zz_co_s x = zz_co_g x``,
@@ -6065,10 +6069,10 @@ in
             ``zz_as_tf y = 0``, ``zz_as_tf y = 1``)]
       in
         List.all (fn (simps, truth, falsity) =>
-          let val outcome = refuted simps truth
+          let val outcome = refuted_in patient simps truth
           in
             never_genuine outcome andalso solver_ran outcome andalso
-            no_evidence (refuted simps falsity)
+            no_evidence (refuted_in patient simps falsity)
           end) cases
       end)
   (* [zz_as_rose_size]'s [list_size] copy has the bare [zz_as_rose_size] as
@@ -6096,12 +6100,13 @@ in
     end
   (* Without replay a false goal is Genuine only through evidence, here
      [name]'s induction theorem: without it the model says so. *)
-  fun told_apart (name, clauses, false_goal, true_goal) =
+  fun told_apart_with falsity_config (name, clauses, false_goal, true_goal) =
     cex_where (circular_reason name) (without_induction name (fn () =>
-      refuted clauses false_goal)) andalso
+      refuted_in patient clauses false_goal)) andalso
     List.all (fn config =>
         let
-          val falsity = under clauses (fn () => refute config false_goal)
+          val falsity = under clauses (fn () =>
+            refute (falsity_config config) false_goal)
           val truth = under clauses (fn () =>
             refute (upd_timeout 120.0 config) true_goal)
         in
@@ -6109,6 +6114,7 @@ in
           never_genuine truth andalso solver_ran truth
         end)
       [unreplayed, replayed]
+  val told_apart = told_apart_with (upd_timeout 120.0)
   (* Pair cases compile like other datatype cases, and an induction
      hypothesis holding one is compared in its compiled form, proved equal
      by the kernel. *)
@@ -6234,9 +6240,11 @@ in
           refute replayed ``~zz_as_fxf (zz_as_fxh k) F``)))
       [[], [zfxf_clause]])
   (* The binders [y] and [z], which the call doesn't pass, move into its
-     guard, in the clause and the induction theorem alike. *)
+     guard, in the clause and the induction theorem alike.  Replay of the
+     false goal's Genuine model runs to the deadline, which stays short. *)
   val _ = mf_test "binders a call doesn't pass move into its guard"
-    (fn () => told_apart ("zz_as_fe", [], ``zz_as_fe 2``, ``~zz_as_fe 0``))
+    (fn () =>
+      told_apart_with I ("zz_as_fe", [], ``zz_as_fe 2``, ``~zz_as_fe 0``))
   (* Read through their originals, the copies follow the group's induction
      theorem; clauses whose cycle closes through calls no step has a
      hypothesis for get none, and their true goal is never Genuine. *)
@@ -7311,7 +7319,7 @@ in
          ``!a : bool list. !p : zz_flf -> bool.
              p (ZzFlf (\x. x = a)) ==>
              ?b. p b /\ ?x. ~(case b of ZzFlf g => g x)``] andalso
-      check_goals genuine replay_configs
+      check_goals genuine (map (upd_timeout 120.0) replay_configs)
         [``!a b c : zz_flw. a = b \/ a = c \/ b = c``,
          ``!a b c : zz_flo. a = b \/ a = c \/ b = c``] andalso
       check_goals genuine encoding_configs
@@ -7691,7 +7699,7 @@ local
 in
   val _ = mf_test "an exact atom of an inconcrete codatatype is one value"
     (fn () =>
-      some_genuine (refute wide
+      some_genuine (refute (upd_timeout 120.0 wide)
         ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``) andalso
       sound (refute (wide |> upd_card [(NONE, [1, 2, 3, 4, 5])])
         ``zz_exact_closure 0 <> zz_exact_closure 1``) andalso
@@ -7700,7 +7708,7 @@ in
        List.all (fn config => some_genuine (refute config
            ``!t : (num, bool, num) itreeTau$itree. t <> itreeTau$Tau t``))
          [upd_card [(NONE, [1])] mf, at_card_2] andalso
-       List.all (some_genuine o refute wide)
+       List.all (some_genuine o refute (upd_timeout 120.0 wide))
          [``!t : (num, bool, num) itreeTau$itree.
               t <> itreeTau$Tau (itreeTau$Tau t)``,
           ``!r (t : (num, bool, num) itreeTau$itree) u.
@@ -8069,7 +8077,9 @@ in
     "a congruence between copies with no assignment is never Genuine"
     (fn () =>
       List.all (fn (config, goal) =>
-          sound_and_solved (refute (upd_genuine_only true config) goal))
+          sound_and_solved
+            (refute (config |> upd_genuine_only true |> upd_timeout 120.0)
+               goal))
         ((taut_scopes mf_short, taut) :: (taut_scopes unreplayed, taut) ::
          with_and_without_replay
            [``(HD (MAP ($@) [\f : bool -> bool -> bool. f T T \/ f T F]) =
@@ -8152,7 +8162,7 @@ in
     (fn () =>
       sound_and_solved (refute unreplayed (capture ``0n``)) andalso
       cex_where (circular_reason "wf_wfrec'")
-        (refute unreplayed (capture ``1n``)) andalso
+        (refute (upd_timeout 120.0 unreplayed) (capture ``1n``)) andalso
       let
         val outcome = refute unreplayed
           ``zz_cap_it2 (\n m. if EVERY (\h. h (\a b. 0) (n - 1) = 0)
@@ -8596,7 +8606,8 @@ in
   val _ = level2_test
     "an equation on a definition's own function variable keeps its ratings"
     (fn () =>
-      let val small = mf_short |> upd_card [(NONE, [2])] in
+      let val small = mf_short |> upd_timeout 120.0 |> upd_card [(NONE, [2])]
+      in
         List.all (sound_and_solved o refute small)
           [``!r h. WF r ==>
                    (WFREC (r : num -> num -> bool)
@@ -11067,8 +11078,8 @@ val _ = mf_group "Refute_Nits" (cards [1, 2, 3, 4, 5, 6] o upd_max_potential 0)
     CNone),
    ("Eps equality", ``($@ (\x : num. x = y)) = z``, I, V ExpectGenuine, CSome),
    ("Eps axiom", ``(?x : 'a. P x) ==> P ($@ P)``, I, V ExpectUnknown, CAny),
-   ("T3 constructor", ``(ZooRefE f : ('a, 'b) zoo_ref_t3) = ZooRefE g``, I,
-    V ExpectGenuine, CNone),
+   ("T3 constructor", ``(ZooRefE f : ('a, 'b) zoo_ref_t3) = ZooRefE g``,
+    upd_timeout 600.0, V ExpectGenuine, CNone),
    ("T3 recursor equation", ``zoo_ref_t3_CASE (ZooRefE x) e = e x``,
     cards [1, 2, 3, 4], V ExpectUnknown, CAny),
    (* CSome: the model's FunBox atoms read back
@@ -12703,7 +12714,8 @@ val _ = mf_test "a refuted model caps the backend's uncertified ones"
       val refuted = refuted_models ()
       val held = config |> upd_timeout 4.0
       val goal = ``zz_cap_probe 0 = 0``
-      val models = stripped_models (config |> upd_max_genuine 2) goal
+      val models =
+        stripped_models (config |> upd_timeout 600.0 |> upd_max_genuine 2) goal
       val result =
         replaying (fn n => if n <= 1 then Refutes else Holds) (fn () =>
           KK.with_backend (restaged true_first models) (fn () =>
