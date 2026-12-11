@@ -6355,6 +6355,9 @@ let
   val partial_callback =
     "(let ((cb (lambda ((k Int) (i Int) (x Int)) true))) " ^
     "(= (seq.mapi (cb 0) 0 xs) (seq.unit true)))"
+  fun constant_callback callback =
+    "(= (seq.mapi (select ((as const (Array Int (-> Int Int Bool))) " ^
+    callback ^ ") 0) 0 xs) (seq.unit true))"
   fun holsmt_app name args =
     let
       val const = Term.prim_mk_const {Thy = "HolSmt", Name = name}
@@ -6573,8 +6576,15 @@ in
     ("(= (seq.mapi (lambda ((i Int)) (lambda ((x Int)) true)) 0 xs) " ^
      "(seq.unit true))"));
   ignore (assertion z3_options
-    ("(let ((cb (lambda ((k Int)) (lambda ((i Int) (x Int)) (= (+ i k) x))))) " ^
-     "(= (seq.mapi (cb 1) 0 xs) (seq.unit true)))"));
+    ("(let ((f (lambda ((a (Array Int Bool))) " ^
+     "(lambda ((i Int) (x Int)) (select a x))))) " ^
+     "(= (seq.mapi (f (lambda ((k Int)) true)) 0 xs) (seq.unit true)))"));
+  expect_hol_error_contains "constant array ascribing callback rank"
+    "constant array payload has the wrong range sort" (fn () =>
+      ignore (assertion z3_options (constant_callback
+        "(lambda ((i Int)) (lambda ((x Int)) true))")));
+  ignore (assertion z3_options
+    (constant_callback "(lambda ((i Int) (x Int)) true)"));
   expect_hol_error_contains "seq.mapi with an extra binder"
     "seq.mapi callback sort mismatch" (fn () =>
       ignore (assertion z3_options
@@ -6590,6 +6600,9 @@ in
   ignore (assertion z3_options
     ("(= (seq.mapi (lambda ((i Int) (x Int)) (lambda ((k Int)) true)) 0 xs) " ^
      "(seq.unit ((as const (Array Int Bool)) true)))"));
+  ignore (assertion z3_options
+    ("(= (select (seq.nth (seq.mapi (lambda ((i Int) (x Int)) " ^
+     "(lambda ((k Int)) k)) 0 xs) 0) 0) 0)"));
   let
     fun evaluates (operator, body) =
       let

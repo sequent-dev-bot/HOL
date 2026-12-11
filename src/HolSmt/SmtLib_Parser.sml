@@ -3573,12 +3573,12 @@ local
         Type.compare (right_ty, smtstr_ty) = EQUAL
     | _ => false
 
-  fun surface_sort_matches {ranked, aliases} left right =
+  fun surface_sort_matches {z3, string_alias} left right =
     let
       fun pairs (d, r) (d', r') =
         matches (d, d') andalso matches (r, r')
       and matches (expected, actual) =
-        (aliases andalso string_seq_unicode_alias expected actual) orelse
+        (string_alias andalso string_seq_unicode_alias expected actual) orelse
         (case (expected, actual) of
            (PolySort _, _) => true
          | (RigidSort expected_ty, RigidSort actual_ty) =>
@@ -3589,24 +3589,24 @@ local
              Lib.can (Type.match_type expected_ty) actual_ty andalso
              ListPair.allEq matches (expected_args, actual_args)
          | (MapSort (k, d, r), MapSort (k', d', r')) =>
-             (not ranked orelse k = k') andalso pairs (d, r) (d', r')
+             (not z3 orelse k = k') andalso pairs (d, r) (d', r')
          | (ArraySort left, ArraySort right) => pairs left right
          | (MapSort (1, d, r), ArraySort right) =>
-             aliases andalso pairs (d, r) right
+             z3 andalso pairs (d, r) right
          | (ArraySort left, MapSort (1, d, r)) =>
-             aliases andalso pairs left (d, r)
+             z3 andalso pairs left (d, r)
          | _ => false)
     in
       matches (left, right)
     end
 
   fun surface_sort_compatible (context : typecheck_context) =
-    surface_sort_matches {ranked = #solver context = SOME "Z3", aliases = false}
+    surface_sort_matches {z3 = #solver context = SOME "Z3", string_alias = false}
 
   fun dialect_sorts_equivalent (context : typecheck_context) left right =
     let
       val z3 = #solver context = SOME "Z3"
-      val matches = surface_sort_matches {ranked = z3, aliases = z3}
+      val matches = surface_sort_matches {z3 = z3, string_alias = z3}
     in
       (not z3 andalso string_seq_unicode_alias left right) orelse
       matches left right orelse matches right left
@@ -4628,17 +4628,17 @@ local
           | ("store", _) =>
               arity_mismatch "store" 3 (List.length arg_sorts)
           | _ => ()
+      fun sequence_element sequence =
+        case checked_surface_sort sequence of
+          ConstructorSort (ty, [element]) =>
+            if listSyntax.is_list_type ty then SOME element else NONE
+        | _ => NONE
       fun check_indexed_callback () =
         let
           val z3 = #solver context = SOME "Z3"
           val equivalent = dialect_sorts_equivalent context
           fun matches _ NONE = true
             | matches actual (SOME expected) = equivalent actual expected
-          fun sequence_element sequence =
-            case checked_surface_sort sequence of
-              ConstructorSort (ty, [element]) =>
-                if listSyntax.is_list_type ty then SOME element else NONE
-            | _ => NONE
           fun check callback domains result =
             let
               val domains = SOME (RigidSort intSyntax.int_ty) :: domains
@@ -4861,6 +4861,8 @@ local
               (checked_surface_sort map)])
         | ("seq.foldli", _ :: _ :: acc :: _) => checked_surface_sort acc
         | ("seq.fold_lefti", _ :: _ :: acc :: _) => checked_surface_sort acc
+        | ("seq.nth", [sequence, _]) =>
+            Option.getOpt (sequence_element sequence, RigidSort sort)
         | ("seq.to.re", [sequence]) =>
             if sort = SmtLib_Theories.reglan_ty then RigidSort sort
             else ConstructorSort (sort, [checked_surface_sort sequence])
@@ -5656,8 +5658,15 @@ local
             handle Feedback.HOL_ERR _ =>
               type_error "typecheck_term" context (loc_of term_ast)
                 NONE (SOME expected) "Z3 const result must have Array or Set sort"
+          val surface_matches =
+            case expected_surface of
+              ArraySort (_, element) =>
+                #solver context <> SOME "Z3" orelse
+                surface_sort_compatible context element
+                  (checked_surface_sort payload)
+            | _ => true
           val _ =
-            if checked_sort payload = range then ()
+            if checked_sort payload = range andalso surface_matches then ()
             else type_error "typecheck_term" context (loc_of term_ast)
               (SOME range) (SOME (checked_sort payload))
               "constant array payload has the wrong range sort"
