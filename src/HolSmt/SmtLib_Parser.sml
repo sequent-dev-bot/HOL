@@ -4431,12 +4431,17 @@ local
 
   and apply_checked_args fn_name context loc detail head args =
     let
-      fun apply_one position rator arg =
+      val z3 = #solver context = SOME "Z3"
+      fun apply_one position remaining rator arg =
         let
           val rator_sort = checked_sort rator
           val (domain_surface, range_surface) =
             case checked_surface_sort rator of
-              MapSort (_, domain, range) => (domain, range)
+              MapSort (rank, domain, range) =>
+                if z3 andalso remaining < rank then
+                  type_error fn_name context loc NONE (SOME rator_sort)
+                    (detail ^ " cannot partially apply a Z3 binder group")
+                else (domain, range)
             | _ =>
                 type_error fn_name context loc NONE (SOME rator_sort)
                   (detail ^ " expected a map-sorted term before argument " ^
@@ -4466,10 +4471,11 @@ local
             (instantiate_surface_sort subst range_surface)
             (Term.mk_comb (rator_term, arg_term))
         end
-      fun loop _ rator [] = rator
-        | loop position rator (arg :: rest) =
-            loop (position + 1) (apply_one position rator arg) rest
-      val result = loop 1 head args
+      fun loop _ _ rator [] = rator
+        | loop position remaining rator (arg :: rest) =
+            loop (position + 1) (remaining - 1)
+              (apply_one position remaining rator arg) rest
+      val result = loop 1 (List.length args) head args
       val _ =
         if not (List.null args) andalso
            (case checked_surface_sort result of MapSort _ => true | _ => false)
@@ -4624,6 +4630,7 @@ local
           | _ => ()
       fun check_indexed_callback () =
         let
+          val z3 = #solver context = SOME "Z3"
           val equivalent = dialect_sorts_equivalent context
           fun matches _ NONE = true
             | matches actual (SOME expected) = equivalent actual expected
@@ -4641,16 +4648,23 @@ local
               fun consume range [] =
                     if matches range result then range else mismatch ()
                 | consume (MapSort (_, domain, range)) (expected :: rest) =
-                    if matches domain expected then consume range rest
-                    else mismatch ()
+                    consume_arg domain range expected rest
+                | consume (ArraySort (domain, range)) (expected :: rest) =
+                    if z3 then mismatch ()
+                    else consume_arg domain range expected rest
                 | consume _ _ = mismatch ()
+              and consume_arg domain range expected rest =
+                if matches domain expected then consume range rest
+                else mismatch ()
               val surface = checked_surface_sort callback
+              val _ =
+                if not z3 orelse
+                   (case surface of
+                      MapSort (rank, _, _) => rank = List.length domains
+                    | _ => false)
+                then () else mismatch ()
             in
-              case surface of
-                MapSort (rank, _, _) =>
-                  if rank = List.length domains then consume surface domains
-                  else mismatch ()
-              | _ => mismatch ()
+              consume surface domains
             end
         in
           case (builtin, args) of

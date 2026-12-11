@@ -6316,6 +6316,11 @@ end
 
 fun smtlib_seq_dialect_builders_success () =
 let
+  val neutral_options = {
+    dict_logic = NONE,
+    solver = NONE,
+    elaborate_datatypes = false
+  }
   val z3_options = {
     dict_logic = NONE,
     solver = SOME "Z3",
@@ -6343,6 +6348,13 @@ let
   val minus_one = intSyntax.term_of_int (Arbint.fromInt ~1)
   val ninety_nine = intSyntax.term_of_int (Arbint.fromInt 99)
   val three = intSyntax.term_of_int (Arbint.fromInt 3)
+  val nested_array_callback =
+    "(set-logic ALL)\n" ^
+    "(declare-const cb (Array Int (Array Int Bool)))\n" ^
+    "(assert (= (seq.mapi cb 0 (seq.unit 1)) (seq.unit true)))\n"
+  val partial_callback =
+    "(let ((cb (lambda ((k Int) (i Int) (x Int)) true))) " ^
+    "(= (seq.mapi (cb 0) 0 xs) (seq.unit true)))"
   fun holsmt_app name args =
     let
       val const = Term.prim_mk_const {Thy = "HolSmt", Name = name}
@@ -6551,10 +6563,18 @@ in
     (boolSyntax.mk_eq (listSyntax.mk_foldl (fold, zero, xs), zero));
   expect_hol_error_contains "seq.mapi with nested unary arrays"
     "seq.mapi callback sort mismatch" (fn () =>
-      ignore (typecheck z3_options
-        ("(set-logic ALL)\n" ^
-         "(declare-const cb (Array Int (Array Int Bool)))\n" ^
-         "(assert (= (seq.mapi cb 0 (seq.unit 1)) (seq.unit true)))\n")));
+      ignore (typecheck z3_options nested_array_callback));
+  ignore (typecheck neutral_options nested_array_callback);
+  expect_hol_error_contains "seq.mapi with partially applied lambda"
+    "cannot partially apply a Z3 binder group" (fn () =>
+      ignore (assertion z3_options partial_callback));
+  ignore (assertion neutral_options partial_callback);
+  ignore (assertion neutral_options
+    ("(= (seq.mapi (lambda ((i Int)) (lambda ((x Int)) true)) 0 xs) " ^
+     "(seq.unit true))"));
+  ignore (assertion z3_options
+    ("(let ((cb (lambda ((k Int)) (lambda ((i Int) (x Int)) (= (+ i k) x))))) " ^
+     "(= (seq.mapi (cb 1) 0 xs) (seq.unit true)))"));
   expect_hol_error_contains "seq.mapi with an extra binder"
     "seq.mapi callback sort mismatch" (fn () =>
       ignore (assertion z3_options
