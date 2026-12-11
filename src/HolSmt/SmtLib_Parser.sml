@@ -4146,6 +4146,12 @@ local
         "ArraysEx select is unavailable in the selected logic"
     else ()
 
+  fun select_term (context : typecheck_context) surface (array, index)
+      array_select =
+    if #solver context <> SOME "cvc5" andalso is_set_surface surface then
+      pred_setSyntax.mk_in (index, array)
+    else array_select (array, index)
+
   fun add_signature name sig_entry sigdict =
     Library.extend_dict ((name, sig_entry), sigdict)
 
@@ -4467,12 +4473,13 @@ local
       fun apply_one position remaining rator arg =
         let
           val rator_sort = checked_sort rator
+          val rator_surface = checked_surface_sort rator
           fun not_callable () =
             type_error fn_name context loc NONE (SOME rator_sort)
               (detail ^ " expected a map-sorted term before argument " ^
                Int.toString position)
           val (domain_surface, range_surface) =
-            case z3_array_surface z3 (checked_surface_sort rator) of
+            case z3_array_surface z3 rator_surface of
               MapSort (rank, domain, range) =>
                 if z3 andalso remaining < rank then
                   type_error fn_name context loc NONE (SOME rator_sort)
@@ -4505,7 +4512,8 @@ local
         in
           checked_term_with_surface_sort
             (instantiate_surface_sort subst range_surface)
-            (Term.mk_comb (rator_term, arg_term))
+            (select_term context rator_surface (rator_term, arg_term)
+              Term.mk_comb)
         end
       fun loop _ _ rator [] = rator
         | loop position remaining rator (arg :: rest) =
@@ -4746,10 +4754,11 @@ local
             ("seq.map", [callback, sequence]) =>
               if z3 then
                 mapped (check callback [sequence_element sequence] NONE)
-              else
-                (case callback_sort (checked_surface_sort callback) of
-                   SOME (_, _, range) => mapped range
-                 | NONE => NONE)
+              else NONE
+          | ("seq.nth", [sequence, _]) =>
+              if z3 then Option.map (fn surface => fn _ => surface)
+                (sequence_element sequence)
+              else NONE
           | ("seq.mapi", [callback, _, sequence]) =>
               mapped (check callback [index, sequence_element sequence] NONE)
           | (operator, [callback, acc, sequence]) =>
@@ -4938,10 +4947,9 @@ local
         | ("bag.map", map :: _) =>
             collection_result_surface (terminal_map_surface
               (checked_surface_sort map)) sort
-        | ("seq.map", _) =>
-            ConstructorSort (sort, [RigidSort (listSyntax.dest_list_type sort)])
-        | ("seq.nth", [sequence, _]) =>
-            Option.getOpt (sequence_element sequence, RigidSort sort)
+        | ("seq.map", map :: _) =>
+            ConstructorSort (sort, [terminal_map_surface
+              (checked_surface_sort map)])
         | ("seq.to.re", [sequence]) =>
             if sort = SmtLib_Theories.reglan_ty then RigidSort sort
             else ConstructorSort (sort, [checked_surface_sort sequence])
@@ -5034,13 +5042,10 @@ local
                  else read_builtin tmdict name [] arg_terms
                val t =
                  (case (builtin, args) of
-                    ("select", [set_tm, element]) =>
-                      if is_set_surface (checked_surface_sort set_tm) andalso
-                         #solver context <> SOME "cvc5" then
-                        pred_setSyntax.mk_in
-                          (checked_term element, checked_term set_tm)
-                      else
-                        read_builtin tmdict name [] arg_terms
+                    ("select", [array, index]) =>
+                      select_term context (checked_surface_sort array)
+                        (checked_term array, checked_term index)
+                        (fn _ => read_builtin tmdict name [] arg_terms)
                   | ("store", [set_tm, element, value]) =>
                       if is_set_surface (checked_surface_sort set_tm) andalso
                          #solver context <> SOME "cvc5" andalso
@@ -5555,7 +5560,7 @@ local
             let val value = check term
             in
               case array_index_element context (checked_surface_sort value) of
-                SOME (index, element) => (index, element, checked_term value)
+                SOME (index, element) => (index, element, value)
               | NONE => reject (loc_of term) "expects Array operands"
             end
           val arrays = List.map array_arg args
@@ -5585,11 +5590,13 @@ local
             case signatures of
               SOME entries => List.map #tm entries
             | NONE => []
-          val operands = List.map (fn (_, _, array) => array) arrays
+          val operands = List.map (checked_term o #3) arrays
           val x = Term.variant (Term.free_varsl (functions @ operands))
             (Term.mk_var ("array_map_x", surface_sort_type index))
           val selections =
-            List.map (fn (_, _, array) => Term.mk_comb (array, x)) arrays
+            List.map (fn (_, _, array) =>
+              select_term context (checked_surface_sort array)
+                (checked_term array, x) Term.mk_comb) arrays
           val selected_sorts = List.map surface_sort_type elements
           fun result_matches actual =
             case rank of

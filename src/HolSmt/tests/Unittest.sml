@@ -6639,6 +6639,17 @@ in
       same_application array "(let ((const a)) ((as const Bool) 1))"
         "(select a 1)";
       same_application ranked "((as g Bool) 1)" "(g 1)";
+      let
+        val set = "(declare-const s (Set Int))\n"
+      in
+        same_application set "(let ((b s)) (b 1))" "(select s 1)";
+        same_application "(declare-const s (Array Int (Set Int)))\n"
+          "(let ((b s)) (b 0 1))" "(select (select s 0) 1)";
+        same_application set "(let ((b (store s 2 true))) (b 1))"
+          "(select (store s 2 true) 1)";
+        same_application (set ^ "(declare-fun g (Bool) Bool)\n")
+          "(select ((_ map g) s) 1)" "(g (select s 1))"
+      end;
       List.app (fn declaration =>
         List.app (reject "function arity mismatch" declaration)
           ["(a 1)", "((as a (-> Int Bool)) 1)"])
@@ -6734,6 +6745,24 @@ in
      "(lambda ((k Int)) (= k x))) " ^
      "((as const (Set Int)) false) (seq.unit 1)) " ^
      "(lambda ((k Int)) (= k 1)))"));
+  let
+    val nth_array = "(set-logic ALL)\n" ^
+      "(declare-const xs (Seq (Array Int Int)))\n" ^
+      "(assert (= (select (seq.nth xs 0) 1) 0))\n"
+    val map_curried = "(= (seq.map (lambda ((x Int)) (lambda ((y Int)) true)) xs) " ^
+      "(seq.unit (lambda ((y Int)) true)))"
+  in
+    ignore (typecheck z3_options nth_array);
+    List.app (fn options =>
+      expect_hol_error_contains "non-Z3 seq.nth exposes no Array surface"
+        "ArraysEx select requires an Array sort"
+        (fn () => ignore (typecheck options nth_array)))
+      [neutral_options, cvc5_options];
+    ignore (assertion z3_options map_curried);
+    expect_hol_error_contains "neutral seq.map keeps the terminal range"
+      "arguments must have the same surface sort"
+      (fn () => ignore (assertion neutral_options map_curried))
+  end;
   expect_hol_error_contains "seq.map with a two-binder group"
     "seq.map callback sort mismatch" (fn () =>
       ignore (assertion z3_options
