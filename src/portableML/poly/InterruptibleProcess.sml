@@ -5,22 +5,6 @@ struct
    The fork fallback participates too, so it cannot inherit fast-path FDs. *)
 val spawn_lock = Mutex.mutex ()
 
-(* Retire ownership and close as one cancellation-deferred transition. An
-   interrupt must neither lose an open FD nor leave a closed FD registered
-   for cleanup: another thread may already have reused its number. Preserve
-   the caller's current attributes (also when already inside cleanup). *)
-fun close_owned descriptors fd =
-  let
-    val attributes = Thread.getAttributes ()
-    val _ = Thread.setAttributes
-      [Thread.InterruptState Thread.InterruptDefer]
-    val _ =
-      (descriptors := List.filter (fn other => other <> fd) (!descriptors);
-       Posix.IO.close fd)
-      handle e =>
-        ((Thread.setAttributes attributes handle _ => ()); raise e)
-  in Thread.setAttributes attributes end
-
 (* Raised only before opening the command gate: retrying the fork route
    cannot run the user's command twice. *)
 exception FastUnavailable
@@ -67,21 +51,17 @@ local
     (getSymbol (loadExecutable ()) ("posix_spawnattr_" ^ name),
      (cPointer,argument),cInt)
     handle Foreign _ => fn _ => raise FastUnavailable
-  val attr_init = buildCall1
-    (getSymbol (loadExecutable ()) "posix_spawnattr_init",cPointer,cInt)
+  fun pointer_call name = buildCall1
+    (getSymbol (loadExecutable ()) name,cPointer,cInt)
     handle Foreign _ => fn _ => raise FastUnavailable
-  val attr_destroy = buildCall1
-    (getSymbol (loadExecutable ()) "posix_spawnattr_destroy",cPointer,cInt)
-    handle Foreign _ => fn _ => raise FastUnavailable
+  val attr_init = pointer_call "posix_spawnattr_init"
+  val attr_destroy = pointer_call "posix_spawnattr_destroy"
   val attr_setflags = attribute "setflags" cShort
   val attr_setpgroup = attribute "setpgroup" cInt
   val attr_setsigmask = attribute "setsigmask" cPointer
   val attr_setsigdefault = attribute "setsigdefault" cPointer
-  fun sigset name = buildCall1
-    (getSymbol (loadExecutable ()) name,cPointer,cInt)
-    handle Foreign _ => fn _ => raise FastUnavailable
-  val sigemptyset = sigset "sigemptyset"
-  val sigfillset = sigset "sigfillset"
+  val sigemptyset = pointer_call "sigemptyset"
+  val sigfillset = pointer_call "sigfillset"
   val sigdelset = buildCall2
     (getSymbol (loadExecutable ()) "sigdelset",(cPointer,cInt),cInt)
     handle Foreign _ => fn _ => raise FastUnavailable
@@ -203,15 +183,35 @@ local
     (getSymbol (loadExecutable ()) "signal",(cInt,cPointer),cPointer)
     handle Foreign _ => fn _ => Memory.null
   val signals = List.tabulate (64,fn i => i + 1)
+  fun reset_signal number =
+    ignore (set_handler (number,Memory.null) handle Foreign _ => Memory.null)
 in
   (* Signal 0 is invalid, so this call changes no disposition. *)
-  fun prepare_signal_handling () =
-    ignore (set_handler (0,Memory.null) handle Foreign _ => Memory.null)
-  fun default_signal_handling () =
-    List.app (fn number => ignore (set_handler (number,Memory.null)
-                                   handle Foreign _ => Memory.null))
-      signals
+  fun prepare_signal_handling () = reset_signal 0
+  fun default_signal_handling () = List.app reset_signal signals
 end
+
+fun owned_pipes () =
+  let
+    val descriptors = ref ([] : Posix.IO.file_desc list)
+    (* Both launchers defer interrupts through removal and close, so
+       cleanup cannot close a descriptor another thread has since reused. *)
+    fun close fd =
+      (descriptors := List.filter (fn other => other <> fd) (!descriptors);
+       Posix.IO.close fd)
+    fun close_all () =
+      let val fds = !descriptors
+          val _ = descriptors := []
+      in List.app (fn fd => Posix.IO.close fd handle _ => ()) fds end
+    fun pipe () =
+      let val p as {infd,outfd} = Posix.IO.pipe ()
+      in (* Register both before either setfd can fail. *)
+         descriptors := infd :: outfd :: !descriptors;
+         Posix.IO.setfd (infd,Posix.IO.FD.cloexec);
+         Posix.IO.setfd (outfd,Posix.IO.FD.cloexec);
+         p
+      end
+  in {pipe=pipe,close=close,close_all=close_all} end
 
 fun fork_system command =
   let
@@ -223,24 +223,11 @@ fun fork_system command =
     val locked = ref false
     fun unlock () = if !locked then
       (locked := false; Mutex.unlock spawn_lock) else ()
-    val descriptors = ref ([] : Posix.IO.file_desc list)
-    fun close fd = close_owned descriptors fd
-    fun close_all () =
-      let val fds = !descriptors
-          val _ = descriptors := []
-      in List.app (fn fd => Posix.IO.close fd handle _ => ()) fds;
-         unlock ()
-      end
+    val {pipe,close,close_all=close_pipes} = owned_pipes ()
+    fun close_all () = (close_pipes (); unlock ())
     val _ = defer ()
     val _ = (Mutex.lock spawn_lock; locked := true)
       handle e => reraise e
-    fun pipe () =
-      let val p as {infd,outfd} = Posix.IO.pipe ()
-      in descriptors := infd :: outfd :: !descriptors;
-         Posix.IO.setfd (infd,Posix.IO.FD.cloexec);
-         Posix.IO.setfd (outfd,Posix.IO.FD.cloexec);
-         p
-      end
     val ({infd,outfd},{infd = script,outfd = writer}) =
       ((pipe (),pipe ()) handle e => (close_all (); reraise e))
     (* Like spawn_system: native blocking reap of the killed supervisor,
@@ -338,22 +325,10 @@ fun spawn_system signal_flags launcher command =
     fun defer () = Thread.setAttributes
       [Thread.InterruptState Thread.InterruptDefer]
     fun restore () = Thread.setAttributes attributes
-    val descriptors = ref ([] : Posix.IO.file_desc list)
+    val {pipe,close,close_all} = owned_pipes ()
     val locked = ref false
     fun unlock () = if !locked then
       (locked := false; Mutex.unlock spawn_lock) else ()
-    fun close fd = close_owned descriptors fd
-    fun close_all () =
-      let val fds = !descriptors
-          val _ = descriptors := []
-      in List.app (fn fd => Posix.IO.close fd handle _ => ()) fds end
-    fun pipe () =
-      let val {infd,outfd} = Posix.IO.pipe ()
-          (* Register both before either setfd can fail. *)
-          val _ = descriptors := infd :: outfd :: !descriptors
-          val _ = Posix.IO.setfd (infd,Posix.IO.FD.cloexec)
-          val _ = Posix.IO.setfd (outfd,Posix.IO.FD.cloexec)
-      in {infd=infd,outfd=outfd} end
     val process = ref NONE
     val group = ref NONE
     (* The session/group leader remains alive after completion, blocked
@@ -398,7 +373,6 @@ fun spawn_system signal_flags launcher command =
        val wrapper =
          "printf '%s\\n' \"$$\" > " ^ result_path ^ " || exit 1\n" ^
          "IFS= read -r go < " ^ gate_path ^ " || exit 1\n" ^
-         "[ \"$go\" = go ] || exit 1\n" ^
          "/bin/sh -c " ^ quote command ^ " sh\n" ^
          "case $? in 0) printf 0;; *) printf 1;; esac > " ^
          result_path ^ "\n" ^
