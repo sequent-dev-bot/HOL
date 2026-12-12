@@ -301,11 +301,9 @@ structure Refute_QC :> Refute_QC = struct
       fun vars_of bound tm = subtract_terms (Term.free_vars_lr tm) bound
 
       fun error_text error =
-        ((case General.exnMessage error of
-              "" => "unexpected mode-inference exception"
-            | text => text)
-         handle Interrupt => raise Interrupt
-              | _ => "unexpected mode-inference exception")
+        case Refute_Core.exception_reason error of
+            "" => "unexpected mode-inference exception"
+          | text => text
 
       (* The memoise-and-recover shape shared by the three [analyse*]
          functions below: consult the cache, else compute, cache the

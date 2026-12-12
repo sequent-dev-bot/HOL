@@ -162,6 +162,7 @@ signature Refute_Core = sig
     {defined : term list, definitions : thm list, missing : term list}
   val nonexecutable_constants : term list -> term list
   val show_constants : term list -> string
+  val exception_reason : exn -> string
   val rebuild_instance :
     {original : term, raw_goal : term, evals_for : term -> term list,
      card : int, transport : (term * term * term) list} -> instance

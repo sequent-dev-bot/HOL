@@ -28,9 +28,8 @@ structure Refute_Cert :> Refute_Cert = struct
   (* Shared by the narrowing and model replay engines: an exception raised
      by a proof step is reported by message. *)
   fun replay_error_text error =
-    let val message = General.exnMessage error
+    let val message = Refute_Core.exception_reason error
     in if message = "" then "unknown proof failure" else message end
-    handle Interrupt => raise Interrupt | _ => "unknown proof failure"
 
   fun conform_conclusion label expected theorem =
     Thm.EQ_MP (Thm.ALPHA (Thm.concl theorem) expected) theorem

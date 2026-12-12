@@ -5328,7 +5328,7 @@ structure Refute_Extract :> Refute_Extract = struct
          | e as Refute_RegistrationData.Invalid _ => raise e
          | error =>
              ["native preflight: " ^
-              (case General.exnMessage error of
+              (case Refute_Core.exception_reason error of
                    "" => "unknown validation exception"
                  | text => text)]
 

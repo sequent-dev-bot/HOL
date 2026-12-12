@@ -3076,7 +3076,8 @@ structure Refute_Core :> Refute_Core = struct
 
   fun exception_reason (Refute_RegistrationData.Invalid error) =
         exception_reason (Feedback.HOL_ERR error)
-    | exception_reason e = Feedback.exn_to_string e
+    | exception_reason e =
+        Feedback.exn_to_string e handle Match => General.exnName e
 
   fun no_generator_reason (ty, reason) =
     "no generator for " ^ Parse.type_to_string ty ^ ": " ^ reason

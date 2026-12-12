@@ -960,6 +960,33 @@ val _ = test "unknown reasons carry the backend name" (fn () =>
     == Unknown ["selftest-reason: pin"]
   end)
 
+(* Exception messages are built by PolyML.makestring, which raises Match on
+   this runtime when a value's printer emits a line break (as HOL's term
+   printer does in an interactive session).  The reason then vanished and the
+   result read "was interrupted". *)
+datatype line_broken = Line_broken
+exception Selftest_line_broken of line_broken
+
+val _ = PolyML.addPrettyPrinter (fn _ => fn _ => fn Line_broken =>
+  PolyML.PrettyBlock (0, false, [],
+    [PolyML.PrettyString "a", PolyML.PrettyLineBreak, PolyML.PrettyString "b"]))
+
+val _ = test "a backend exception with an unprintable message is reported"
+  (fn () =>
+  let
+    val name = "selftest-unprintable"
+    val error = Selftest_line_broken Line_broken
+    val enabled = ref false
+    val _ = register_backend
+      (stub name ~100 enabled (fn _ => fn _ => raise error))
+  in
+    case with_enabled [enabled] (fn () =>
+      refute (default_config |> only [RegisteredBackend name]
+                |> quiet) ``T``) of
+        Unknown [reason] => String.isSubstring (General.exnName error) reason
+      | _ => false
+  end)
+
 val _ = test "re-registering a backend name replaces it" (fn () =>
   let
     val enabled = ref false

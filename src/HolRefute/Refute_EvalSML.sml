@@ -263,7 +263,7 @@ structure Refute_EvalSML :> Refute_EvalSML = struct
     end
 
   fun exception_text error =
-    let val text = General.exnMessage error
+    let val text = Refute_Core.exception_reason error
     in if text = "" then "Poly/ML compiler failure" else text end
 
   fun compiler_errors source entry =
