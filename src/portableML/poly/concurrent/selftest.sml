@@ -408,16 +408,15 @@ val _ =
       fun remove path = OS.FileSys.remove path handle OS.SysErr _ => ()
       fun check path =
         let
-          val pending = path ^ ".tmp"
           fun quote s = "'" ^ String.translate
             (fn #"'" => "'\\''" | c => str c) s ^ "'"
-          val command =
-            "sleep 120 & child=$!; printf '%s\\n' \"$$\" \"$child\" > "
-            ^ quote pending ^ " && mv " ^ quote pending ^ " " ^ quote path
-            ^ " && wait \"$child\""
-          val result = ref NONE
-          fun run () =
+          fun run pending =
             let
+              val command =
+                "sleep 120 & child=$!; printf '%s\\n' \"$$\" \"$child\" > "
+                ^ quote pending ^ " && mv " ^ quote pending ^ " " ^ quote path
+                ^ " && wait \"$child\""
+              val result = ref NONE
               val worker = Thread.fork
                 (fn () => result :=
                   SOME (Exn.capture InterruptibleProcess.system command),
@@ -444,7 +443,7 @@ val _ =
               val _ = await "command or descendant survived interruption"
                         (fn () => not (List.exists running pids))
             in valOf (!result) end
-        in Portable.finally (fn () => remove pending) run () end
+        in Portable.bracket OS.FileSys.tmpName remove run end
     in
       tprint "InterruptibleProcess: interrupt reaps the launcher and stops children";
       (check_interrupt "command returned without an interrupt"
