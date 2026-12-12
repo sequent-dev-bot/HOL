@@ -32340,6 +32340,31 @@ in
   check_oracle_tags "arithmetic with many premises" theorem
 end
 
+fun z3_nonlinear_conditional_arith_success () =
+let
+  fun product n =
+    let
+      val x = Term.mk_var ("x" ^ Int.toString n, intSyntax.int_ty)
+      val y = Term.mk_var ("y" ^ Int.toString n, intSyntax.int_ty)
+    in intSyntax.mk_mult (x, ``if 0 <= ^x then ^x else ^y``) end
+  val sum = List.foldr intSyntax.mk_plus intSyntax.zero_tm
+    (List.tabulate (8, product))
+  val target = ``^sum <= (y:int) ==> x + y <= ^sum ==> 0 < x ==> F``
+  val proof = Z3_Proof.empty_proof "4.15.3"
+  val metadata = Z3_Proof.mk_th_lemma_metadata ("arith",NONE,[])
+  val steps = Redblackmap.insert (Z3_Proof.proof_steps proof, 0,
+    Z3_Proof.TH_LEMMA_ARITH (metadata,[],target))
+  val () = Profile.reset_all ()
+  val theorem = Z3_ProofReplay.replay_root_for_test
+    (Z3_Proof.update_proof_steps proof steps)
+in
+  assert_concl_alpha ("nonlinear conditional arithmetic", theorem, target);
+  assert_no_hyps ("nonlinear conditional arithmetic", theorem);
+  check_oracle_tags "nonlinear conditional arithmetic" theorem;
+  assert (profile_call_count "arith-linear(opaque-conditionals)_OK" = 1,
+    "arithmetic replay did not prove the lemma with opaque conditionals")
+end
+
 fun z3_shared_unconstrained_arithmetic_success () =
   let
     val x = ``omega_x:int``
@@ -44140,6 +44165,8 @@ let
       symbolic_power_avoids_nla_route_success),
     ("z3_many_inequality_premises_success",
       z3_many_inequality_premises_success),
+    ("z3_nonlinear_conditional_arith_success",
+      z3_nonlinear_conditional_arith_success),
     ("z3_shared_unconstrained_arithmetic_success",
       z3_shared_unconstrained_arithmetic_success),
     ("arith_linear_splits_small_targets_only_success",

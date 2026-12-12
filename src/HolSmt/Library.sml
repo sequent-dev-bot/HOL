@@ -2180,14 +2180,8 @@ struct
                else raise Feedback.HOL_ERR error
     end
 
-  (* Polynomial arithmetic should treat conditional branches as opaque atoms;
-     splitting them first is both unnecessary and potentially exponential. *)
-  fun arith_prove_raw tm =
+  fun arith_conditional_atoms tm =
     let
-      fun raw target =
-        Tactical.TAC_PROOF (([], target), intLib.INT_RING_TAC)
-        handle Feedback.HOL_ERR _ => intLib.ARITH_PROVE target
-        handle Feedback.HOL_ERR _ => RealField.REAL_ARITH target
       val atoms = ref ([] : Term.term list)
       fun arithmetic term = List.exists
         (fn ty => Type.compare (Term.type_of term, ty) = EQUAL)
@@ -2231,16 +2225,29 @@ struct
                 in collect (variable :: bound) body end)
             else ()
         in visit end
-      val _ = collect [] tm
+    in
+      collect [] tm;
+      !atoms
+    end
+
+  (* Polynomial arithmetic should treat conditional branches as opaque atoms;
+     splitting them first is both unnecessary and potentially exponential. *)
+  fun arith_prove_raw tm =
+    let
+      fun raw target =
+        Tactical.TAC_PROOF (([], target), intLib.INT_RING_TAC)
+        handle Feedback.HOL_ERR _ => intLib.ARITH_PROVE target
+        handle Feedback.HOL_ERR _ => RealField.REAL_ARITH target
+      val atoms = arith_conditional_atoms tm
       fun abstract_proof () = prove_abstracting_atoms
         (fn abstract => raw abstract
           handle Feedback.HOL_ERR error =>
             if is_nonlinear abstract andalso
                not (contains_nonpolynomial_arithmetic abstract)
             then nla_prove abstract
-            else raise Feedback.HOL_ERR error) (!atoms) tm
+            else raise Feedback.HOL_ERR error) atoms tm
     in
-      if List.null (!atoms) then raw tm
+      if List.null atoms then raw tm
       else
         (abstract_proof ()
          handle Feedback.HOL_ERR error =>

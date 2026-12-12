@@ -1987,6 +1987,27 @@ local
             RealField.REAL_ARITH_TAC goal
         else
           profile ("arith-linear(" ^ rung ^ ")(int)") intLib.ARITH_TAC goal
+      fun arith_opaque_conditionals (goal as (_, term)) ctxt =
+        let
+          val atoms =
+            if Library.contains_conditional term andalso
+               Library.is_nonlinear term
+            then Library.arith_conditional_atoms term else []
+          fun prove abstract =
+            if Library.term_contains_real_ty abstract
+            then RealField.REAL_ARITH abstract
+            else intLib.ARITH_PROVE abstract
+        in
+          case atoms of
+            [] => Tactical.NO_TAC goal ctxt
+          | _ =>
+              Tactic.ACCEPT_TAC
+                (profile "arith-linear(opaque-conditionals)"
+                  (SmtResource.with_resource_step_time "Arithmetic"
+                    "z3-opaque-conditionals"
+                    (Library.prove_abstracting_atoms prove atoms)) term)
+                goal ctxt
+        end
       (* With no arithmetic assumptions, either sign of an inequality
          can be made false by varying a free variable absent from the
          other side. The original Omega reducer tries both signs. *)
@@ -2232,6 +2253,7 @@ local
         >> profile "arith-linear(2)(normalize-aliases)"
           (PURE_REWRITE_TAC
             [integerTheory.INT_ABS, integerTheory.NUM_OF_INT])
+        >> TRY arith_opaque_conditionals
         (* E1(a): ARITH decides the normalized linear int/real fragment. *)
         >> TRY (arith_tactic "3")
         (* E1(a): the arithmetic simpsets decide polynomial normalization,
