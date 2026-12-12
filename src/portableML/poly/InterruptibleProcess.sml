@@ -24,6 +24,24 @@ fun close_owned descriptors fd =
 (* Raised only before opening the command gate: retrying the fork route
    cannot run the user's command twice. *)
 exception FastUnavailable
+exception MissingDescriptorPath
+
+(* Keep a delivered one-shot interrupt spent after restoring attributes. *)
+fun restore_and_raise attributes e =
+  let
+    fun spent (Thread.InterruptState Thread.InterruptAsynchOnce) =
+          Thread.InterruptState Thread.InterruptSynch
+      | spent attr = attr
+    val exit_attributes =
+      if Exn.is_interrupt e then map spent attributes else attributes
+    fun restore () = Thread.setAttributes exit_attributes
+  in
+    (case e of
+        FastUnavailable => restore ()
+      | MissingDescriptorPath => restore ()
+      | _ => (restore () handle _ => ()));
+    raise e
+  end
 
 (* Poly/ML 5.9.x's Unix.execute uses fork even though it execs in native
    code.  Call POSIX spawn instead: no ML executes in a forked live heap,
@@ -152,8 +170,14 @@ fun write_all fd bytes =
            in if n = 0 then raise Fail "InterruptibleProcess: short write"
               else loop (Word8VectorSlice.subslice (slice,n,NONE)) end
   in loop (Word8VectorSlice.full bytes) end
-fun fdpath fd = "/dev/fd/" ^
-  Int.toString (SysWord.toInt (Posix.FileSys.fdToWord fd))
+fun fdpath (fd,mode) =
+  let
+    val path = "/dev/fd/" ^
+      Int.toString (SysWord.toInt (Posix.FileSys.fdToWord fd))
+  in
+    if (OS.FileSys.access (path,[mode]) handle OS.SysErr _ => false)
+    then path else raise MissingDescriptorPath
+  end
 fun quote s = "'" ^ String.translate
   (fn #"'" => "'\\''" | c => str c) s ^ "'"
 fun signal target = retry (fn () =>
@@ -195,9 +219,7 @@ fun fork_system command =
     fun defer () = Thread.setAttributes
       [Thread.InterruptState Thread.InterruptDefer]
     fun restore () = Thread.setAttributes attributes
-    (* Restoring asynchronous interrupts can itself raise.  Never replace an
-       exception already being propagated (in particular a timeout). *)
-    fun reraise e = ((restore () handle _ => ()); raise e)
+    fun reraise e = restore_and_raise attributes e
     val locked = ref false
     fun unlock () = if !locked then
       (locked := false; Mutex.unlock spawn_lock) else ()
@@ -236,13 +258,13 @@ fun fork_system command =
        Pass the script through a pipe: Systeml.exec's macOS fallback uses
        systeml, whose quoting does not protect every shell metacharacter.
        Only a safe /dev/fd path goes through exec.  The original command still
-       runs under sh -c, with its original stdin, not as a sourced script.
-       /dev/fd is required (available on Linux, macOS and the BSDs). *)
-    val wrapper =
-      (Byte.stringToBytes
-        ("/bin/sh -c " ^ quote command ^ " sh\n" ^
-         "case $? in 0) printf 0;; *) printf 1;; esac > " ^
-         fdpath outfd ^ "\n")
+       runs under sh -c, with its original stdin, not as a sourced script. *)
+    val (script_path,wrapper) =
+      ((fdpath (script,OS.FileSys.A_READ),
+        Byte.stringToBytes
+          ("/bin/sh -c " ^ quote command ^ " sh\n" ^
+           "case $? in 0) printf 0;; *) printf 1;; esac > " ^
+           fdpath (outfd,OS.FileSys.A_WRITE) ^ "\n"))
        handle e => (close_all (); reraise e))
     val _ = prepare_signal_handling ()
     val child = Posix.Process.fork ()
@@ -261,7 +283,7 @@ fun fork_system command =
           Posix.IO.setfd (outfd,Posix.IO.FD.flags []);
           Posix.IO.setfd (script,Posix.IO.FD.flags []);
           default_signal_handling ();
-          Systeml.exec ("/bin/sh",["sh",fdpath script]))
+          Systeml.exec ("/bin/sh",["sh",script_path]))
          handle _ => Posix.Process.exit 0w127)
     | SOME pid =>
         let
@@ -316,7 +338,6 @@ fun spawn_system signal_flags launcher command =
     fun defer () = Thread.setAttributes
       [Thread.InterruptState Thread.InterruptDefer]
     fun restore () = Thread.setAttributes attributes
-    fun reraise e = ((restore () handle _ => ()); raise e)
     val descriptors = ref ([] : Posix.IO.file_desc list)
     val locked = ref false
     fun unlock () = if !locked then
@@ -361,7 +382,7 @@ fun spawn_system signal_flags launcher command =
       in case !first of NONE => () | SOME e => raise e end
     fun abort e =
       (defer (); (cleanup () handle _ => ());
-       case e of FastUnavailable => (restore (); raise e) | _ => reraise e)
+       restore_and_raise attributes e)
     val _ = defer ()
   in
     (let
@@ -369,17 +390,19 @@ fun spawn_system signal_flags launcher command =
        val _ = locked := true
        val {infd=status,outfd=result} = pipe ()
        val {infd=gate,outfd=start} = pipe ()
+       val result_path = fdpath (result,OS.FileSys.A_WRITE)
+       val gate_path = fdpath (gate,OS.FileSys.A_READ)
        (* Native argv needs no Systeml.exec quoting workaround.  Include the
           command directly: no script pipe or intermediate shell.  E2BIG is
           still safe to retry via the fork route, before the gate opens. *)
        val wrapper =
-         "printf '%s\\n' \"$$\" > " ^ fdpath result ^ " || exit 1\n" ^
-         "IFS= read -r go < " ^ fdpath gate ^ " || exit 1\n" ^
+         "printf '%s\\n' \"$$\" > " ^ result_path ^ " || exit 1\n" ^
+         "IFS= read -r go < " ^ gate_path ^ " || exit 1\n" ^
          "[ \"$go\" = go ] || exit 1\n" ^
          "/bin/sh -c " ^ quote command ^ " sh\n" ^
          "case $? in 0) printf 0;; *) printf 1;; esac > " ^
-         fdpath result ^ "\n" ^
-         "IFS= read -r go < " ^ fdpath gate ^ "\n"
+         result_path ^ "\n" ^
+         "IFS= read -r go < " ^ gate_path ^ "\n"
        val inherited = [result,gate]
        val _ = List.app (fn fd =>
          Posix.IO.setfd (fd,Posix.IO.FD.flags [])) inherited
@@ -461,9 +484,11 @@ fun setsid_launcher () =
 
 fun system command =
   if not Systeml.isUnix then Systeml.system_ps command
-  else case spawn_signal_flags () of
-    NONE => fork_system command
-  | SOME flags => spawn_system flags (setsid_launcher ()) command
-      handle FastUnavailable => fork_system command
+  else
+    ((case spawn_signal_flags () of
+        NONE => fork_system command
+      | SOME flags => spawn_system flags (setsid_launcher ()) command
+          handle FastUnavailable => fork_system command)
+     handle MissingDescriptorPath => Systeml.system_ps command)
 
 end

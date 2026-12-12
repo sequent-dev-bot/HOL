@@ -1,6 +1,7 @@
 signature InterruptibleProcess =
 sig
-  (* Run a shell command. On Unix with Poly/ML, an interrupt stops its
-     process group and reaps HOL's child before it propagates. *)
+  (* On Unix with Poly/ML and /dev/fd access to the launcher's pipes, stop
+     the shell command's process group and reap HOL's child on return or
+     interrupt. Otherwise run the command with Systeml.system_ps. *)
   val system : string -> OS.Process.status
 end

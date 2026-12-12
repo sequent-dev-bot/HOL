@@ -393,7 +393,9 @@ val _ =
   end;
 
 val _ =
-  if Systeml.isUnix then
+  if not Systeml.isUnix then ()
+  else if OS.Process.isSuccess (OS.Process.system
+    "exec 3<>/dev/null; [ -r /dev/fd/3 ] && [ -w /dev/fd/3 ]") then
     let
       fun await message ready =
         let val deadline = Time.now () + Time.fromSeconds 30
@@ -417,10 +419,17 @@ val _ =
                 ^ quote pending ^ " && mv " ^ quote pending ^ " " ^ quote path
                 ^ " && wait \"$child\""
               val result = ref NONE
-              val worker = Thread.fork
-                (fn () => result :=
-                  SOME (Exn.capture InterruptibleProcess.system command),
-                 one_shot)
+              fun spent (Thread.InterruptState Thread.InterruptSynch) = true
+                | spent _ = false
+              fun run_command () =
+                let
+                  val outcome =
+                    Exn.capture InterruptibleProcess.system command
+                in
+                  result := SOME (outcome,
+                    List.exists spent (Thread.getAttributes ()))
+                end
+              val worker = Thread.fork (run_command,one_shot)
               val _ = await "command did not record its processes" (fn () =>
                 OS.FileSys.fileSize path > 0 handle OS.SysErr _ => false)
               val record = Portable.bracket (fn () => TextIO.openIn path)
@@ -442,13 +451,19 @@ val _ =
                       else raise Fail "launcher child was not reaped"
               val _ = await "command or descendant survived interruption"
                         (fn () => not (List.exists running pids))
-            in valOf (!result) end
+              val (outcome,once_spent) = valOf (!result)
+            in
+              check_interrupt "command returned without an interrupt" outcome;
+              if once_spent then ()
+              else raise Fail "one-shot interrupt re-armed"
+            end
         in Portable.bracket OS.FileSys.tmpName remove run end
     in
-      tprint "InterruptibleProcess: interrupt reaps the launcher and stops children";
-      (check_interrupt "command returned without an interrupt"
-         (Portable.bracket OS.FileSys.tmpName remove check);
-       ok ())
+      tprint "InterruptibleProcess: interrupt stops children and reaps launcher";
+      (Portable.bracket OS.FileSys.tmpName remove check; ok ())
       handle e => die (General.exnMessage e)
     end
-  else ();
+  else
+    (tprint "InterruptibleProcess: run without descriptor paths";
+     if OS.Process.isSuccess (InterruptibleProcess.system "exit 0")
+     then ok () else die "the fallback command failed");
