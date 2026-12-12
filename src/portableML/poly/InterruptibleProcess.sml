@@ -18,12 +18,8 @@ fun restore_and_raise attributes e =
       | spent attr = attr
     val exit_attributes =
       if Exn.is_interrupt e then map spent attributes else attributes
-    fun restore () = Thread.setAttributes exit_attributes
   in
-    (case e of
-        FastUnavailable => restore ()
-      | MissingDescriptorPath => restore ()
-      | _ => (restore () handle _ => ()));
+    Thread.setAttributes exit_attributes;
     raise e
   end
 

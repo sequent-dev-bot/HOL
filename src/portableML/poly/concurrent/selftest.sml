@@ -406,7 +406,8 @@ val _ =
       fun running pid =
         OS.Process.isSuccess
           (OS.Process.system
-            ("ps -o stat= -p " ^ Int.toString pid ^ " | grep -qv '^ *Z'"))
+            ("ps -A -o pid= -o stat= | awk -v pid=" ^ Int.toString pid ^
+             " '$1 == pid && $2 !~ /^Z/ { live = 1 } END { exit !live }'"))
       fun remove path = OS.FileSys.remove path handle OS.SysErr _ => ()
       fun check path =
         let
@@ -459,11 +460,13 @@ val _ =
             end
         in Portable.bracket OS.FileSys.tmpName remove run end
     in
-      tprint "InterruptibleProcess: interrupt stops children and reaps launcher";
+      tprint
+        "InterruptibleProcess: interrupt stops children and reaps launcher";
       (Portable.bracket OS.FileSys.tmpName remove check; ok ())
       handle e => die (General.exnMessage e)
     end
   else
     (tprint "InterruptibleProcess: run without descriptor paths";
-     if OS.Process.isSuccess (InterruptibleProcess.system "exit 0")
-     then ok () else die "the fallback command failed");
+     if OS.Process.isSuccess (InterruptibleProcess.system "exit 0") andalso
+        not (OS.Process.isSuccess (InterruptibleProcess.system "exit 3"))
+     then ok () else die "the fallback returned the wrong status");
