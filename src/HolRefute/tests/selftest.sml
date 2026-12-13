@@ -7059,7 +7059,15 @@ in
             guards once = 1 andalso aconv (unfold unfolding once) once
           end)
         [``@n : num. n = 0``, ``\P : num -> bool. $@ P``,
-         ``(@f : num -> num. f 0 = 1) 5``])
+         ``(@f : num -> num. f 0 = 1) 5``] andalso
+      let
+        val unfolding = context []
+        val once = unfold unfolding ``@f : num -> num. f 0 = 1``
+        val argument = ``@m : num. m = 3``
+      in
+        aconv (unfold unfolding (mk_comb (once, argument)))
+          (mk_comb (once, unfold unfolding argument))
+      end)
   (* A raw term put inside a walked guard by a beta step, which the
      inlining of a definition can do, is walked as if it had been there
      from the start. *)
