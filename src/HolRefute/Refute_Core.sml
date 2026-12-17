@@ -1800,37 +1800,227 @@ structure Refute_Core :> Refute_Core = struct
       end
   end
 
-  (* A predicate applied to a set the goal spells out, [separated {a; b}]
-     or [separated (set l)], whose definition quantifies over that
-     argument: unfolded when that makes the quantifier finite, so that
-     [finite_set_conv] can expand it.
-     [normalize] is the bounded pass applied to the unfolded body; the
-     unfolding is kept only if it changed that body, and [bounded_conv]'s
-     guard keeps it only if no binder is left. *)
-  fun finite_argument_conv normalize tm =
+  (* how deep [finite_argument_conv]'s unfoldings nest *)
+  val unfolding_depth = 8
+
+  (* Whether [finite_argument_conv] may unfold
+     [tm], a Boolean predicate application: [SOME true] when an argument
+     is a set the goal spells out, [separated {a; b}] or
+     [separated (set l)]; [SOME false] when [wraps] holds of its head,
+     whose definition leads to one within [unfolding_depth] unfoldings
+     ([wrapper_test]), through the predicates and sets it applies,
+     as in [ok x items <=> x < 3 /\ separated (set (FLAT (MAP locs items)))]
+     or [apart xs k <=> !x. x IN foot xs ==> x <> k] with
+     [foot xs = set xs].  Only the definitions' statements are read: the
+     one unfolded is checked by [unfold_nonrecursive_conv]. *)
+  local
+    fun is_spelled_out set =
+      pred_setSyntax.is_empty set orelse
+      listSyntax.is_list_to_set set orelse
+      (pred_setSyntax.is_insert set andalso
+       is_spelled_out (#2 (pred_setSyntax.dest_insert set)))
+    (* a membership is no predicate to unfold, and looking its definition
+       up would read bool's at every [x IN {..}] *)
+    fun unfoldable head =
+      Term.is_const head andalso
+      not (Term.same_const head pred_setSyntax.in_tm)
+    fun is_predicate tm =
+      let val ty = Term.type_of tm
+      in
+        ty = Type.bool orelse
+        Lib.total (#2 o Type.dom_rng) ty = SOME Type.bool
+      end
+    fun right_sides definition =
+      map (boolSyntax.rhs o #2 o boolSyntax.strip_forall)
+        (boolSyntax.strip_conj (Thm.concl definition))
+    fun leads_to_spelled_out head =
+      let
+        val seen = ref []
+        fun follows depth t =
+          is_spelled_out t orelse
+          depth > 0 andalso is_predicate t andalso
+          leads depth (#1 (boolSyntax.strip_comb t))
+        and leads depth head =
+          unfoldable head andalso
+          not (List.exists (Term.same_const head) (!seen)) andalso
+          (seen := head :: !seen;
+           case Lib.total (!set_definition) head of
+             SOME (SOME definition) =>
+               List.exists
+                 (Lib.can (HolKernel.find_term (follows (depth - 1))))
+                 (right_sides definition)
+           | _ => false)
+      in
+        leads unfolding_depth head
+      end
+    fun final_range ty =
+      case Lib.total Type.dom_rng ty of
+        SOME (_, range) => final_range range
+      | NONE => ty
+  in
+    (* a predicate or set constant [finite_argument_conv] may hide in an
+       argument: one with a definition of its own, not a set literal's *)
+    fun is_hide_candidate c =
+      unfoldable c andalso final_range (Term.type_of c) = Type.bool andalso
+      not (Lib.mem (#Thy (Term.dest_thy_const c)) ["min", "bool"]) andalso
+      not (List.exists (Term.same_const c)
+             [pred_setSyntax.empty_tm, pred_setSyntax.insert_tm,
+              listSyntax.list_to_set_tm])
+
+    (* whether a constant in [targets] occurs in the definition of one of
+       [starts], or of a candidate those definitions use, short of a
+       recursive one *)
+    fun def_reaches starts targets =
+      let
+        val seen = ref []
+        fun reaches c =
+          not (List.exists (Term.same_const c) (!seen)) andalso
+          (seen := c :: !seen;
+           case Lib.total (!set_definition) c of
+             SOME (SOME definition) =>
+               let
+                 val bodies = right_sides definition
+                 fun occurs p =
+                   List.exists (Lib.can (HolKernel.find_term p)) bodies
+               in
+                 occurs (fn t => List.exists (Term.same_const t) targets)
+                 orelse
+                 not (occurs (Term.same_const c)) andalso
+                 occurs (fn t => is_hide_candidate t andalso reaches t)
+               end
+           | _ => false)
+      in
+        List.exists reaches starts
+      end
+
+    (* [leads_to_spelled_out], remembered per constant: one pass meets the
+       same connectives at every node *)
+    fun wrapper_test () =
+      let val known = ref []
+      in
+        fn head =>
+          case List.find (Term.same_const head o #1) (!known) of
+            SOME (_, wraps) => wraps
+          | NONE =>
+              let val wraps = leads_to_spelled_out head
+              in known := (head, wraps) :: !known; wraps end
+      end
+
+    fun finite_argument wraps tm =
+      let val (head, arguments) = boolSyntax.strip_comb tm
+      in
+        if Term.type_of tm <> Type.bool orelse not (unfoldable head) then
+          NONE
+        else if List.exists is_spelled_out arguments then SOME true
+        else if wraps head then SOME false
+        else NONE
+      end
+  end
+
+  (* What the unfoldings of one bounded pass share.  [rewrite] is its
+     bounded rewrites, built once, as the implicit rewrites stand then.
+     [active] holds the constants being unfolded, each with a flag
+     set when an unfolding inside reaches it again; [mark] tells the
+     enclosing unfolding that a finite-set expansion inside it committed.
+     [attempts] caps the unfoldings tried from one node of the goal, and
+     [committed_here] counts those it committed, which may not exceed what
+     [committed_left] leaves of one normalization's budget. *)
+  type unfolding =
+    {wraps : term -> bool, rewrite : term -> thm,
+     active : (term * bool ref) list, mark : unit -> unit,
+     attempts : int ref, committed_here : int ref, committed_left : int ref}
+
+  fun with_mark mark
+        ({wraps, rewrite, active, attempts, committed_here, committed_left,
+          ...} : unfolding) : unfolding =
+    {wraps = wraps, rewrite = rewrite, active = active, mark = mark,
+     attempts = attempts, committed_here = committed_here,
+     committed_left = committed_left}
+
+  (* [conv] once at every subterm, innermost first: [DEPTH_CONV] without
+     its [REPEATC].  A bounded rewrite gives [EVERY] or [EXISTS], which no
+     rewrite matches again, and an expansion or unfolding already runs the
+     bounded pass on its result, so repeating [conv] at a node only let a
+     cycle of unfoldings (through implicit rewrites) run past the depth
+     cap. *)
+  fun bottom_up conv tm =
+    Conv.THENC (Conv.SUB_CONV (bottom_up conv), Conv.TRY_CONV conv) tm
+
+  val unfolding_budget = 256
+
+  (* [tm], a predicate application
+     [finite_argument] accepts, unfolded and its body passed through
+     [normalize], the bounded pass one level down, so that
+     [finite_set_conv] can expand the quantifiers it makes finite.  The
+     unfolding is kept only if nothing inside unfolded a constant it
+     unfolds itself, and, for a spelled-out argument, if the bounded pass
+     changed the body; for a predicate that only leads to a spelled-out
+     set, if a finite-set expansion inside committed ([expanded]), so that
+     a bounded rewrite elsewhere in the body doesn't keep it.
+     [bounded_conv_within]'s guard then keeps it only if no binder is
+     left. *)
+  fun finite_argument_conv (unfolding : unfolding) normalize expanded tm =
     let
       fun ERR message =
         Feedback.mk_HOL_ERR "Refute_Core" "finite_argument_conv" message
-      fun is_spelled_out set =
-        pred_setSyntax.is_empty set orelse
-        listSyntax.is_list_to_set set orelse
-        (pred_setSyntax.is_insert set andalso
-         is_spelled_out (#2 (pred_setSyntax.dest_insert set)))
+      val spelled_out =
+        case finite_argument (#wraps unfolding) tm of
+          SOME spelled_out => spelled_out
+        | NONE => raise ERR "no set to unfold"
       val (head, arguments) = boolSyntax.strip_comb tm
-      (* a membership is no predicate to unfold, and looking its
-         definition up would read all of bool's at every [x IN {..}] *)
+      val {wraps, rewrite, active, attempts, committed_here, committed_left,
+           ...} = unfolding
       val _ =
-        Term.type_of tm = Type.bool andalso Term.is_const head andalso
-        not (Term.same_const head pred_setSyntax.in_tm) andalso
-        List.exists is_spelled_out arguments orelse
-        raise ERR "no spelled-out set argument"
-      val unfolded = unfold_nonrecursive_conv tm
-      val normalized = Conv.RIGHT_CONV_RULE normalize unfolded
+        case List.find (fn (c, _) => Term.same_const c head) active of
+          SOME (_, hit) => (hit := true; raise ERR "a cycle of unfoldings")
+        | NONE => ()
+      val _ =
+        !attempts > 0 andalso !committed_here < !committed_left orelse
+        raise ERR "the unfolding budget is spent"
+      val _ = attempts := !attempts - 1
+      (* the arguments' calls of [head], and of predicates that lead to
+         it, as in [p (p f) s] or [p q s] with [q s <=> p f s], are hidden
+         behind fresh variables while [head] unfolds once, so that they
+         unfold in a later round instead of counting as a cycle; one in a
+         cycle of its own, or leading to an unfolding under way, is not *)
+      val unfolding_now = map #1 active
+      fun hideable c =
+        Term.same_const c head orelse
+        is_hide_candidate c andalso
+        not (List.exists (Term.same_const c) unfolding_now) andalso
+        def_reaches [c] [head] andalso
+        not (def_reaches [c] (c :: unfolding_now))
+      val hidden =
+        List.map (fn c => {redex = c, residue = Term.genvar (Term.type_of c)})
+          (Lib.op_mk_set Term.aconv
+             (List.concat (map (HolKernel.find_terms hideable) arguments)))
+      val hit = ref false
+      (* an argument such as [MEM] given to [r] in [!x. r x xs ==> P x]
+         arrives as an abstraction, which a bounded rewrite only matches
+         once reduced *)
+      val unfolded =
+        Conv.THENC (unfold_nonrecursive_conv,
+                    Conv.QCONV (Conv.REDEPTH_CONV Thm.BETA_CONV))
+          (Term.list_mk_comb (head, List.map (Term.subst hidden) arguments))
+      val normalized = Conv.RIGHT_CONV_RULE
+        (normalize
+           {wraps = wraps, rewrite = rewrite,
+            active = (head, hit) :: active, mark = fn () => expanded := true,
+            attempts = attempts, committed_here = committed_here,
+            committed_left = committed_left})
+        unfolded
+      val restore = Thm.INST
+        (List.map (fn {redex, residue} => {redex = residue, residue = redex})
+           hidden)
     in
-      if Term.aconv (boolSyntax.rhs (Thm.concl unfolded))
-                    (boolSyntax.rhs (Thm.concl normalized))
-      then raise ERR "the unfolded body is unchanged"
-      else normalized
+      if !hit then raise ERR "a cycle of unfoldings"
+      else if spelled_out then
+        if Term.aconv (boolSyntax.rhs (Thm.concl unfolded))
+                      (boolSyntax.rhs (Thm.concl normalized))
+        then raise ERR "the unfolded body is unchanged"
+        else restore normalized
+      else if !expanded then restore normalized
+      else raise ERR "no finite-set quantifier was expanded"
     end
 
   (* A bounded quantifier becomes a list search only when its body is
@@ -1841,61 +2031,102 @@ structure Refute_Core :> Refute_Core = struct
      [has_unexpanded_binder] looks through [?!]'s abstraction, so [?!] is
      refused on its own.  The same guard keeps a finite-set expansion
      ([finite_set_conv], [finite_argument_conv]), after the bounded pass
-     has run on its result; these nest at most [depth] deep.  Without
-     [numeric], only a set is expanded. *)
-  fun bounded_conv_within numeric depth visible =
+     has run on its result; these nest at most [depth] deep.  What an
+     expansion that fails or that the guard rejects refused (a definition
+     it read) goes with it, so it caps no answer, and so do the unfoldings
+     it committed inside, on [unfolding]'s count.  Without [numeric], only
+     a set is expanded. *)
+  fun bounded_conv_within numeric depth visible (unfolding : unfolding) =
     let
-      val rewrite = Ho_Rewrite.GEN_REWRITE_CONV Lib.I bounded_rewrites
+      val committed_here = #committed_here unfolding
       fun guarded conv tm =
         let
-          val th = conv tm
-          val body = boolSyntax.rhs (Thm.concl th)
+          val saved = !committed_here
+          fun guard () =
+            let
+              val th = conv tm
+              val body = boolSyntax.rhs (Thm.concl th)
+            in
+              if has_unexpanded_binder (visible body) orelse
+                 Lib.can (HolKernel.find_term boolSyntax.is_exists1) body
+              then
+                raise Feedback.mk_HOL_ERR "Refute_Core" "bounded_conv"
+                  "the body keeps a binder"
+              else th
+            end
         in
-          if has_unexpanded_binder (visible body) orelse
-             Lib.can (HolKernel.find_term boolSyntax.is_exists1) body
-          then
-            raise Feedback.mk_HOL_ERR "Refute_Core" "bounded_conv"
-              "the body keeps a binder"
-          else th
+          guard () handle e => (committed_here := saved; raise e)
         end
-      val inner =
+      fun inner unfolding =
         if depth <= 0 then Conv.ALL_CONV
         else
           Conv.QCONV
-            (Conv.DEPTH_CONV
-               (bounded_conv_within true (depth - 1) visible))
-      val unfold =
-        if depth <= 0 then
-          fn _ => raise Feedback.mk_HOL_ERR "Refute_Core" "bounded_conv"
-            "the unfolding depth is reached"
-        else finite_argument_conv inner
+            (bottom_up
+               (bounded_conv_within true (depth - 1) visible unfolding))
       (* an inner quantifier whose set the expansion substituted, as in
          [?s. s IN {{0}} /\ ?x. x IN s /\ P x], is bounded only now *)
-      val expand = Conv.THENC (finite_set_conv, inner)
+      fun expand tm =
+        let
+          val th =
+            guarded (Conv.THENC (finite_set_conv,
+                                 inner (with_mark (fn () => ()) unfolding)))
+              tm
+        in
+          #mark unfolding ();
+          th
+        end
+      fun unfold tm =
+        if depth <= 0 then
+          raise Feedback.mk_HOL_ERR "Refute_Core" "bounded_conv"
+            "the unfolding depth is reached"
+        else
+          let
+            val expanded = ref false
+            val th =
+              guarded (finite_argument_conv unfolding inner expanded) tm
+          in
+            committed_here := !committed_here + 1;
+            if !expanded then #mark unfolding () else ();
+            th
+          end
     in
       Conv.FIRST_CONV
-        ((if numeric then [guarded rewrite] else []) @
-         [guarded expand, guarded unfold])
+        ((if numeric then [guarded (#rewrite unfolding)] else []) @
+         [expand, unfold])
     end
-
-  fun bounded_conv visible = bounded_conv_within true 8 visible
 
   (* The quantifiers are pulled into the prefix first, so that none is
      left inside a case split the unwinding makes; one under a
      disjunction is not pulled out, so it stays in the branch.  The
-     unwinding comes before [bounded_conv], so that a bounded existential
-     whose bound is not its first conjunct is unwound rather than turned
-     into a list search over its bound.  The bounded rewrites run once
-     the antecedents are folded, and again after the prenexing the
-     unwinding may have enabled.  A quantifier over a finite set is
+     unwinding comes before [bounded_conv_within], so that a bounded
+     existential whose bound is not its first conjunct is unwound rather
+     than turned into a list search over its bound.  The bounded rewrites
+     run once the antecedents are folded, and again after the prenexing
+     the unwinding may have enabled.  A quantifier over a finite set is
      expanded before any of this, while it still sits where the goal
      puts it: the prenexing would pull an inner binder out past it, or
-     a conjunct in front of its membership guard. *)
-  fun normal_pass visible tm =
+     a conjunct in front of its membership guard.  Each node of the goal
+     starts the bounded pass with its own cap on the unfoldings tried,
+     and what it commits comes off [committed_left], one normalization's
+     budget. *)
+  fun normal_pass committed_left visible tm =
     let
-      val bounded = Conv.QCONV (Conv.DEPTH_CONV (bounded_conv visible))
-      val sets =
-        Conv.QCONV (Conv.DEPTH_CONV (bounded_conv_within false 8 visible))
+      val wraps = wrapper_test ()
+      val rewrite = Ho_Rewrite.GEN_REWRITE_CONV Lib.I bounded_rewrites
+      fun node numeric tm =
+        let
+          val committed_here = ref 0
+          val th = bounded_conv_within numeric unfolding_depth visible
+            {wraps = wraps, rewrite = rewrite, active = [], mark = fn () => (),
+             attempts = ref unfolding_budget,
+             committed_here = committed_here,
+             committed_left = committed_left} tm
+        in
+          committed_left := !committed_left - !committed_here;
+          th
+        end
+      val bounded = Conv.QCONV (bottom_up (node true))
+      val sets = Conv.QCONV (bottom_up (node false))
     in
       Conv.EVERY_CONV
         [sets,
@@ -1913,8 +2144,11 @@ structure Refute_Core :> Refute_Core = struct
      and random search test, keeps a list search whose binders
      [expand_quantifiers] enumerates ([EVERY (\x. ?b:bool. P x b) l]), as
      [rebuild_instance] expands them. *)
-  fun normal_conv_with visible =
-    Conv.QCONV (Conv.REPEATC (Conv.CHANGED_CONV (normal_pass visible)))
+  fun normal_conv_with visible tm =
+    Conv.QCONV
+      (Conv.REPEATC
+         (Conv.CHANGED_CONV (normal_pass (ref unfolding_budget) visible)))
+      tm
   val normal_conv = normal_conv_with Lib.I
   val instance_conv = normal_conv_with expand_quantifiers
 

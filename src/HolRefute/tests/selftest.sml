@@ -1986,8 +1986,9 @@ val _ = test "non-executable goals report the gate reason" (fn () =>
    or through non-recursive definitions (an [if] or a case whose branches
    are set literals or [{}], [set l], a predicate applied to a set
    literal or to [set l]), is finite: the gate expands it, under every
-   Quickcheck back end and substrate.  One over a set variable, [UNIV] or
-   a recursively defined set stays refused. *)
+   Quickcheck back end and substrate.  So does a premise that only wraps
+   such a predicate in non-recursive definitions.  One over a set
+   variable, [UNIV] or a recursively defined set stays refused. *)
 local
   val _ = new_definition ("rf_set_pair_def",
     ``rf_set_pair (k : num) = {k; k + 1}``)
@@ -2002,10 +2003,59 @@ local
         (!l r. l IN s /\ ~MEM l st /\ MEM r st ==> l + 1 <> r) /\
         (!l l'. l IN s /\ l' IN s /\ ~MEM l st /\ ~MEM l' st /\ l <> l' ==>
                 l + 1 <> l')``)
+  val _ = new_definition ("rf_set_lit_wrap_def",
+    ``rf_set_lit_wrap (a : num) b <=> rf_set_sep [] {a; b}``)
+  val _ = new_definition ("rf_set_locs_wrap_def",
+    ``rf_set_locs_wrap (l : num list) <=>
+        rf_set_sep [] (set (FLAT (MAP (\a. [a; a + 10]) l)))``)
+  val _ = new_definition ("rf_set_call_ok_def",
+    ``rf_set_call_ok (x : num) l <=> x < 3 /\ rf_set_locs_wrap l``)
+  val _ = new_definition ("rf_set_has0_def",
+    ``rf_set_has0 (s : num set) <=> 0 IN s``)
+  val _ = new_definition ("rf_set_all_on_def",
+    ``rf_set_all_on (f : 'a -> bool) s <=> !x. x IN s ==> f x``)
+  val _ = new_definition ("rf_set_each_def",
+    ``rf_set_each (p : num set -> bool) s <=> !x. x IN s ==> p {x}``)
+  val _ = new_definition ("rf_set_small_even_def",
+    ``rf_set_small_even (s : num set) <=> rf_set_all_on EVEN s``)
+  val _ = new_definition ("rf_set_var_wrap_def",
+    ``rf_set_var_wrap (s : num set) <=> rf_set_sep [] s``)
+  val _ = new_definition ("rf_set_guard_def",
+    ``rf_set_guard xs (s : num set) <=>
+        (!x. MEM x xs ==> x < 3) /\ (s = {} \/ rf_set_var_wrap s)``)
   val _ = Prim_rec.new_recursive_definition
     {name = "rf_set_upto_def", rec_axiom = prim_recTheory.num_Axiom,
      def = ``(rf_set_upto 0 = {0}) /\
              (!n. rf_set_upto (SUC n) = (n + 1) INSERT rf_set_upto n)``}
+  (* cycles only implicit rewrites can close: each hook is rewritten back
+     to the predicate whose definition reaches it, in a definition with a
+     binder to rewrite; [rf_cyc_grow]'s set grows on each round *)
+  val _ = new_constant ("rf_cyc_hook", ``:num set -> bool``)
+  val _ = new_definition ("rf_cyc_apply_def",
+    ``rf_cyc_apply (f : num set -> bool) s <=> f s``)
+  val _ = new_definition ("rf_cyc_q_def",
+    ``rf_cyc_q s <=> (!y : num. T) /\ rf_cyc_apply rf_cyc_hook s``)
+  val _ = new_definition ("rf_cyc_p_def",
+    ``rf_cyc_p (s : num set) <=> (!x. x IN s ==> x < 3) /\ rf_cyc_q s``)
+  val _ = new_constant ("rf_cyc_hook3", ``:num set -> bool``)
+  val _ = new_definition ("rf_cyc_more_def",
+    ``rf_cyc_more (s : num set) <=>
+        (!y : num. T) /\ rf_cyc_hook3 (0 INSERT s)``)
+  val _ = new_definition ("rf_cyc_grow_def",
+    ``rf_cyc_grow (s : num set) <=> (!x. x IN s ==> x < 3) /\ rf_cyc_more s``)
+  val _ = new_constant ("rf_cyc_hook5",
+    ``:(num set -> bool) -> num set -> bool``)
+  val _ = new_definition ("rf_cyc_nest_def",
+    ``rf_cyc_nest (f : num set -> bool) (s : num set) <=>
+        (!x. x IN s ==> x < 3) /\ rf_cyc_hook5 f {0}``)
+  val _ = new_constant ("rf_cyc_hook6", ``:num set -> bool``)
+  val _ = new_definition ("rf_cyc_r1_def",
+    ``rf_cyc_r1 (s : num set) <=> (!y : num. T) /\ rf_cyc_hook6 s``)
+  val _ = new_definition ("rf_cyc_r2_def",
+    ``rf_cyc_r2 (s : num set) <=> rf_set_each rf_set_has0 s /\ rf_cyc_r1 s``)
+  val cycle_hooks = map (fn t => Tactical.prove (t, cheat))
+    [``rf_cyc_hook = rf_cyc_p``, ``rf_cyc_hook3 = rf_cyc_grow``,
+     ``rf_cyc_hook5 = rf_cyc_nest``, ``rf_cyc_hook6 = rf_cyc_r2``]
   val configs =
     List.concat (map (fn backend =>
       map (fn substrate =>
@@ -2051,6 +2101,39 @@ in
                              !x. x IN s ==> x = 3``,
          ``?y : rg_enum. !w. w IN rf_set_pair (rx_enum_code y) ==> w < 1``,
          ``?y : rg_enum. rf_set_sep [] {rx_enum_code y; rx_enum_code y + 1}``])
+
+  val _ = test "a premise wrapping a finite-set predicate is unfolded"
+    (fn () =>
+      List.all (fn goal =>
+        refuted_everywhere goal andalso
+        (case refute narrowing goal of
+             Counterexample (c :: _) => is_genuine c andalso certifies goal c
+           | _ => false))
+        [``!a b. rf_set_lit_wrap a b``,
+         ``!l. rf_set_locs_wrap l``,
+         ``!x l. rf_set_call_ok x l ==> EVERY (\a. a <> 1) l``,
+         ``!a. rf_set_all_on (rf_set_all_on EVEN) {{a}}``,
+         ``!a. rf_set_each (rf_set_each rf_set_has0) {a}``,
+         ``!a. rf_set_all_on rf_set_small_even {{a}}``])
+
+  val _ = test "a wrapper that leads to no finite set stays folded" (fn () =>
+    let
+      fun normal goal = rhs (concl (Refute_Core.normal_conv goal))
+      fun folded wrapper goal =
+        Lib.can (HolKernel.find_term (same_const wrapper)) (normal goal)
+      fun unchanged goal = aconv goal (normal goal)
+      val saved = Ho_Rewrite.implicit_rewrites ()
+    in
+      folded ``rf_set_guard`` ``!xs s. rf_set_guard xs s`` andalso
+      Portable.finally (fn () => Ho_Rewrite.set_implicit_rewrites saved)
+        (fn () =>
+          (Ho_Rewrite.add_implicit_rewrites cycle_hooks;
+           unchanged ``!a. rf_cyc_p {a}`` andalso
+           unchanged ``!a. rf_cyc_grow {a}`` andalso
+           unchanged ``!a b. rf_cyc_nest (rf_cyc_nest (\s. T)) {a; b}`` andalso
+           unchanged ``!a. rf_set_each rf_cyc_r1 {a}``)) ()
+    end)
+
 
   val _ = test "quantifiers over an unbounded set stay refused" (fn () =>
     List.all (refused_everywhere binder)
