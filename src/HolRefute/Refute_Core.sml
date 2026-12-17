@@ -1800,9 +1800,10 @@ structure Refute_Core :> Refute_Core = struct
       end
   end
 
-  (* A predicate applied to a set the goal spells out, [separated {a; b}],
-     whose definition quantifies over that argument: unfolded when that
-     makes the quantifier finite, so that [finite_set_conv] can expand it.
+  (* A predicate applied to a set the goal spells out, [separated {a; b}]
+     or [separated (set l)], whose definition quantifies over that
+     argument: unfolded when that makes the quantifier finite, so that
+     [finite_set_conv] can expand it.
      [normalize] is the bounded pass applied to the unfolded body; the
      unfolding is kept only if it changed that body, and [bounded_conv]'s
      guard keeps it only if no binder is left. *)
@@ -1810,18 +1811,19 @@ structure Refute_Core :> Refute_Core = struct
     let
       fun ERR message =
         Feedback.mk_HOL_ERR "Refute_Core" "finite_argument_conv" message
-      fun is_literal set =
+      fun is_spelled_out set =
         pred_setSyntax.is_empty set orelse
+        listSyntax.is_list_to_set set orelse
         (pred_setSyntax.is_insert set andalso
-         is_literal (#2 (pred_setSyntax.dest_insert set)))
+         is_spelled_out (#2 (pred_setSyntax.dest_insert set)))
       val (head, arguments) = boolSyntax.strip_comb tm
       (* a membership is no predicate to unfold, and looking its
          definition up would read all of bool's at every [x IN {..}] *)
       val _ =
         Term.type_of tm = Type.bool andalso Term.is_const head andalso
         not (Term.same_const head pred_setSyntax.in_tm) andalso
-        List.exists is_literal arguments orelse
-        raise ERR "no set literal argument"
+        List.exists is_spelled_out arguments orelse
+        raise ERR "no spelled-out set argument"
       val unfolded = unfold_nonrecursive_conv tm
       val normalized = Conv.RIGHT_CONV_RULE normalize unfolded
     in

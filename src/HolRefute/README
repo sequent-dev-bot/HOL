@@ -944,8 +944,8 @@ definition
 expansion leaves over a set it substituted is expanded in turn.  The
 expansion runs before the goal is put in prenex form, so that nested
 and guarded quantifiers are still where the goal puts them.  A
-predicate applied to a set literal is unfolded when that makes its
-definition's quantifiers finite.  Sets are characteristic functions on
+predicate applied to a set literal or to `set l` is unfolded when that
+makes its definition's quantifiers finite.  Sets are characteristic functions on
 both substrates, so a quantifier over a set variable, `UNIV`, a set
 comprehension or a recursively (or mutually recursively) defined set
 stays unexpanded and the gate refuses it.

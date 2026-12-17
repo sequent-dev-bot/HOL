@@ -1984,10 +1984,10 @@ val _ = test "non-executable goals report the gate reason" (fn () =>
 
 (* A quantifier over the members of a set the goal spells out, directly
    or through non-recursive definitions (an [if] or a case whose branches
-   are set literals or [{}], a predicate applied to a set literal,
-   [set l]), is finite: the gate expands it, under every Quickcheck back
-   end and substrate.  One over a set variable, [UNIV] or a recursively
-   defined set stays refused. *)
+   are set literals or [{}], [set l], a predicate applied to a set
+   literal or to [set l]), is finite: the gate expands it, under every
+   Quickcheck back end and substrate.  One over a set variable, [UNIV] or
+   a recursively defined set stays refused. *)
 local
   val _ = new_definition ("rf_set_pair_def",
     ``rf_set_pair (k : num) = {k; k + 1}``)
@@ -2023,7 +2023,7 @@ in
   (* a literal, behind a guard and in both polarities; a set of sets;
      [if], an option case with a pair pattern and [set l] behind
      definitions; a case over literals; a predicate unfolded on a set
-     literal *)
+     literal and on [set l] *)
   val _ = test "quantifiers over a finite set are expanded" (fn () =>
     List.all refuted_everywhere
       [``!a b : num. (0 < a ==> !x. x IN {a; b} ==> x < 3) ==> a + b < 3``,
@@ -2033,7 +2033,8 @@ in
        ``!b l. (!w. w IN rf_set_list b l ==> w < 3) ==> ~b \/ l = []``,
        ``!n : num. (!x. x IN (case n of 2 => {2} | _ => {3}) ==> x < 4) ==>
                    n = 2``,
-       ``!a b. rf_set_sep [] {a; b}``])
+       ``!a b. rf_set_sep [] {a; b}``,
+       ``!l. rf_set_sep [] (set (FLAT (MAP (\a. [a; a + 1]) l)))``])
 
   (* narrowing searches the strict normal form; with an existential
      left in its prefix, the certificate replays that normalization
