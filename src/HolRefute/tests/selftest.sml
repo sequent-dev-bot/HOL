@@ -2010,6 +2010,9 @@ local
         rf_set_sep [] (set (FLAT (MAP (\a. [a; a + 10]) l)))``)
   val _ = new_definition ("rf_set_call_ok_def",
     ``rf_set_call_ok (x : num) l <=> x < 3 /\ rf_set_locs_wrap l``)
+  val _ = new_definition ("rf_set_bound_def",
+    ``rf_set_bound (r : num -> num list -> bool) xs (s : num set) <=>
+        (!x. r x xs ==> x < 3) /\ 0 IN s``)
   val _ = new_definition ("rf_set_has0_def",
     ``rf_set_has0 (s : num set) <=> 0 IN s``)
   val _ = new_definition ("rf_set_all_on_def",
@@ -2021,8 +2024,8 @@ local
   val _ = new_definition ("rf_set_var_wrap_def",
     ``rf_set_var_wrap (s : num set) <=> rf_set_sep [] s``)
   val _ = new_definition ("rf_set_guard_def",
-    ``rf_set_guard xs (s : num set) <=>
-        (!x. MEM x xs ==> x < 3) /\ (s = {} \/ rf_set_var_wrap s)``)
+    ``rf_set_guard (r : num -> num list -> bool) xs (s : num set) <=>
+        (!x. r x xs ==> x < 3) /\ (s = {} \/ rf_set_var_wrap s)``)
   val _ = Prim_rec.new_recursive_definition
     {name = "rf_set_upto_def", rec_axiom = prim_recTheory.num_Axiom,
      def = ``(rf_set_upto 0 = {0}) /\
@@ -2112,6 +2115,7 @@ in
         [``!a b. rf_set_lit_wrap a b``,
          ``!l. rf_set_locs_wrap l``,
          ``!x l. rf_set_call_ok x l ==> EVERY (\a. a <> 1) l``,
+         ``!xs. rf_set_bound MEM xs {0}``,
          ``!a. rf_set_all_on (rf_set_all_on EVEN) {{a}}``,
          ``!a. rf_set_each (rf_set_each rf_set_has0) {a}``,
          ``!a. rf_set_all_on rf_set_small_even {{a}}``])
@@ -2124,7 +2128,7 @@ in
       fun unchanged goal = aconv goal (normal goal)
       val saved = Ho_Rewrite.implicit_rewrites ()
     in
-      folded ``rf_set_guard`` ``!xs s. rf_set_guard xs s`` andalso
+      folded ``rf_set_guard`` ``!xs s. rf_set_guard MEM xs s`` andalso
       Portable.finally (fn () => Ho_Rewrite.set_implicit_rewrites saved)
         (fn () =>
           (Ho_Rewrite.add_implicit_rewrites cycle_hooks;
