@@ -3604,14 +3604,19 @@ local
             term_exists (fn key => term_needs_uf (key, ""))
           val higher_order =
             case regime of FirstOrder => false | HigherOrder _ => true
+          fun declaration_has_function 0 ty = type_contains_function ty
+            | declaration_has_function n ty =
+                let val (dom, rng) = Type.dom_rng ty
+                in type_contains_function dom orelse
+                   declaration_has_function (n - 1) rng end
           val function_arrays =
             case regime of
               FirstOrder =>
                 List.exists (fn tm =>
                   is_var tm andalso
                   type_contains_function (type_of tm)) all_subterms orelse
-                term_exists (fn (tm, arity) => arity = 0 andalso
-                  type_contains_function (type_of tm)) orelse
+                term_exists (fn (tm, arity) =>
+                  declaration_has_function arity (type_of tm)) orelse
                 field_types_have type_contains_function
             | HigherOrder _ => false
           val arrays =

@@ -280,6 +280,18 @@ val thm_CVCp_all =
   mk_test_fun (CVC.is_configured ()) (expect_thm true)
     "cvc5 (proofs)" HolSmtLib.CVC_TAC
 
+fun thm_CVCp_declaration_logic (logic, declaration_sorts) t =
+  if CVC.is_configured () then
+    let
+      val (_, script) = CVC.goal_to_SmtLib_translation ([], t)
+      val text = String.concat script
+    in
+      if String.isSubstring ("(set-logic " ^ logic ^ ")") text andalso
+         String.isSubstring declaration_sorts text then thm_CVCp_all t
+      else die text
+    end
+  else ()
+
 (* These small higher-order regressions need checked replay even though
    their function domains contain integers. *)
 val thm_CVCp_ho =
@@ -298,6 +310,11 @@ fun smtlib_goal text =
 (*****************************************************************************)
 
 val _ = new_constant ("array_uf_fun", ``:'b -> 'b``)
+
+val _ = new_constant ("array_result_f", ``:int -> bool -> bool -> int option``)
+val _ = new_constant ("array_result_g", ``:int -> bool -> bool -> int option``)
+val _ = new_constant ("array_argument",
+                      ``:(bool -> bool -> int option) -> int``)
 
 val _ = bossLib.Hol_datatype `dt1 = foo | bar | baz`
 
@@ -1619,6 +1636,21 @@ in
       [thm_Z3, thm_Z3p_v4, thm_CVC, thm_CVCp]),
     (``(f:'a -> 'b) a = f a``,
       [thm_Z3, thm_Z3p_v4, thm_CVC, thm_CVCp]),
+
+    (* A nonzero-arity declaration may consume or return an array sort. *)
+    (``array_result_f (n:int) = array_result_g n /\
+        (a:int) <= b /\ b <= c ==> a <= c``,
+      [thm_CVCp_declaration_logic
+        ("AUFDTLIA", "(Int) (Array Bool (Array Bool Option_Int))")]),
+    (``array_argument (array_result_f (n:int)) =
+        array_argument (array_result_g n) /\
+        (a:int) <= b /\ b <= c ==> a <= c``,
+      [thm_CVCp_declaration_logic
+        ("AUFDTLIA", "((Array Bool (Array Bool Option_Int))) Int")]),
+    (``array_result_f (n:int) p q = array_result_g n p q /\
+        (a:int) <= b /\ b <= c ==> a <= c``,
+      [thm_CVCp_declaration_logic
+        ("QF_UFDTLIA", "(Int Bool Bool) Option_Int")]),
 
     (* arrays as function updates *)
 
