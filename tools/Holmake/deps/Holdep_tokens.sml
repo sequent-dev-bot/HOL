@@ -61,12 +61,25 @@ fun advance (c as CR {pos, buffer, maxpos, reader, current, closer}) =
        inside, with the depth it started at.
      - `ends' maps such a name to the position just past the end of
        its declaration, and `first' maps every identifier recorded as
-       a dependency to the position just past its first occurrence. *)
+       a dependency to the position just past its first occurrence.
+     - `rhs' follows `structure <id> [: <sig>] = <strexp>' at any
+       depth, so that the unqualified structure or functor identifier
+       starting <strexp>, and the one starting a functor argument
+       `F (<strexp>)', are recorded as dependencies, as qualified ones
+       already are: 0 when not in such a binding, 1 after `structure',
+       2 after the bound name, 3 after the `=', 4 after `functor', 5
+       after an identifier starting <strexp>, 6 after the `(' that
+       follows one.
+     - `functors' lists the functors the file defines, which a
+       generated theory file applies to make its own structure
+       (`structure fooTheory :> fooTheory = fooTheory (...)'). *)
 type selfbind = {depth : int,
                  awaiting : bool,
                  binder : (string * int) option,
                  ends : (string,int) Binarymap.dict,
-                 first : (string,int) Binarymap.dict}
+                 first : (string,int) Binarymap.dict,
+                 rhs : int,
+                 functors : string list}
 
 datatype SCR = SCR of {linenum : int,
                        filename : string,
@@ -82,7 +95,8 @@ fun SCRfromNamedCR (name, cr) =
         ids = Binarymap.mkDict String.compare,
         sb = {depth = 0, awaiting = false, binder = NONE,
               ends = Binarymap.mkDict String.compare,
-              first = Binarymap.mkDict String.compare},
+              first = Binarymap.mkDict String.compare, rhs = 0,
+              functors = []},
         cr = cr }
 
 fun makeSCR fname = SCRfromNamedCR (fname, fromFile fname)
@@ -97,8 +111,17 @@ fun inc (SCR {linenum, filename, colnum, pos, ids, sb, cr}) =
 fun newline (SCR{linenum, filename, colnum, pos, ids, sb, cr}) =
     SCR{linenum = linenum + 1, filename = filename, colnum = 0,
         pos = pos + 1, ids = ids, sb = sb, cr = advance cr}
-fun completeID s (SCR{linenum, filename, colnum, pos, ids, sb, cr}) = let
-  val {depth, awaiting, binder, ends, first} = sb
+fun setRhs f (SCR{linenum,filename,colnum,pos,ids,sb,cr}) = let
+  val {depth, awaiting, binder, ends, first, rhs, functors} = sb
+in
+  SCR{linenum = linenum, filename = filename, colnum = colnum, pos = pos,
+      ids = ids,
+      sb = {depth = depth, awaiting = awaiting, binder = binder,
+            ends = ends, first = first, rhs = f rhs, functors = functors},
+      cr = cr}
+end
+fun recordID s (SCR{linenum, filename, colnum, pos, ids, sb, cr}) = let
+  val {depth, awaiting, binder, ends, first, rhs, functors} = sb
 in
   SCR{linenum = linenum, filename = filename, colnum = colnum, pos = pos,
       ids = case Binarymap.peek(ids,s) of
@@ -107,9 +130,15 @@ in
       sb = {depth = depth, awaiting = awaiting, binder = binder, ends = ends,
             first = case Binarymap.peek(first,s) of
                         NONE => Binarymap.insert(first, s, pos)
-                      | SOME _ => first},
+                      | SOME _ => first,
+            rhs = rhs, functors = functors},
       cr = cr}
 end
+(* A qualified identifier starting a structure binding's right-hand
+   side, or a functor argument, is recorded here through its
+   qualifier; see `rhs' above. *)
+fun completeID s scr =
+    setRhs (fn 3 => 5 | 5 => 0 | 6 => 0 | r => r) (recordID s scr)
 
 fun mem x [] = false
   | mem x (y::ys) = x = y orelse mem x ys
@@ -135,9 +164,33 @@ val decKeywords = ["val", "fun", "datatype", "abstype", "type",
 (* An alphabetic keyword or identifier has just been read, outside any
    comment or string literal.  Move the self-binding state over it. *)
 fun sbNote nm (SCR{linenum,filename,colnum,pos,ids,sb,cr}) = let
-  val {depth, awaiting, binder, ends, first} = sb
-  fun put sb' = SCR{linenum = linenum, filename = filename, colnum = colnum,
-                    pos = pos, ids = ids, sb = sb', cr = cr}
+  val {depth, awaiting, binder, ends, first, rhs, functors} = sb
+  val endsDec = nm = "end" orelse mem nm decKeywords
+  (* `structure M = N' and `structure M = F (A)' name modules by
+     identifiers no `.' follows; `struct' and `let' open a body
+     instead, and a declaration keyword means the binding had no
+     right-hand side (a signature's `structure M : S', which `sharing'
+     may also follow). *)
+  val starts = (rhs = 3 orelse rhs = 6) andalso not endsDec andalso
+               nm <> "struct" andalso nm <> "let"
+  val rhs' = if nm = "structure" then 1
+             else if nm = "functor" then 4
+             else case rhs of
+                      1 => 2
+                    | 2 => if endsDec orelse nm = "sharing" then 0 else 2
+                    | 3 => if starts then 5 else 0
+                    | _ => 0
+  val functors' = if rhs = 4 then nm :: functors else functors
+  fun put {depth, awaiting, binder, ends, first} = let
+    val scr' = SCR{linenum = linenum, filename = filename, colnum = colnum,
+                   pos = pos, ids = ids,
+                   sb = {depth = depth, awaiting = awaiting, binder = binder,
+                         ends = ends, first = first, rhs = rhs',
+                         functors = functors'},
+                   cr = cr}
+  in
+    if starts andalso not (mem nm functors) then recordID nm scr' else scr'
+  end
 in
   if awaiting then
     put {depth = depth, awaiting = false, binder = SOME (nm, depth),
@@ -168,6 +221,18 @@ in
          binder = binder', ends = ends', first = first}
   end
 end
+
+(* A symbolic identifier has just been read outside any comment or
+   string literal: the `=' of `structure M [: S] =' moves `rhs' on, and
+   any other symbol after it means the right-hand side does not begin
+   with an identifier. *)
+fun sbSym s = setRhs (fn 2 => if s = "=" then 3 else 2
+                       | 1 => 1
+                       | 4 => 4
+                       | _ => 0)
+(* A `(' outside a comment: after the identifier starting a right-hand
+   side, it opens a functor argument. *)
+val sbLParen = setRhs (fn 5 => 6 | r => r)
 
 fun Error(SCR {filename,colnum,linenum,...}, msg) =
     raise LEX_ERROR (filename^" "^Int.toString linenum ^ "." ^
@@ -202,8 +267,8 @@ fun clean_open scr =
 and openTermPFX kstr c scr =
     modTermPFX true kstr c (clean_initial, clean_open) scr
 (* As `openTermPFX', for the keywords an `open' list can end at that
-   also move the self-binding state: `end', `local' and `structure'
-   mean there what they mean anywhere else. *)
+   also move the self-binding state: `end', `local', `structure' and
+   `functor' mean there what they mean anywhere else. *)
 and openTermPFXsb kstr c scr =
     modTermPFX true kstr c (fn s => clean_initial (sbNote kstr s), clean_open)
                scr
@@ -227,7 +292,7 @@ and openfu scr =
 and openfun scr =
     case currentChar scr of
         NONE => scr
-      | SOME #"c" => openTermPFX "functor" 4 (inc scr)
+      | SOME #"c" => openTermPFXsb "functor" 4 (inc scr)
       | SOME c => openOnKWord "fun" scr
 and openi scr =
     case currentChar scr of
@@ -410,19 +475,22 @@ in
     | SOME c => if isSMLAlphaCont c then initialAlphaID (pfx, c::cs) (inc scr)
                 else clean_initial (sbNote (idstr()) scr)
 end
-and initialSymID (pfx, cs) scr =
-    case currentChar scr of
-        NONE => scr
-      | SOME #"." => initialQID0 (scr |> inc |> completeID (pfx ^ String.implode (List.rev cs)))
-      | SOME #"\n" => clean_initial (newline scr)
-      | SOME c => if isSMLSym c then initialSymID (pfx, c::cs) (inc scr)
-                  else clean_initial scr
+and initialSymID (pfx, cs) scr = let
+  fun symstr () = pfx ^ String.implode (List.rev cs)
+in
+  case currentChar scr of
+      NONE => scr
+    | SOME #"." => initialQID0 (scr |> inc |> completeID (symstr()))
+    | SOME #"\n" => clean_initial (newline (sbSym (symstr()) scr))
+    | SOME c => if isSMLSym c then initialSymID (pfx, c::cs) (inc scr)
+                else clean_initial (sbSym (symstr()) scr)
+end
 and initialLPAREN scr =
     case currentChar scr of
         NONE => Error(scr, "'('-EOF unexpected")
       | SOME #"*" => COMMENT clean_initial (inc scr)
       | SOME #"(" => initialLPAREN (inc scr)
-      | _ => clean_initial scr
+      | _ => clean_initial (sbLParen scr)
 and COMMENT k scr =
     case currentChar scr of
         NONE => Error(scr, "Unterminated comment")
