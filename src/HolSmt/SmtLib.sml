@@ -5064,7 +5064,7 @@ local
     strip_forall : 'term -> 'term list * 'term,
     strip_exists : 'term -> 'term list * 'term,
     dest_let : 'term -> ('term * 'term) list * 'term,
-    beta_reduce : 'term -> 'term,
+    lower_case_branch : 'term * 'term list -> 'term * (unit -> unit),
     is_marked_set_term : 'term -> bool,
     is_marked_bag_term : 'term -> bool,
     is_raw_number : 'term -> bool,
@@ -5112,6 +5112,44 @@ local
     commit_error : exn -> exn
   }
 
+  (* LIST_BETA_CONV only substitutes the leading case-branch binders.
+     Transfer raw-number keys at corresponding source and emitted positions,
+     including capture-avoiding renaming, while this branch is translated. *)
+  fun lower_case_branch (casefn, selectors) =
+    let
+      val application = Term.list_mk_comb (casefn, selectors)
+      val branch = boolSyntax.rhs (Thm.concl (Drule.LIST_BETA_CONV application))
+        handle Feedback.HOL_ERR _ => application
+      val raw_numbers = current_raw_num_terms ()
+      val saved = !raw_numbers
+      fun body 0 term = SOME term
+        | body count term =
+            Option.mapPartial (fn (_,rest) => body (count - 1) rest)
+              (Lib.total Term.dest_abs term)
+      fun transfer source result keys =
+        if Term.identical source result then keys
+        else
+          let
+            val keys = if Redblackset.member (saved,source) then
+                Redblackset.add (keys,result) else keys
+          in
+            if Term.is_comb source andalso Term.is_comb result then
+              let
+                val (source_f,source_x) = Term.dest_comb source
+                val (result_f,result_x) = Term.dest_comb result
+              in transfer source_x result_x (transfer source_f result_f keys) end
+            else if Term.is_abs source andalso Term.is_abs result then
+              transfer (#2 (Term.dest_abs source)) (#2 (Term.dest_abs result)) keys
+            else keys
+          end
+      val _ = if !(current_bag_backend ()) <> Z3ArrayBag andalso
+          not (null selectors) andalso not (Redblackset.isEmpty saved) then
+          (case body (length selectors) casefn of
+             SOME source => raw_numbers := transfer source branch saved
+           | NONE => ())
+        else ()
+    in (branch,fn () => raw_numbers := saved) end
+
   val term_translation_operations : Term.term term_translation_operations = {
     type_of = (Term.type_of),
     is_var = (Term.is_var),
@@ -5136,8 +5174,7 @@ local
     strip_forall = (boolSyntax.strip_forall),
     strip_exists = (boolSyntax.strip_exists),
     dest_let = (dest_carrier_let),
-    beta_reduce = (fn t => boolSyntax.rhs (Thm.concl (Drule.LIST_BETA_CONV t))
-      handle Feedback.HOL_ERR _ => t),
+    lower_case_branch = lower_case_branch,
     is_marked_set_term = (is_marked_set_term),
     is_marked_bag_term = (is_marked_bag_term),
     is_raw_number = is_marked_raw_number,
@@ -5301,8 +5338,8 @@ local
       expected (fn () => (#strip_exists operations) x)
     fun carrier_dest_let x =
       expected (fn () => (#dest_let operations) x)
-    fun carrier_beta_reduce x =
-      expected (fn () => (#beta_reduce operations) x)
+    fun carrier_lower_case_branch x =
+      expected (fn () => (#lower_case_branch operations) x)
     fun carrier_is_marked_set_term x =
       expected (fn () => (#is_marked_set_term operations) x)
     fun carrier_is_marked_bag_term x =
@@ -6751,17 +6788,17 @@ local
           List.map (fn n => carrier_datatype_selector_term data_ty
             constructor n elem)
             (List.tabulate (List.length selectors, fn n => n))
-        fun branch_term (casefn, info) =
-          carrier_beta_reduce (carrier_list_mk_comb (casefn, selector_terms
-            info))
-        val branch_terms = ListPair.mapEq branch_term (cases, infos)
+        fun translate_branch (a, (casefn, info)) =
+          let
+            val (branch,restore) = carrier_lower_case_branch
+              (casefn, selector_terms info)
+          in Portable.finally restore
+            (fn () => translate (a, (bounds, branch))) () end
         val acc = (tydict, tmdict)
         val (acc, (elemdecls, elemname)) =
           translate (acc, (bounds, elem))
-        val (acc, declbranches) = Lib.foldl_map
-          (fn (a, t) =>
-            translate (a, (bounds, t)))
-          (acc, branch_terms)
+        val (acc, declbranches) = Lib.foldl_map translate_branch
+          (acc, ListPair.zipEq (cases, infos))
         val (branchdeclss, branchnames) = Lib.split declbranches
         fun tester (_, cname, _) =
           ranked (symbol (cname,([type_name],"Bool")))

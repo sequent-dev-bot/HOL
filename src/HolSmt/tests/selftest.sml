@@ -5107,6 +5107,42 @@ val _ = block (fn () =>
           reason, drop, (context, premise))
       in checked "Marked argument through lambda guard dropped"
         drop_proof input context [guard] end)
+    val case_context = [guard, member, ``BAG_IN (x:int) (c:int -> num)``]
+    val _ = List.app (fn (backend, context, reason) =>
+      (List.app (fn (label, premise) => run_test (fn () =>
+        let
+          val input = (context @ [premise], goal)
+          val _ = reject (backend ^ label ^ " strict", reason, raw, input)
+          val _ = reject (backend ^ label ^ " conclusion", reason, drop,
+            (context, premise))
+        in checked (backend ^ label ^ " dropped") drop_proof
+          input context [guard] end))
+        [(" case raw compound count",
+          ``case (u:int option) of NONE => T
+            | SOME y => BAG_UNION b b y = BAG_UNION b c y``),
+         (" case raw ordinary count",
+          ``case (u:int option) of NONE => T
+            | SOME y => (b:int -> num) y = (c:int -> num) y``)];
+       List.app (fn (label, premise) =>
+         List.app (fn (mode, trans) => run_test (fn () =>
+           let val asms = context @ [premise]
+           in checked (backend ^ label ^ mode) trans (asms, goal)
+              asms [guard] end)) [(" strict",raw_proof),(" permissive",drop_proof)])
+         [(" case ordinary unmarked count",
+           ``case (u:int option) of NONE => T
+             | SOME y => (f:int -> num) y = (g:int -> num) y``),
+          (" case check of coerced bag count",
+           ``case (u:int option) of NONE => T
+             | SOME y => y <= &((b:int -> num) x)``),
+          (" case dependent direct integer count",
+           ``case (u:int option) of NONE => T | SOME y =>
+              (&((b:int -> num) y):int) = &((c:int -> num) y)``),
+          (" case dependent compound integer count",
+           ``case (u:int option) of NONE => T | SOME y =>
+              (&(BAG_UNION b b y):int) = &(BAG_UNION b c y)``)]))
+      [("Array", case_context, "cvc5 array bag count requires an Int coercion"),
+       ("Native", finite_bag :: ``FINITE_BAG (c:int -> num)`` :: case_context,
+        "native cvc5 bag.count requires an Int coercion")]
     val array_context = [finite_set, ``FINITE (t:int -> bool)``,
       ``BAG_IN (x:int) (\k:int. if FINITE (s:int -> bool) then 1:num else 0)``,
       guard]
