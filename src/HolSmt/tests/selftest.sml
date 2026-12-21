@@ -2956,6 +2956,189 @@ fun check_cvc_bag_array_goals () =
            (collection_function:(int -> num) -> int -> bool) eq_int_f j``]
   end
 
+local
+  val dicts = SmtLib_Logics.parsedicts_of_logic "ALL"
+  fun parse_proof dicts sources commands =
+    Portable.bracket
+      (fn () => TextIO.openString ("(" ^ commands ^ ")"))
+      TextIO.closeIn
+      (CPC_ProofParser.with_cpc_fp_private_source_terms sources
+        (CPC_ProofParser.parse_stream_with_version dicts "1.3.4"))
+  fun parse_located dicts sources definitions expression =
+    let
+      val proof = parse_proof dicts sources
+        (definitions ^ "(assume @p " ^ expression ^ ")")
+    in
+      case CPC_Proof.proof_commands proof of
+        [CPC_Proof.ASSUME (_, located)] => located
+      | _ => die "unexpected CPC command sequence"
+    end
+  fun parse definitions expression =
+    #term (parse_located dicts [] definitions expression)
+  val abs = "(lambda (@list (@var \"a\" Int)) (+ (@var \"a\" Int) 1))"
+  val cases = [
+    ("", "(= " ^ abs ^ " (lambda ((x Int)) (+ x 1)))",
+     ``(\x:int. x + 1) = (\x:int. x + 1)``),
+    ("", "(= (_ " ^ abs ^ " 2) 3)", ``(\x:int. x + 1) 2 = 3``),
+    ("", "(let ((f " ^ abs ^ ")) (= (_ f 2) 3))", ``(2:int) + 1 = 3``),
+    ("", "(let ((z 2)) (= (_ (lambda (@list (@var \"a\" Int)) " ^
+     "(+ (@var \"a\" Int) z)) 1) 3))", ``(\x:int. x + 2) 1 = 3``),
+    ("(define @a () (@var \"a\" Int))",
+     "(= (_ (lambda (@list @a) (+ @a 1)) 2) 3)",
+     ``(\x:int. x + 1) 2 = 3``),
+    ("(declare-fun |@var| (Int) Bool)", "(|@var| 2)",
+     Term.mk_comb (Term.mk_var ("@var", ``:int -> bool``), ``2:int``)),
+    ("", "(let ((x 2)) (= (lambda (@list (@var \"x\" Int)) " ^
+     "(+ (@var \"x\" Int) x)) (lambda ((z Int)) (+ z 2))))",
+     ``(\x:int. x + 2) = (\z:int. z + 2)``),
+    ("", "(= (lambda (@list (@var \"x\" Int)) (let ((x 2)) " ^
+     "(+ (@var \"x\" Int) x))) (lambda ((z Int)) (+ z 2)))",
+     ``(\x:int. x + 2) = (\z:int. z + 2)``),
+    ("(define @a () (@var \"x\" Int))",
+     "(= (lambda (@list (@var \"x\" Int)) (let ((x 2)) @a)) " ^
+     "(lambda ((z Int)) z))", ``(\x:int. x) = (\z:int. z)``),
+    ("", "(= (lambda ((x Int)) (_ (lambda (@list (@var \"x\" Int)) " ^
+     "(+ (@var \"x\" Int) x)) 2)) (lambda ((z Int)) (+ 2 z)))",
+     ``(\x:int. (\y:int. y + x) 2) = (\z:int. 2 + z)``),
+    ("(declare-const x Int)",
+     "(= (lambda (@list (@var \"x\" Int)) (+ (@var \"x\" Int) x)) " ^
+     "(lambda ((z Int)) (+ z x)))",
+     ``(\y:int. y + x) = (\z:int. z + x)``)]
+  fun check (definitions, expression, expected) = block (fn () =>
+    let
+      val _ = testutils.tprint ("CPC nested inline binder: " ^ expression)
+      val actual = parse definitions expression
+    in
+      if Term.aconv actual expected then testutils.OK ()
+      else die ("wrong parsed CPC term: " ^ term_with_types actual)
+    end)
+  fun reject (definitions, expression) =
+    (ignore (parse definitions expression);
+     die ("accepted malformed CPC binder " ^ expression))
+    handle Feedback.HOL_ERR _ => ()
+in
+  val _ = List.app check cases
+  val _ = block (fn () =>
+    (testutils.tprint "CPC rejects malformed nested binders";
+     List.app reject [
+       ("", "(= (lambda (@list (@var \"a\" Int Bool)) 0) " ^
+            "(lambda ((x Int)) 0))"),
+       ("", "(= (lambda (@list (@var \"a\" MissingSort)) 0) " ^
+            "(lambda ((x Int)) 0))"),
+       ("", "(= (lambda (@list (@var 123 Int)) 0) " ^
+            "(lambda ((x Int)) 0))"),
+       ("", "(= (lambda (@list 1) 0) (lambda ((x Int)) 0))"),
+       ("", "(= (lambda (@list) 0) 0)"),
+       ("(define @empty () (@list))", "(= (lambda @empty 0) 0)")];
+     ignore (parse_proof dicts []
+       ("(define @a () (@var \"a\" Bool))(define @one () (@list @a))" ^
+        "(step @p :rule exists-elim :args ((= (exists @one @a) true)))"));
+     ((ignore (parse_proof dicts []
+         ("(define @empty () (@list))" ^
+          "(step @p :rule exists-elim :args ((= (exists @empty true) true)))"));
+       die "accepted empty exists-elim binder list")
+      handle Feedback.HOL_ERR _ => ());
+     testutils.OK ()))
+  val _ = block (fn () =>
+    let
+      val _ = testutils.tprint "CPC binder avoids free source variables"
+      val free = ``b0:int``
+      val free2 = ``b0':int``
+      val (types, terms) = dicts
+      val extended = (types, Redblackmap.insert
+        (Redblackmap.insert
+          (terms, "source", [SmtLib_Theories.K_zero_zero free]),
+          "source2", [SmtLib_Theories.K_zero_zero free2]))
+      val inline = "(lambda (@list (@var \"b0\" Int)) " ^
+        "(+ (+ (@var \"b0\" Int) source) source2))"
+      val alias = "(lambda (@list @a) (+ (+ @a source) source2))"
+      val {term, ...} = parse_located extended [free, free2]
+        "(define @a () (@var \"b0\" Int))"
+        ("(= " ^ inline ^ " " ^ alias ^ ")")
+      val expected = ``(\x:int. x + b0 + b0') = (\x:int. x + b0 + b0')``
+    in
+      if Term.aconv term expected then testutils.OK ()
+      else die ("captured CPC free variable: " ^ term_with_types term)
+    end)
+  val _ = block (fn () =>
+    let
+      open CPC_Proof
+      val _ = testutils.tprint "CPC inline and alias variable provenance"
+      val defs = "(declare-const q Bool)(declare-const r Bool)" ^
+        "(define @a () (@var \"x\" Bool))"
+      val inline = "(lambda (@list (@var \"x\" Bool)) " ^
+        "(= (@var \"x\" Bool) (and q r)))"
+      val alias = "(lambda (@list @a) (= @a (and q r)))"
+      val {provenance, ...} = parse_located dicts [] defs
+        ("(= " ^ inline ^ " " ^ alias ^ ")")
+      val expected = BinderBlockProvenance ("lambda", 1,
+        EqualityProvenance (AtomicProvenance,
+          ConjunctionProvenance (ParsedConjunction,
+            [AtomicProvenance, AtomicProvenance])))
+    in
+      if provenance = EqualityProvenance (expected, expected)
+      then testutils.OK () else die "wrong CPC variable provenance"
+    end)
+  val _ = block (fn () =>
+    let
+      open CPC_Proof
+      val _ = testutils.tprint "CPC lexical binder provenance"
+      val defs = "(declare-const q Bool)(declare-const r Bool)" ^
+        "(define @a () (@var \"x\" Int))(define @xs () (@list @a))"
+      val inline = "(lambda (@list (@var \"x\" Int)) x)"
+      val alias = "(lambda (@list @a) x)"
+      val list_alias = "(lambda @xs x)"
+      val expected = BinderBlockProvenance ("lambda", 1,
+        ConjunctionProvenance (ParsedConjunction,
+          [AtomicProvenance, AtomicProvenance]))
+      fun check defs expression expected_term body =
+        let val {term, provenance, ...} =
+          parse_located dicts [] defs expression
+        in
+          if Term.aconv term expected_term andalso
+             provenance = EqualityProvenance (body, body) then ()
+          else die ("wrong CPC lexical provenance: " ^ expression)
+        end
+      val expected_term = ``(\x:int. q /\ r) = (\z:int. q /\ r)``
+      fun check_let left = check defs
+        ("(let ((x (and q r))) (= " ^ left ^ " " ^ alias ^ "))")
+        expected_term expected
+      val _ = List.app check_let [inline, list_alias]
+      val _ = check (defs ^ "(define x () (and q r))")
+        ("(= " ^ inline ^ " " ^ alias ^ ")") expected_term expected
+      val _ = check defs
+        ("(let ((x (and q r))) (= (lambda ((x Bool)) x) " ^
+         "(lambda ((z Bool)) z)))")
+        ``(\x:bool. x) = (\z:bool. z)``
+        (BinderBlockProvenance ("lambda", 1, AtomicProvenance))
+    in testutils.OK () end)
+end
+
+local
+  fun check name assumptions goal = block (fn () =>
+    if not (CVC.is_configured ()) then () else
+    let
+      val _ = testutils.tprint name
+      val thm = Tactical.TAC_PROOF
+        ((assumptions, goal), HolSmtLib.CVC_TAC)
+      val _ = check_oracle_tags name thm
+    in
+      if Term.aconv (Thm.concl thm) goal andalso
+         HOLset.equal (Thm.hypset thm,
+           HOLset.addList (Term.empty_tmset, assumptions))
+      then testutils.OK () else die ("wrong hypotheses or conclusion: " ^
+        String.concatWith ", " (List.map term_with_types (Thm.hyp thm)) ^
+        " |- " ^ term_with_types (Thm.concl thm))
+    end)
+in
+  val _ = check "CVC_TAC nested inline lambda"
+    [``(i:int) < j``, ``(f:(int -> int) -> int) (\b:int. i + 1) = y``]
+    ``(i:int) <= j``
+  val _ = check "CVC_TAC nested lambda with free source name"
+    [``(f:(int -> int) -> int) (\b:int. b0 + 1) = y``]
+    ``(f:(int -> int) -> int) (\b:int. b0 + 1) <= y``
+end
+
 (* The oracle tactic reports the goal's negation satisfiable. *)
 fun satisfiable (name, configured, tac) goal =
   if not configured then () else

@@ -378,7 +378,13 @@ local
   val cpc_fp_private_allocated = ThreadCell.new (fn () => Term.empty_varset)
   val cpc_source_variables =
     ThreadCell.new (fn () => (Redblackmap.mkDict Term.var_compare))
+  val cpc_lexical_variables =
+    ThreadCell.new (fn () => (Redblackmap.mkDict Term.var_compare))
+  val cpc_declared_variables =
+    ThreadCell.new (fn () => (Redblackmap.mkDict Term.var_compare))
   val cpc_source_images = ThreadCell.new (fn () => Term.empty_varset)
+  val cpc_source_free_variables =
+    ThreadCell.new (fn () => Susp.delay (fn () => Term.empty_varset))
   val cpc_reserved_source_scope =
     ThreadCell.new (fn () => ([] : Term.term list))
 
@@ -402,55 +408,43 @@ local
   fun cpc_variant variable =
     let
       val occupied = cpc_occupied_names ()
+      val sources = Susp.force (!(cpc_source_free_variables ()))
       (* [variant] with no avoid list still checks the constant signature.
          Reserve names at every type, just as the full avoid list did. *)
       fun next variable =
         let val candidate = Term.variant [] variable
             val (name, ty) = Term.dest_var candidate
-        in if HOLset.member (occupied, name) then
+        in if HOLset.member (occupied, name) orelse
+              HOLset.member (sources, candidate) then
              next (Term.mk_var (name ^ "'", ty))
            else candidate
         end
     in next variable end
 
-  (* A proof-local @var/declaration/binder can be printed AFTER a private
-     allocation with that allocation's exact HOL descriptor. Preserve the
-     ordinary descriptor's identity in a separate namespace in either
-     declaration order. Original query variables are already reserved by
-     the Source scope and therefore never require renaming here. Store all
-     ordinary identities (not just collisions), so a later descriptor also
-     cannot alias an earlier collision's renamed image. *)
-  fun cpc_source_variable specification =
+  (* Descriptors, lexical bindings and proof declarations have separate
+     identities, but must all avoid the same allocated images, private
+     markers and free source variables. Memoize within each namespace so
+     a later variable cannot alias an earlier collision's renamed image. *)
+  fun cpc_source_variable variables specification =
     let val original = Term.mk_var specification in
-      case Redblackmap.peek (!(cpc_source_variables ()), original) of
+      case Redblackmap.peek (!variables, original) of
         SOME variable => variable
       | NONE =>
           let
             val variable =
               if HOLset.member (!(cpc_fp_private_allocated ()), original) orelse
-                 HOLset.member (!(cpc_source_images ()), original)
+                 HOLset.member (!(cpc_source_images ()), original) orelse
+                 HOLset.member
+                   (Susp.force (!(cpc_source_free_variables ())), original)
               then cpc_variant original
               else original
-            val _ = cpc_source_variables () := Redblackmap.insert
-              (!(cpc_source_variables ()), original, variable)
+            val _ = variables := Redblackmap.insert
+              (!variables, original, variable)
             val _ = cpc_source_images () :=
               HOLset.add (!(cpc_source_images ()), variable)
             val _ = reserve_cpc_name variable
           in variable end
     end
-
-  val cpc_cfg : SmtLib_Parser.parser_cfg = {
-    mk_let_bindings = SmtLib_Parser.smtlib_mk_let_bindings,
-    mk_let = SmtLib_Parser.smtlib_mk_let,
-    mk_bound_var = cpc_source_variable,
-    lookup_binder_list = lookup_cpc_list,
-    record_binder_block = record_cpc_binder_block,
-    symbol_key = quoted_symbol_key,
-    type_symbol_key = quoted_symbol_key,
-    parse_choice = false,
-    parse_lambda = true,
-    parse_cpc_const = true
-  }
 
   fun cpc_symbol_key where_ token =
     case SmtLib_Parser.proof_string_token token of
@@ -503,18 +497,50 @@ local
             ("invalid CPC " ^ description ^ " '" ^ text ^ "'")
         end
 
+  val cpc_term_syntax_names =
+    ["_", "!", "as", "let", "forall", "exists", "lambda", "match", "par"]
+
   (* cvc5's @var production is the one CPC context whose name is serialized
      as an SMT-LIB String token.  Decode it to the corresponding HOL name;
      no ordinary identifier position receives this exception. *)
   fun cpc_var_name token =
     case SmtLib_Parser.proof_string_token token of
       SOME name => name
-    | NONE => SmtLib_Parser.proof_symbol_text token
+    | NONE =>
+        (case SmtLib_Parser.proof_quoted_symbol_token token of
+           SOME name => name
+         | NONE =>
+             if cpc_simple_symbol token andalso
+                not (List.exists (Lib.equal token) cpc_term_syntax_names)
+             then token
+             else raise ERR "cpc_var_name" "invalid CPC variable name")
+
+  fun parse_cpc_var get_token tydict =
+    let
+      val name = cpc_var_name (get_token ())
+      val ty = parse_cpc_type get_token tydict
+      val _ = Library.expect_token ")" (get_token ())
+    in cpc_source_variable (cpc_source_variables ()) (name, ty) end
+
+  val cpc_cfg : SmtLib_Parser.parser_cfg = {
+    mk_let_bindings = SmtLib_Parser.smtlib_mk_let_bindings,
+    mk_let = SmtLib_Parser.smtlib_mk_let,
+    mk_bound_var = fn spec =>
+      cpc_source_variable (cpc_lexical_variables ()) spec,
+    lookup_binder_list = lookup_cpc_list,
+    record_binder_block = record_cpc_binder_block,
+    parse_term_head = fn head => fn get_token => fn tydict =>
+      if head = "@var" then SOME (parse_cpc_var get_token tydict) else NONE,
+    symbol_key = quoted_symbol_key,
+    type_symbol_key = quoted_symbol_key,
+    parse_choice = false,
+    parse_lambda = true,
+    parse_cpc_const = true
+  }
 
   (* Source terms are supplied by the caller, not recovered by probing
      dictionary callbacks. Keep this scope separate from per-parse avoids.
-     Ordinary non-FP parsing does no source traversal: each scope collects
-     and memoizes its variables only when a private marker is requested. *)
+     The all-variable scan is only needed for private FP marker freshness. *)
   val cpc_fp_private_source_avoid =
     ThreadCell.new (fn () => ((fn () => []) : unit -> Term.term list))
 
@@ -548,6 +574,7 @@ local
   fun with_cpc_fp_private_source_terms terms action input =
     let
       val saved = !(cpc_fp_private_source_avoid ())
+      val saved_free = !(cpc_source_free_variables ())
       val cached = ref NONE
       fun avoid () =
         case !cached of
@@ -557,10 +584,15 @@ local
               val variables = cpc_fp_private_source_vars terms @ saved ()
               val _ = cached := SOME variables
             in variables end
-      val _ = cpc_fp_private_source_avoid () := avoid
+      fun run input =
+        (cpc_fp_private_source_avoid () := avoid;
+         cpc_source_free_variables () := Susp.delay (fn () =>
+           SmtReplayImport.FVL_dag terms (Susp.force saved_free));
+         action input)
     in
       Portable.finally
-        (fn () => cpc_fp_private_source_avoid () := saved) action input
+        (fn () => (cpc_fp_private_source_avoid () := saved;
+                   cpc_source_free_variables () := saved_free)) run input
     end
 
   fun fresh_cpc_fp_private_marker ty =
@@ -2005,21 +2037,15 @@ local
               SmtLib_Parser.apply_term tmdict "is"
                 [constructor_parameter] [scrutinee]
             end
-          else if head = "@var" then
-            let
-              val var_name = cpc_var_name (get_token ())
-              val var_type = parse_cpc_type get_token
-                (#1 (!dicts_ref))
-              val _ = Library.expect_token ")" (get_token ())
-            in
-              cpc_source_variable (var_name, var_type)
-            end
           else if head = "forall" orelse head = "exists" orelse
                   head = "lambda" then
             let
               val binders = get_token ()
               fun bind vars body =
                 let
+                  val _ = if List.null vars then
+                    raise ERR "parse_term" "CPC binder list must be nonempty"
+                    else ()
                   val term =
                     if head = "forall" then
                       boolSyntax.list_mk_forall (vars, body)
@@ -2176,9 +2202,7 @@ local
       not (Option.isSome (quoted_symbol token)) andalso token = expected
     fun string_literal token =
       Option.isSome (SmtLib_Parser.proof_string_token token)
-    val reserved =
-      ["_", "!", "as", "let", "forall", "exists", "lambda",
-       "match", "par"]
+    val reserved = cpc_term_syntax_names
     fun all_chars predicate text =
       List.all predicate (String.explode text)
     fun ascii_letter c =
@@ -2528,9 +2552,6 @@ local
   fun exact_application head operands =
     ApplicationProvenance (head, operands)
 
-  fun exact_binders head names body =
-    BinderBlockProvenance (head, List.length names, body)
-
   (* Equality endpoints are semantic inputs to omitted SYM, TRANS,
      EQ_RESOLVE, and CONG.  Retain their boundary even when both endpoints
      are conjunction-free; AtomicProvenance for the whole equality would
@@ -2543,17 +2564,21 @@ local
       Redblackmap.insert (saved, provenance_key bound, provenance))
       environment bindings
 
-  fun binder_names raw =
+  (* Only sorted variables and explicit alias atoms have lexical keys.
+     Descriptors and whole-list aliases contribute binder arity without
+     introducing a bare name into the body dictionary. *)
+  fun binder_scope raw =
     case raw of
       RawList (RawAtom "@list" :: binders) =>
         let
-          fun binder_name (RawAtom alias) = alias
+          fun binder_name (RawAtom alias) = SOME alias
             | binder_name (RawList
-                [RawAtom "@var", RawAtom name, _]) = cpc_var_name name
+                [RawAtom "@var", RawAtom name, _]) =
+                (ignore (cpc_var_name name); NONE)
             | binder_name _ = raise ERR "provenance_of_raw"
                 "unsupported CPC inline binder"
         in
-          SOME (List.map binder_name binders)
+          SOME (List.length binders, List.mapPartial binder_name binders)
           handle Feedback.HOL_ERR _ => NONE
         end
     | RawList binders =>
@@ -2562,14 +2587,16 @@ local
             | binder_name _ = raise ERR "provenance_of_raw"
                 "unsupported SMT-LIB binder declaration"
         in
-          SOME (List.map binder_name binders)
+          SOME (List.length binders, List.map binder_name binders)
           handle Feedback.HOL_ERR _ => NONE
         end
     | RawAtom alias =>
         (case lookup_cpc_list alias of
            SOME variables =>
-             (SOME (List.map (Lib.fst o Term.dest_var) variables)
-              handle Feedback.HOL_ERR _ => NONE)
+             if not (List.null variables) andalso
+                List.all Term.is_var variables then
+               SOME (List.length variables, [])
+             else NONE
          | NONE => NONE)
 
   fun let_bindings environment raw =
@@ -2606,13 +2633,14 @@ local
     | RawList [RawAtom "=", left, right] =>
         sparse_equality (provenance_of_raw_in environment left)
           (provenance_of_raw_in environment right)
+    | RawList [RawAtom "@var", _, _] => AtomicProvenance
     | RawList [RawAtom head, binders, body] =>
         if head = "forall" orelse head = "exists" orelse
            head = "lambda"
          then
-          (case binder_names binders of
-             SOME names => exact_binders head names
-               (provenance_of_raw_in
+          (case binder_scope binders of
+             SOME (size, names) => BinderBlockProvenance (head, size,
+               provenance_of_raw_in
                  (extend_lexical_provenance
                    (List.map (fn name =>
                       (provenance_key name, AtomicProvenance)) names)
@@ -2638,7 +2666,7 @@ local
         else if head = "match" orelse head = "par" then
           UnavailableProvenance
             ("unsupported binding form " ^ head)
-        else if head = "@var" orelse head = "@const" then AtomicProvenance
+        else if head = "@const" then AtomicProvenance
         else exact_application head
           (List.map (provenance_of_raw_in environment) operands)
     | RawList entries =>
@@ -2747,7 +2775,7 @@ local
         else []
       val range = parse_cpc_type get_token tydict
       val _ = Library.expect_token ")" (get_token ())
-      val tm = cpc_source_variable
+      val tm = cpc_source_variable (cpc_declared_variables ())
         (name, boolSyntax.list_mk_fun (domain, range))
       fun parse _ indices args =
         if not (List.null indices) orelse
@@ -3479,15 +3507,8 @@ local
                 val _ = Library.expect_token ")" (get_token ())
               in NONE end
             else if head = "@var" then
-              let
-                val var_name = cpc_var_name (get_token ())
-                val var_type = parse_cpc_type get_token
-                  (#1 (!dicts_ref))
-                val _ = Library.expect_token ")" (get_token ())
-              in
-                SOME {term = cpc_source_variable (var_name, var_type),
-                  provenance = AtomicProvenance}
-              end
+              SOME {term = parse_cpc_var get_token (#1 (!dicts_ref)),
+                provenance = AtomicProvenance}
             else
               SOME (parse_located_term dicts_ref
                 (Library.undo_look_ahead ["(", head] get_token))
@@ -3818,7 +3839,9 @@ local
                       val binder_name = get_token ()
                       val binders =
                         case lookup_cpc_list binder_name of
-                          SOME vars => vars
+                          SOME [] => raise ERR "parse_step"
+                            "CPC binder list must be nonempty"
+                        | SOME vars => vars
                         | NONE => raise ERR "parse_step"
                             ("undefined CPC @list alias " ^ binder_name)
                       val body = parse_term dicts_ref get_token
@@ -4230,8 +4253,8 @@ in
 
   (* Proof-command syntax: never available as a source or proof symbol. *)
   val cpc_command_syntax_names =
-    ["_", "!", "as", "let", "forall", "exists", "lambda", "match", "par",
-     "declare-const", "declare-fun", "declare-sort", "declare-datatype",
+    cpc_term_syntax_names @
+    ["declare-const", "declare-fun", "declare-sort", "declare-datatype",
      "declare-datatypes", "define", "assume", "assume-push", "step",
      "step-pop"]
 
@@ -4259,6 +4282,8 @@ local
      cpc_fp_private_buckets () := NONE;
      cpc_fp_private_allocated () := Term.empty_varset;
      cpc_source_variables () := Redblackmap.mkDict Term.var_compare;
+     cpc_lexical_variables () := Redblackmap.mkDict Term.var_compare;
+     cpc_declared_variables () := Redblackmap.mkDict Term.var_compare;
      cpc_source_images () := Term.empty_varset;
      cpc_reserved_source_scope () := [];
      cpc_term_provenances () := Redblackmap.mkDict String.compare;

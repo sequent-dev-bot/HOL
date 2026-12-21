@@ -154,6 +154,9 @@ struct
     mk_bound_var: string * Type.hol_type -> Term.term,
     lookup_binder_list: string -> Term.term list option,
     record_binder_block: string * int * Term.term -> unit,
+    (* A declining dialect parser must leave the token stream untouched. *)
+    parse_term_head: string -> (unit -> string) -> Type.hol_type dict ->
+      Term.term option,
     symbol_key: string -> string,
     type_symbol_key: string -> string,
     parse_choice: bool,
@@ -1944,9 +1947,8 @@ local
   let
     (* CVC's CPC printer represents a binder list as ``(@list @t1 ...)``.
        This is deliberately accepted only for the explicit marker; ordinary
-       SMT-LIB binders continue through [parse_sorted_vars].  The referenced
-       entries must already be terms in the current dictionary and, crucially,
-       must be HOL variables. *)
+       SMT-LIB binders continue through [parse_sorted_vars].  Each entry
+       must elaborate to a HOL variable, including inline dialect terms. *)
     val binder_open = get_token ()
     val binder_head = get_token ()
     val (vars, cpc_binders, get_token) =
@@ -1989,6 +1991,9 @@ local
                    (key, (#mk_bound_var cfg) (name, typ))) sorted_vars,
                false, get_token)
             end
+    val _ = if cpc_binders andalso List.null vars then
+      raise ERR "parse_binder_term" "CPC binder list must be nonempty"
+      else ()
     val tmdict = if cpc_binders then tmdict else
       (#mk_let_bindings cfg) ((tydict, tmdict),
         List.map (fn (name, var) => (name, var, var)) vars)
@@ -2228,7 +2233,9 @@ local
           else if token = "!" then
             parse_annotated_term cfg get_token (tydict, tmdict)
           else
-            parse_compound_term cfg get_token (tydict, tmdict) token
+            (case #parse_term_head cfg token get_token tydict of
+               SOME tm => tm
+             | NONE => parse_compound_term cfg get_token (tydict, tmdict) token)
       in
         (* compounds don't take arguments *)
         fn [] => t
@@ -2273,6 +2280,7 @@ local
     mk_bound_var = Term.mk_var,
     lookup_binder_list = fn _ => NONE,
     record_binder_block = fn _ => (),
+    parse_term_head = fn _ => fn _ => fn _ => NONE,
     symbol_key = proof_symbol_text,
     type_symbol_key = Lib.I,
     parse_choice = false,
