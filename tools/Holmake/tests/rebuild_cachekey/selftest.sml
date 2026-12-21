@@ -489,7 +489,10 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val _ = HOLFileSys.chDir dir
             val _ = List.app OS.FileSys.mkDir ["producer", "lib"]
             val _ = write_file "Holmakefile" "INCLUDES = producer\n"
-            val _ = write_file "producer/Holmakefile" "INCLUDES = ../lib\n"
+            val _ = write_file "producer/Holmakefile"
+                "INCLUDES = ../lib\nGeneratedDep.sml: template\n\tcp $< $@\n"
+            val _ = write_file "producer/template"
+                "structure GeneratedDep = struct val x = 5 end\n"
             val _ = write_file "producer/addMLdep1Script.sml"
                                (read_file (fixtures ++ "addMLdep1Script.sml"))
             val _ = write_file "lib/MLdepLib.sml"
@@ -506,6 +509,7 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val _ = write_file "producer/laterScript.sml"
                 "Theory later[bare]\nAncestors addMLdep1\nLibs HolKernel\n\
                 \val _ = add_ML_dependency \"LaterLib\"\n\
+                \val _ = add_ML_dependency \"GeneratedDep\"\n\
                 \Theorem value = addMLdep1Theory.thm\n"
             val built = Systeml.systeml_out {outfile = "build.log"}
                 ([Holmake] @ holstate_args @
@@ -532,7 +536,8 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val _ = HOLFileSys.chDir "producer"
             val _ = write_file "read.sml"
                 "val _ = load \"laterTheory\";\n\
-                \val _ = if MLdepLib.x = 3 andalso LaterLib.x = 4\n\
+                \val _ = if MLdepLib.x = 3 andalso LaterLib.x = 4 andalso\n\
+                \           GeneratedDep.x = 5\n\
                 \        then () else raise Fail \"bad value\"\n"
           in
             if OS.Process.isSuccess built andalso
@@ -554,8 +559,10 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val dir = scratch ++ ("fast-config-j" ^ Int.toString jobs)
             val _ = OS.FileSys.mkDir dir
             val _ = HOLFileSys.chDir dir
+            val _ = write_file "Holmakefile" "Generated.sml: *configScript.sml\n"
             val _ = write_file "fastbuild.sml"
-                "val _ = Globals.goal_line := Bool.toString (Term.aconv\n\
+                "val _ = Generated.ready\n\
+                \val _ = Globals.goal_line := Bool.toString (Term.aconv\n\
                 \  (boolSyntax.lhs (Thm.concl configTheory.value)) boolSyntax.T)\n"
             val _ = write_file "baseScript.sml"
                 (baseScript_v1 ^
@@ -581,8 +588,14 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                   val _ = write_file "configScript.sml"
                       ("Theory config[bare]\nAncestors bool\n" ^
                        "val _ = Theory.save_thm (\"value\", Thm.REFL boolSyntax." ^
-                       value ^ ")\n")
+                       value ^ ")\n" ^
+                       "val out = TextIO.openOut \"Generated.sml\"\n\
+                       \val _ = TextIO.output (out,\n\
+                       \  \"structure Generated = struct val ready = () end\\n\")\n\
+                       \val _ = TextIO.closeOut out\n")
                   val _ = build ["fastbuild.uo"]
+                  val _ = OS.FileSys.remove "Generated.sml"
+                  val _ = build ["--fast", "Generated.uo"]
                   fun verify () =
                       (build ["--fast", "baseTheory.uo"]; read_expected value)
                   val _ = verify ()
