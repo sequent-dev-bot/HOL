@@ -493,14 +493,43 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val _ = write_file "producer/addMLdep1Script.sml"
                                (read_file (fixtures ++ "addMLdep1Script.sml"))
             val _ = write_file "lib/MLdepLib.sml"
-                               (read_file (fixtures ++ "MLdepLib.sml"))
-            val built = run_holmake_out
-                ["--no-cache", "-j" ^ Int.toString jobs,
-                 "producer/addMLdep1Theory.uo"]
+                "structure MLdepLib = struct\n\
+                \  val _ = lateTheory.value\n\
+                \  val x = 3\n\
+                \end\n"
+            val _ = write_file "lib/lateScript.sml"
+                "Theory late[bare]\nAncestors bool\nTheorem value = TRUTH\n"
+            val _ = write_file "lib/LaterLib.sml"
+                "structure LaterLib = struct val x = 4 end\n"
+            val _ = write_file "lib/Holmakefile"
+                "LaterLib.uo: late-stamp\nlate-stamp:\n\ttouch late-stamp\n"
+            val _ = write_file "producer/laterScript.sml"
+                "Theory later[bare]\nAncestors addMLdep1\nLibs HolKernel\n\
+                \val _ = add_ML_dependency \"LaterLib\"\n\
+                \Theorem value = addMLdep1Theory.thm\n"
+            val built = Systeml.systeml_out {outfile = "build.log"}
+                ([Holmake] @ holstate_args @
+                 ["--no-cache", "-j" ^ Int.toString jobs,
+                  "producer/laterTheory.uo"])
+            val log = read_file "build.log"
+            val lines = String.tokens (fn c => c = #"\n") log
+            fun after_stamp [] = []
+              | after_stamp (line::rest) =
+                if String.isPrefix "late-stamp " line then rest
+                else after_stamp rest
+            fun lib_report line =
+                String.isPrefix "Finished " line andalso
+                String.isSubstring "lib [#theories: 1]" line
+            val _ =
+                if jobs = 1 orelse
+                   (length (List.filter lib_report lines) = 1 andalso
+                    List.exists lib_report (after_stamp lines))
+                then () else die ("Incorrect library directory progress:\n" ^ log)
             val _ = HOLFileSys.chDir "producer"
             val _ = write_file "read.sml"
-                "val _ = load \"addMLdep1Theory\";\n\
-                \val _ = if MLdepLib.x = 3 then () else raise Fail \"bad value\"\n"
+                "val _ = load \"laterTheory\";\n\
+                \val _ = if MLdepLib.x = 3 andalso LaterLib.x = 4\n\
+                \        then () else raise Fail \"bad value\"\n"
           in
             if OS.Process.isSuccess built andalso
                OS.Process.isSuccess (Systeml.systeml_out {outfile = "loaded"}

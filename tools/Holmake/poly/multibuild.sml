@@ -203,7 +203,7 @@ fun graphbuild optinfo g =
                          \ running out of store")
     val retrying_result = {marker = NONE, retrying = true}
 
-    val (monitor0, {bold,green,red,coloured_info = info,dirname,
+    val (monitor, {bold,green,red,coloured_info = info,dirname,
                     final_report}) =
         MB_Monitor.new {info = info, warn = warn, genLogFile = genLF,
                         time_limit = time_limit,
@@ -229,35 +229,11 @@ fun graphbuild optinfo g =
           info (pfx,timetaken)
         end
 
-    (* A directory's report is queued rather than printed at the point
-       its last target is accounted for.  ProcessMultiplexor runs a
-       job's `update' -- which is where the count is usually crossed --
-       before handing the Terminated message to the monitor, so printing
-       from there would put "Finished <dir>" above the completion line
-       of the very target that finished the directory.  Draining once
-       the monitor has had the message keeps the two in the order they
-       happened, and makes the in-process compiles that cross the count
-       elsewhere (see the `needed' case in genjob) agree. *)
-    val pending_dirreports : (unit -> unit) list ref = ref []
-    fun queue_dirreport th = pending_dirreports := th :: !pending_dirreports
-    fun drain_dirreports () =
-        case !pending_dirreports of
-            [] => ()
-          | ths => (pending_dirreports := [];
-                    List.app (fn th => th ()) (List.rev ths))
-    fun monitor msg =
-        let
-          val cmd = monitor0 msg
-        in
-          drain_dirreports (); cmd
-        end
-
-    val report_initial_dirs = is_multidir dirmap
     fun dir_progress dir total =
         (diag (dirname (hmdir.toAbsPath dir) ^ " has " ^
                Int.toString total ^ " targets to build");
          {good = ref 0, bad = ref 0, tgt = ref total,
-          goodthys = ref 0, reported = ref false, elapsed = ref Time.zeroTime})
+          goodthys = ref 0, elapsed = ref Time.zeroTime})
     val dirprogress_map =
         ref (Map.foldl
                (fn (d,n,m) => Map.insert (m, d, dir_progress d n))
@@ -275,25 +251,25 @@ fun graphbuild optinfo g =
 
     fun tgtcomplete (dir, n, nthys, goodp, t) =
         let
-          val {tgt,good,bad,goodthys,reported,elapsed} = progress_for dir
+          val {good,bad,goodthys,elapsed,...} = progress_for dir
           val _ = if goodp then (good := !good + n;
                                  goodthys := !goodthys + nthys)
                   else bad := !bad + n
-          val _ = elapsed := Time.+(!elapsed, t)
         in
-          (* A rescan can reopen a target after the first report. *)
-          if not (!reported) andalso !good + !bad >= !tgt andalso
-             (report_initial_dirs orelse Map.numItems (!dirprogress_map) > 1)
-          then
-            let
-              val thys = !goodthys and fails = !bad
-              and taken = !elapsed
-            in
-              reported := true;
-              queue_dirreport (fn () => dircomplete dir (thys,fails) taken)
-            end
-          else ()
+          elapsed := Time.+(!elapsed, t)
         end
+
+    (* A later script can discover more work in any directory. Summarize
+       completed directories after all target completion lines. *)
+    fun report_dirs () =
+        if is_multidir (!dirprogress_map) then
+          Map.app
+            (fn (dir, {tgt,good,bad,goodthys,elapsed}) =>
+                if !good + !bad >= !tgt then
+                  dircomplete dir (!goodthys, !bad) (!elapsed)
+                else ())
+            (!dirprogress_map)
+        else ()
 
     (* Pass the layout to children, replacing inherited root variables. *)
     val (layout_env, inherited_env) =
@@ -365,20 +341,19 @@ fun graphbuild optinfo g =
 
     fun really_needed nI = #status nI = Pending{needed=true}
     fun b2n true = 1 | b2n false = 0
-    fun count_theories_needed0 (A as (thys,nd)) ns =
-        case ns of
-            [] => A
-          | n::rest =>
-            (case peeknode g n of
-                 NONE => count_theories_needed0 A rest
-               | SOME nI =>
-                 count_theories_needed0
+    fun count_theories_needed g nodes =
+        let
+          fun count (n, A as (thys,nd)) =
+              case peeknode g n of
+                  NONE => A
+                | SOME nI =>
                    (thys +
                     b2n (String.isSuffix "Theory.dat"
                                          (hm_target.toString (#target nI))),
                     nd + b2n (really_needed nI))
-                   rest)
-    val count_theories_needed = count_theories_needed0 (0,0)
+        in
+          List.foldl count (0,0) nodes
+        end
 
     fun genjob (sctx as {jobs_running}) (g,ok) =
       let
@@ -431,8 +406,7 @@ fun graphbuild optinfo g =
             val _ = acquire_target_lock nI
             fun stdprocess() =
               case #command nI of
-                  NoCmd => (release_target_lock nI;
-                            genjob sctx (updnode (n,Succeeded) g, true))
+                  NoCmd => k true g
                 | cmd as SomeCmd c =>
                   let
                     val hypargs as {noecho,ignore_error,command=c} =
@@ -477,7 +451,8 @@ fun graphbuild optinfo g =
                             List.foldl (fn (n, g) => updnode (n, st) g)
                                        g
                                        others
-                          val (thycount,neededi) = count_theories_needed others
+                          val (thycount,neededi) =
+                              count_theories_needed g others
                           fun update ((g,ok), b, t) =
                               let
                                 val status = error_chk g (n::others) b
@@ -491,12 +466,12 @@ fun graphbuild optinfo g =
                                 else
                                   let
                                     val g' = updall (g, status)
-                                    val ok' = status = Succeeded orelse
-                                              keep_going
+                                    val succeeded = status = Succeeded
+                                    val ok' = succeeded orelse keep_going
                                     val _ = note_time nI ok t
                                     val _ =
                                         tgtcomplete(#dir nI, neededi, thycount,
-                                                    ok, t)
+                                                    succeeded, t)
                                     val _ = release_target_lock nI
                                   in
                                     ((g',ok'), job_done)
@@ -528,7 +503,7 @@ fun graphbuild optinfo g =
                                    find_nodes_by_command g
                                      (#dir nI, #command nI)
                                val (thys, needed) =
-                                   count_theories_needed nodes
+                                   count_theories_needed g nodes
                                val _ =
                                    ignore (HM_Progress.note_completion g nodes)
                                val g = rescan g
@@ -543,13 +518,14 @@ fun graphbuild optinfo g =
                         | BR_ClineK{cline, job_kont, other_nodes, cache_dir, cachekey,
                                     search_dirs, prep_for_build} =>
                           let
-                            val (thyc,ndi) = count_theories_needed other_nodes
                             fun b2res b = if b then OS.Process.success
                                           else OS.Process.failure
                             val other_nodes =
                                 case hm_target.filepart (#target nI) of
                                     ART _ => n::other_nodes
                                   | _ => other_nodes
+                            val (thyc,ndi) =
+                                count_theories_needed g other_nodes
                             fun updall s g =
                               List.foldl (fn (n,g) => updnode(n,s) g)
                                          g
@@ -664,9 +640,7 @@ fun graphbuild optinfo g =
                        (fn (_, d) => depforces_update_of(d,#target nI))
                        (#dependencies nI)
                  of
-                    NONE => (diag ("Can skip work on "^target_s);
-                             release_target_lock nI;
-                             genjob sctx (updnode (n, Succeeded) g, true))
+                    NONE => (diag ("Can skip work on "^target_s); k true g)
                   | SOME (_,d) =>
                     (diag ("Dependency " ^ tgt_toString d ^
                            " forces rebuild of "^ target_s);
@@ -681,7 +655,7 @@ fun graphbuild optinfo g =
                       provider = { initial = (g,true), genjob = genjob }}
   in
     do_work(worklist, monitor)
-    before (drain_dirreports(); release_all_locks(); oos_report();
+    before (report_dirs(); release_all_locks(); oos_report();
             final_report(); record_times();
             (* Worth a diagnostic because it is the one measure of the
                work loop that does not move with the machine: see
