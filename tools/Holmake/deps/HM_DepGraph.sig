@@ -80,7 +80,8 @@ sig
   val updnode_tgtstatus : node * target_status -> 'a t -> 'a t
   val updnode_fully : node * 'a nodeInfo -> 'a t -> 'a t
 
-  val add_dependency : node -> (node * dep) -> 'a t -> 'a t
+  val rescan_theory_deps :
+      (string -> unit) -> 'a nodeInfo -> 'a t -> 'a t
     (* Append (dep_node, dep_target) to `node`'s `#dependencies` list.
        No-op if the edge already exists.  Used by `multibuild` to
        record deps discovered during dispatch (see the post-BIC_BuildScript

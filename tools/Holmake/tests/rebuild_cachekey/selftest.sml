@@ -444,6 +444,34 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
 
 val _ = if Systeml.ML_SYSNAME <> "poly" then () else
     let
+      val _ = tprint "Generated theory dependencies make progress"
+      val hol = Globals.HOLDIR ++ "bin" ++ "hol"
+      val fixtures = Globals.HOLDIR ++ "src" ++ "1" ++ "theory_tests"
+      fun check jobs =
+          let
+            val dir = scratch ++ ("rescan-j" ^ Int.toString jobs)
+            val _ = OS.FileSys.mkDir dir
+            val _ = HOLFileSys.chDir dir
+            val _ = List.app (fn f => write_file f (read_file (fixtures ++ f)))
+                             ["addMLdep1Script.sml", "MLdepLib.sml"]
+            val _ = write_file "read.sml"
+                "val _ = load \"addMLdep1Theory\";\n\
+                \val _ = if MLdepLib.x = 3 then () else raise Fail \"bad value\"\n"
+            val built = run_holmake_out
+                ["--no-cache", "-j" ^ Int.toString jobs, "addMLdep1Theory.uo"]
+          in
+            if OS.Process.isSuccess built andalso
+               OS.Process.isSuccess (Systeml.systeml_out {outfile = "loaded"}
+                ([hol, "run"] @ holstate_args @ ["read.sml"]))
+            then () else die "Generated theory dependency is not loadable"
+          end
+    in
+      List.app check [1, 2];
+      OK()
+    end
+
+val _ = if Systeml.ML_SYSNAME <> "poly" then () else
+    let
       val _ = tprint "A theory loaded by fastbuild changes the script key"
       val dir = scratch ++ "fast-config"
       val _ = OS.FileSys.mkDir dir

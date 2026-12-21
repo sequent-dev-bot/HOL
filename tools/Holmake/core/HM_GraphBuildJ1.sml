@@ -114,8 +114,11 @@ fun 'a graphbuildj1 static_info =
                                 info (marker ^ " " ^ OS.Path.file thyname))
                             (HM_Progress.note_completion g nodes)
                           else ()
+                        fun update status g =
+                            updall nodes status
+                              (if ok then rescan_theory_deps diagK nI g else g)
                       in
-                        k (updall nodes) ok
+                        k update ok
                       end
                     | cmd as SomeCmd c =>
                       let

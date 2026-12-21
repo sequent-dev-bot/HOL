@@ -220,33 +220,6 @@ fun updnode_fully (n, nInfo) (g : 'a t) : 'a t =
          command_map = reindex_command (n, old_nI, nInfo) (#command_map g),
          file_hashes = #file_hashes g}
 
-fun add_dependency n (dn, dt) (g : 'a t) : 'a t =
-    case peeknode g n of
-        NONE => raise NoSuchNode
-      | SOME nI =>
-        if List.exists (fn (m,_) => m = dn) (#dependencies nI) then g
-        else
-          let
-            (* Edges attached mid-build must not leave a node claiming to
-               be up to date over something that is not: the same
-               invariant `assign_statuses' establishes.  A node already
-               marked Succeeded that acquires an unbuilt dependency goes
-               back to being needed. *)
-            val dep_unbuilt =
-                case peeknode g dn of
-                    NONE => raise NoSuchNode
-                  | SOME dnI => #status dnI <> Succeeded
-            val nI = if dep_unbuilt andalso #status nI = Succeeded then
-                       setStatus (Pending{needed=true}) nI
-                     else nI
-          in
-            fupd_nodes
-              (fn m =>
-                  Map.insert(m, n,
-                             fupdDependencies (fn ds => (dn, dt) :: ds) nI))
-              g
-          end
-
 (* The external prerequisites of a command group. *)
 fun outside_deps g ns =
     let
@@ -440,7 +413,7 @@ fun nodeInfo_toJSON (n, nI : 'a nodeInfo) =
       apSING "\n}"
     end
 
-fun mkneeded tgts g =
+fun mark_needed nodes g =
     let
       fun setneeded f n g = updnode_tgtstatus(n,f{needed=true}) g
       fun work visited wlist g =
@@ -459,10 +432,75 @@ fun mkneeded tgts g =
                               Pending {needed=false} => setneeded Pending n g
                             | Failed  {needed=false} => setneeded Failed  n g
                             | _ => g)
-      val initial_tgts = List.mapPartial (target_node g) tgts
     in
-      work (Binaryset.empty node_compare) [initial_tgts] g
+      work (Binaryset.empty node_compare) [nodes] g
     end
+
+fun mkneeded tgts g =
+    mark_needed (List.mapPartial (target_node g) tgts) g
+
+fun add_dependency n (dn, dt) (g : 'a t) : 'a t =
+    case peeknode g n of
+        NONE => raise NoSuchNode
+      | SOME nI =>
+        if List.exists (fn (m,_) => m = dn) (#dependencies nI) then g
+        else
+          let
+            (* Edges attached mid-build must not leave a node claiming to
+               be up to date over something that is not: the same
+               invariant `assign_statuses' establishes.  A node already
+               marked Succeeded that acquires an unbuilt dependency goes
+               back to being needed. *)
+            val dep_unbuilt =
+                case peeknode g dn of
+                    NONE => raise NoSuchNode
+                  | SOME dnI => #status dnI <> Succeeded
+            val nI = if dep_unbuilt andalso #status nI = Succeeded then
+                       setStatus (Pending{needed=true}) nI
+                     else nI
+            val g = fupd_nodes
+              (fn m =>
+                  Map.insert(m, n,
+                             fupdDependencies (fn ds => (dn, dt) :: ds) nI))
+              g
+          in
+            if dep_unbuilt andalso #status nI = Pending {needed = true}
+            then mark_needed [dn] g
+            else g
+          end
+
+(* Exported theory sources can mention modules (via add_ML_dependency)
+   that the scheduler could not see when it first built the graph. *)
+fun rescan_theory_deps diag (nI : 'a nodeInfo) g =
+    case #command nI of
+        BuiltInCmd (BIC_BuildScript thy, {preincludes, includes}) =>
+          let
+            val dir = #dir nI
+            val resolve = hm_target.filestr_to_tgt_in_dir dir
+            fun scan uo g =
+                let
+                  val {deps, ...} = Holdep.main
+                    {assumes = [], includes = preincludes @ includes,
+                     diag = fn f => diag (f ()), fname = thy ^ "Theory.sml"}
+                  fun add (path, g) =
+                      let val target = resolve path
+                      in case target_node g target of
+                             NONE => g
+                           | SOME n => add_dependency uo (n, target) g
+                      end
+                in
+                  List.foldl add g deps
+                end
+          in
+            case target_node g (resolve (thy ^ "Theory.uo")) of
+                NONE => g
+              | SOME uo =>
+                  (pushdir (hmdir.toAbsPath dir) (scan uo) g
+                   handle IO.Io _ => g
+                        | OS.SysErr _ => g
+                        | Holdep.Holdep_Error _ => g)
+          end
+      | _ => g
 
 fun mk_dirneeded report d g =
     let
