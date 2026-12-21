@@ -1354,6 +1354,8 @@ fun delete_heaps() = let
       List.app safedelete fs
     end
 in
+  List.app (fn heap => Holmake_tools.clean_forReloc {holheap = SOME heap})
+    ["src/num/termination/numheap", "bin/hol.state0", "bin/hol.state"];
   List.app process_dline deletes ;
   HOLFileSys.chDir cd
 end

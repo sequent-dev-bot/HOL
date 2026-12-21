@@ -647,29 +647,32 @@ fun heapkey_path path = path ^ ".heapkey"
 val heapkey_format = "hol-heapkey:"
 val heapkey_version = heapkey_format ^ "4"
 
-fun clean_heapkey remove heap =
+fun generated_heapkey path =
     let
       open OS.FileSys
-      val path = heapkey_path heap
       val prefix = Int.toString (size heapkey_format + 1) ^ ":" ^ heapkey_format
       val len = size prefix + 1
-      fun generated () =
-          (not (isLink path orelse isDir path) andalso
-           (* In particular, avoid opening a named pipe. *)
-           fileSize path > 0 andalso
-           let
-             val stream = TextIO.openIn path
-             val header = TextIO.inputN (stream, len)
-                          handle e => (TextIO.closeIn stream; raise e)
-           in
-             TextIO.closeIn stream;
-             size header = len andalso String.isPrefix prefix header andalso
-             Char.isDigit (String.sub (header, len - 1))
-           end) handle OS.SysErr _ => false | IO.Io _ => false
+    in
+      not (isLink path orelse isDir path) andalso
+      (* Avoid opening a named pipe. *)
+      fileSize path > 0 andalso
+      let
+        val stream = TextIO.openIn path
+        val header = TextIO.inputN (stream, len)
+                     handle e => (TextIO.closeIn stream; raise e)
+      in
+        TextIO.closeIn stream;
+        size header = len andalso String.isPrefix prefix header andalso
+        Char.isDigit (String.sub (header, len - 1))
+      end
+    end handle OS.SysErr _ => false | IO.Io _ => false
+
+fun clean_heapkey remove heap =
+    let val path = heapkey_path heap
     in
       if Systeml.ML_SYSNAME = "poly" andalso not (String.isSuffix "/" heap)
-         andalso not (access (heap, []))
-         andalso generated () then remove path
+         andalso not (OS.FileSys.access (heap, []))
+         andalso generated_heapkey path then remove path
       else ()
     end
 

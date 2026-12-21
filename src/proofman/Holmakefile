@@ -60,8 +60,7 @@ EXTRA_CLEANS = $(ZEROSTATE) $(MINSTATE)
 
 $(ZEROSTATE): $(DEPS)
 	$(protect $(HOLDIR)/bin/hol) buildheap $(DEBUG_FLAG) --poly -o $@ $(UOARGS) && \
-	rm -f $(protect $(HOLDIR)/bin/hol.state) \
-	      $(protect $(HOLDIR)/bin/hol.state.heapkey)
+	rm -f $(protect $(HOLDIR)/bin/hol.state)
 
 $(MINSTATE): $(dprot $(HOLDIR)/bin/hol) $(dprot $(SIGOBJ)/HolKernel.uo)
 	$(protect $(HOLDIR)/bin/hol) buildheap $(DEBUG_FLAG) --poly -o $@ \

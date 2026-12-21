@@ -287,8 +287,10 @@ val _ =
       val _ = tprint "cleanAll removes only the selected heap's metadata"
       val unrelated = "an ordinary file named with the heapkey extension\n"
       val _ = write_file "Holmakefile" "EXTRA_CLEANS = first ordinary\n"
-      val _ = write_file "ordinary" ""
       val _ = write_file "ordinary.heapkey" unrelated
+      val _ = if make_heap "ordinary" andalso
+                 read_file "ordinary.heapkey" = unrelated
+              then () else die "Building a heap replaced an unrelated file"
       fun exists path = OS.FileSys.access (path, [])
     in
       if exists "first.heapkey" andalso

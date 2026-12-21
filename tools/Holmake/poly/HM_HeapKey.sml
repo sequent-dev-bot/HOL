@@ -131,7 +131,10 @@ fun valid_file (path, recorded) =
 
 fun read path =
     let
-      val stream = TextIO.openIn (sidecar path)
+      val metadata = sidecar path
+      val _ = if Holmake_tools.generated_heapkey metadata then ()
+              else raise Invalid
+      val stream = TextIO.openIn metadata
       val text = TextIO.inputAll stream
                  handle e => (TextIO.closeIn stream; raise e)
       val _ = TextIO.closeIn stream
@@ -207,7 +210,11 @@ fun key ({origin, ...} : identity) =
 fun may_replay ({may_replay, ...} : identity) = may_replay
 
 fun remove path = FS.remove path handle OS.SysErr _ => ()
-fun invalidate path = remove (sidecar path)
+fun invalidate path =
+    let val metadata = sidecar path
+    in if Holmake_tools.generated_heapkey metadata then remove metadata
+       else ()
+    end
 
 fun publish path ({origin, files, root, ...} : identity)
             {key, may_replay} =
@@ -235,7 +242,14 @@ fun publish path ({origin, files, root, ...} : identity)
                  val _ = TextIO.output (stream, payload)
                          handle e => (TextIO.closeOut stream; raise e)
                  val _ = TextIO.closeOut stream
-               in FS.rename {old = staged, new = dest} end)
+               in
+                 (* A sidecar may be a user's file, including a symlink. *)
+                 if Systeml.isUnix then
+                   (Posix.FileSys.link {old = staged, new = dest};
+                    remove staged)
+                 else if FS.access (dest, []) then remove staged
+                 else FS.rename {old = staged, new = dest}
+               end)
               handle e => (remove staged; raise e)
             end
           else ()

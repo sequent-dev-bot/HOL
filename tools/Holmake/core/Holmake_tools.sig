@@ -181,6 +181,7 @@ sig
   val createDirIfNecessary : string -> unit
   val heapkey_path : string -> string
   val heapkey_version : string
+  val generated_heapkey : string -> bool
   val clean_dir : output_functions -> {extra_cleans: string list} -> unit
   val clean_depdir : {depdirname : string} -> bool
   val clean_artifact_dirs : output_functions -> string list -> unit
