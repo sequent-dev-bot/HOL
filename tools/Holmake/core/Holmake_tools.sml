@@ -643,6 +643,36 @@ fun chatty_remove act (ofns : output_functions) s =
                               " failed with exception " ^ General.exnMessage e);
                   raise e)
 
+fun heapkey_path path = path ^ ".heapkey"
+val heapkey_format = "hol-heapkey:"
+val heapkey_version = heapkey_format ^ "3"
+
+fun clean_heapkey remove heap =
+    let
+      open OS.FileSys
+      val path = heapkey_path heap
+      val prefix = Int.toString (size heapkey_format + 1) ^ ":" ^ heapkey_format
+      val len = size prefix + 1
+      fun generated () =
+          (not (isLink path orelse isDir path) andalso
+           (* In particular, avoid opening a named pipe. *)
+           fileSize path >= Position.fromInt len andalso
+           let
+             val stream = TextIO.openIn path
+             val header = TextIO.inputN (stream, len)
+                          handle e => (TextIO.closeIn stream; raise e)
+           in
+             TextIO.closeIn stream;
+             size header = len andalso String.isPrefix prefix header andalso
+             Char.isDigit (String.sub (header, len - 1))
+           end) handle OS.SysErr _ => false | IO.Io _ => false
+    in
+      if Systeml.ML_SYSNAME = "poly" andalso not (String.isSuffix "/" heap)
+         andalso not (access (heap, []))
+         andalso generated () then remove path
+      else ()
+    end
+
 local
 (* these next two are used just for recursive removal of directories;
    appropriate to use "real" OS.FileSys *)
@@ -676,22 +706,21 @@ fun recursive_act ofns file_act dir_act name =
       worklist [name] []
     end
 fun clean1 (ofns : output_functions) s =
-    let val _ = #diag ofns "tools"
-                      (fn () => "clean1 " ^ s ^
-                                " [In: " ^ getDir() ^ "]")
-    in
-      if OS.FileSys.access (s, []) then
-        if OS.FileSys.isDir s then
-          if String.isSuffix "/" s then
-            recursive_act ofns
-                          (chatty_remove OS.FileSys.remove ofns)
-                          (chatty_remove OS.FileSys.rmDir ofns)
-                          s
+    let
+      val _ = #diag ofns "tools"
+                    (fn () => "clean1 " ^ s ^ " [In: " ^ getDir() ^ "]")
+      val _ =
+          if not (OS.FileSys.access (s, [])) then ()
+          else if not (OS.FileSys.isDir s) then
+            chatty_remove FileSys.remove ofns s
+          else if String.isSuffix "/" s then
+            recursive_act ofns (chatty_remove OS.FileSys.remove ofns)
+                               (chatty_remove OS.FileSys.rmDir ofns) s
           else
             (#warn ofns ("Not removing directory " ^ s ^ " from EXTRA_CLEANS.");
              #warn ofns ("  Use trailing / on name to force this."))
-        else chatty_remove FileSys.remove ofns s
-      else (* doesn't exist, do nothing *) ()
+    in
+      clean_heapkey (chatty_remove OS.FileSys.remove ofns) s
     end
 end (* local *)
 
@@ -720,7 +749,11 @@ end
 
 fun clean_forReloc {holheap} =
   if Systeml.ML_SYSNAME = "poly" then
-    case holheap of SOME s => quiet_remove s | _ => ()
+    case holheap of
+        SOME s =>
+          (quiet_remove s;
+           clean_heapkey (fn p => OS.FileSys.remove p handle OS.SysErr _ => ()) s)
+      | NONE => ()
   else ()
 
 (* Under an artifact root, a dependency directory also holds those of

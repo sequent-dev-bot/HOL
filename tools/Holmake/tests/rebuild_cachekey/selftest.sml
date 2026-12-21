@@ -274,9 +274,21 @@ val _ =
       val first_stamp = read_stamp "base"
       val _ = if build ["POLY_CLINE_OPTIONS=--hols second"] then ()
               else die "Could not build with the second startup heap"
+      val _ = if read_stamp "base" <> first_stamp then OK()
+              else die "The theory kept the first startup heap's stamp"
+      val _ = tprint "cleanAll removes only the selected heap's metadata"
+      val unrelated = "an ordinary file named with the heapkey extension\n"
+      val _ = write_file "Holmakefile" "EXTRA_CLEANS = first ordinary\n"
+      val _ = write_file "ordinary" ""
+      val _ = write_file "ordinary.heapkey" unrelated
+      fun exists path = OS.FileSys.access (path, [])
     in
-      if read_stamp "base" <> first_stamp then OK()
-      else die "The theory retained the stamp for the first startup heap"
+      if exists "first.heapkey" andalso
+         OS.Process.isSuccess (run_holmake_out ["cleanAll"]) andalso
+         not (List.exists exists ["first", "first.heapkey", "ordinary"]) andalso
+         List.all exists ["second", "second.heapkey"] andalso
+         read_file "ordinary.heapkey" = unrelated
+      then OK() else die "cleanAll removed the wrong heap files"
     end
 
 val _ = let
@@ -289,8 +301,9 @@ val _ = let
     \  (\"result\", boolSyntax.T, Tactic.ACCEPT_TAC boolTheory.TRUTH)\n\
     \val _ = let val s = TextIO.openAppend \"mode-runs\"\n\
     \        in TextIO.output (s, \"run\\n\"); TextIO.closeOut s end\n"
-  val mode_hmf = "readMode.exe: readMode.uo\n\t$(HOLMOSMLC) -o $@ $<\n" ^
-    (if poly then "" else "modeTheory.sml: modeInput.sml\n")
+  val reader_rule = "readMode.exe: readMode.uo\n\t$(HOLMOSMLC) -o $@ $<\n"
+  val asymmetric_hmf = reader_rule ^ "modeTheory.sml: modeInput.sml\n"
+  val mode_hmf = if poly then reader_rule else asymmetric_hmf
   val _ = if poly then () else write_file "modeInput.sml" "val marker = 1\n"
   val _ = write_file "Holmakefile" mode_hmf
   val _ = write_file "readMode.sml"
@@ -338,19 +351,42 @@ val _ = let
        ["--fast", "-q", "--no-cache", "--cachekey", "modeTheory"])
   val _ = if OS.Process.isSuccess status andalso read_file "mode-key" = fast
           then OK() else die "expected only the fast proof mode key"
+  val _ = tprint "Theory outputs with unequal prerequisites share a key"
+  val _ = write_file "Holmakefile" asymmetric_hmf
+  fun check jobs =
+    let
+      val args = ["--no-cache", "-j" ^ Int.toString jobs]
+      val start = OS.FileSys.fileSize "mode-runs"
+      fun edit n = write_file "modeInput.sml"
+                     ("val marker = " ^ Int.toString n ^ "\n")
+      fun build target count =
+        let
+          val built = run_holmake_out (args @ ["--rebuild=cachekey", target])
+          val queried = Systeml.systeml_out {outfile = "mode-key"}
+              ([Holmake] @ holstate_args @ args @ ["--cachekey", "modeTheory"])
+          val stamp = read_stamp "mode"
+          val _ = if OS.Process.isSuccess built andalso
+                     OS.Process.isSuccess queried andalso
+                     read_file "mode-key" = stamp andalso
+                     OS.FileSys.fileSize "mode-runs" =
+                     start + Position.fromInt (4 * count) then ()
+                  else die "Theory key, stamp or script runs disagreed"
+        in
+          stamp
+        end
+      val _ = edit (2 * jobs)
+      val first = build "modeTheory.uo" 1
+      val unchanged = build "modeTheory.sml" 1
+      val _ = edit (2 * jobs + 1)
+      val changed = build "modeTheory.uo" 2
+      val final = build "modeTheory.sig" 2
+    in
+      if first = unchanged andalso changed = final andalso first <> changed
+      then () else die "Unexpected stamp after prerequisite edit"
+    end
 in
-  if poly then () else let
-    val _ = tprint "A source prerequisite of one theory output changes the key"
-    val _ = write_file "modeInput.sml" "val marker = 2\n"
-    val changed = cached [] false
-    val status = Systeml.systeml_out {outfile = "mode-key"}
-      [Holmake, "-q", "--no-cache", "--cachekey", "modeTheory"]
-  in
-    if OS.Process.isSuccess status andalso read_file "mode-key" = changed
-       andalso changed <> normal andalso cached [] false = changed andalso
-       OS.FileSys.fileSize "mode-runs" = expected_runs + Position.fromInt 4
-    then OK() else die "unexpected stamp or script runs after prerequisite edit"
-  end
+  List.app check (if poly then [1, 2] else [1]);
+  OK()
 end
 
 (* --- cleanup -------------------------------------------------------- *)

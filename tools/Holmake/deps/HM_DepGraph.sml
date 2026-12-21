@@ -138,6 +138,10 @@ fun find_nodes_by_command (g : 'a t) dc =
       NONE => []
     | SOME ns => ns
 
+fun script_nodes g dir thy =
+    find_nodes_by_command g
+      (dir, BuiltInCmd (BIC_BuildScript thy, empty_incinfo))
+
 fun size (g : 'a t) = Map.numItems (#nodes g)
 fun peeknode (g:'a t) n = Map.peek(#nodes g, n)
 val empty_nodeset = Binaryset.empty (pair_compare(node_compare, String.compare))

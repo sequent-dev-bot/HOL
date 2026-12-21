@@ -1534,8 +1534,7 @@ fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
 fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                   {deps_unbuilt} =
     let
-      (* Where the group has a .dat, that node speaks for it: its
-         dependencies are the ones the cachekey stamp was computed over.
+      (* Where the group has a .dat, use it for the stamp path.
          A starred-dep rule can put a node with quite different
          dependencies into the same group (the EmitML pattern, where a
          rule's target is a side effect of running a theory script). *)

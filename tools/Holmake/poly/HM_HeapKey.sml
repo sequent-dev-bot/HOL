@@ -101,8 +101,8 @@ fun hash_file path =
         | NONE => hash ()
     end
 
-fun sidecar path = path ^ ".heapkey"
-val version = "hol-heapkey:3"
+val sidecar = Holmake_tools.heapkey_path
+val version = Holmake_tools.heapkey_version
 
 fun valid_digest s =
     size s = 40 andalso

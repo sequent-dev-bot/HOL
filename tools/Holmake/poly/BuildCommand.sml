@@ -214,10 +214,29 @@ fun script_cachekey proof_startup g (extra : GraphExtra.t) thy deps
                    end)
     end
 
+fun script_deps g nodes deps =
+    let
+      open HM_DepGraph
+      val dat =
+          List.find is_theory_dat_node (List.mapPartial (peeknode g) nodes)
+      (* Sibling prerequisites affect the key. The .dat rule supplies
+         the inputs to the loader. Starred rules may have no .dat node. *)
+      val load_deps = case dat of SOME nI => map #2 (#dependencies nI)
+                                | NONE => deps
+    in
+      {key_deps = map #2 (outside_deps g nodes), load_deps = load_deps}
+    end
+
+fun script_nodes g thy = HM_DepGraph.script_nodes g (hmdir.curdir()) thy
+
 fun cachekey proof_startup g {preincludes, includes} extra thy deps =
-    script_cachekey proof_startup g extra thy deps
-      (compile_inputs (fn _ => ()) (SML (Script thy))
-                      (preincludes @ includes) deps [])
+    let
+      val {key_deps, load_deps} = script_deps g (script_nodes g thy) deps
+    in
+      script_cachekey proof_startup g extra thy key_deps
+        (compile_inputs (fn _ => ()) (SML (Script thy))
+                        (preincludes @ includes) load_deps [])
+    end
 
 fun poly_compile warn diag quietp file (deps, modules) = let
   open hm_target
@@ -377,11 +396,6 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     in
         ((script,[scriptuo,scriptui,script]), objectfiles)
     end
-    fun script_nodes g thy =
-        HM_DepGraph.find_nodes_by_command g
-          (hmdir.curdir(),
-           HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript thy,
-                                  empty_incinfo))
     fun run_script cache_dir ck g (extra:GraphExtra.t) (script, intermediates) objectfiles
                    expecteds on_success =
       let
@@ -495,7 +509,9 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             then BR_OK else BR_Failed
         | BuildScript (s, deps, extra : GraphExtra.t) =>
           let
-            val inputs = get_compile_inputs (SML (Script s)) deps
+            val nodes = script_nodes g s
+            val {key_deps, load_deps} = script_deps g nodes deps
+            val inputs = get_compile_inputs (SML (Script s)) load_deps
             val expecteds = map (fn ext => s ^ "Theory." ^ ext)
                                 ["sml", "sig", "dat"]
             val datFS =
@@ -503,7 +519,6 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                     SOME {fullfile, ...} => fullfile
                   | NONE => s ^ "Theory.dat"
             val stamp_path = HM_Cachekey.stamp_path_for_datfile datFS
-            val nodes = script_nodes g s
             (* A peer can finish the script while we wait for its lock.
                Keep the graph's rebuild decision when a prerequisite
                was unbuilt. The stamp may omit that prerequisite. *)
@@ -518,7 +533,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                 then HM_Cachekey.read_stamp stamp_path else NONE
             val rechecked =
                 Option.map (fn _ => #1 (script_cachekey proof_startup
-                  (HM_DepGraph.clear_file_hashes g) extra s deps inputs)) stamp
+                  (HM_DepGraph.clear_file_hashes g) extra s key_deps inputs))
+                  stamp
             val current =
                 case (stamp, rechecked) of
                     (SOME old, SOME (HM_Cachekey.Key now)) => old = now
@@ -533,7 +549,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
               val ck = case rechecked of
                            SOME ck => ck
                          | NONE => #1 (script_cachekey proof_startup
-                                               g extra s deps inputs)
+                                               g extra s key_deps inputs)
               val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
               fun on_success () =
                   (case ck of

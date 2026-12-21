@@ -34,12 +34,11 @@ fun unquote_to intp file1 file2 =
 
 val failed_script_cache = ref (Binaryset.empty String.compare)
 
-fun cachekey proof_startup g incinfo _ thy _ =
+fun cachekey proof_startup g _ _ thy _ =
     let
       open HM_DepGraph
-      val cmd = BuiltInCmd (BIC_BuildScript thy, incinfo)
       (* All outputs of a script share the same stamp. *)
-      val nodes = find_nodes_by_command g (hmdir.curdir(), cmd)
+      val nodes = script_nodes g (hmdir.curdir()) thy
       val deps = map #2 (outside_deps g nodes)
     in
       HM_Cachekey.compute_for_deps proof_startup g deps
