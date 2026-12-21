@@ -9,15 +9,21 @@ struct
 
   datatype ('term, 'doc) annotation =
       Count of 'term
-    | Coercion of {operand : 'term, symbol : string, domain : string}
+    | Coercion of {operand : 'term option, symbol : string, domain : string}
+    | OpaqueArguments of 'term * ('term * 'doc) list
+    | LengthView of 'term
     | Scope of ('term, 'doc) frame
 
   datatype attachment = Attachment of (Term.term, attachment F.doc) annotation
   type doc = attachment SmtLib_OutputFragments.doc
   type scope = (Term.term, doc) frame list
+  type argument = {source : Term.term, bound : Term.term list,
+                   casts : unit -> (Term.term * Term.term list) list}
   datatype observation =
       SignedCount of Term.term * doc * scope
-    | OpaqueCast of (string * string) * Term.term * doc * scope
+    | OpaqueCast of (string * string) * Term.term option * doc * scope
+    | Arguments of Term.term * (Term.term * doc) list * scope
+    | Length of Term.term
 
   val text = F.text
   val concat = F.concat
@@ -34,7 +40,7 @@ struct
       val () = F.render (fn chunk => chunks := chunk :: !chunks) doc
     in String.concat (List.rev (!chunks)) end
 
-  fun observations doc =
+  fun observations_in initial doc =
     let
       val found = ref []
       fun enter (Attachment mark, doc, scope) =
@@ -42,12 +48,43 @@ struct
           Count operand =>
             (found := SignedCount (operand, doc, scope) :: !found; scope)
         | Coercion {operand,symbol,domain} =>
-            (found := OpaqueCast ((symbol,domain), operand, doc, scope)
-              :: !found;
+            (found := OpaqueCast ((symbol,domain), operand, doc, scope) :: !found;
              scope)
+        | OpaqueArguments (head,arguments) =>
+            (found := Arguments (head,arguments,scope) :: !found; scope)
+        | LengthView source => (found := Length source :: !found; scope)
         | Scope frame => frame :: scope
-      val () = F.visit_annotations enter [] doc
+      val () = F.visit_annotations enter initial doc
     in List.rev (!found) end
+
+  val observations = observations_in []
+
+  fun bound_vars scope = List.concat (List.map
+    (fn Binders bindings => List.map #1 bindings
+      | Let bindings => List.map #1 bindings
+      | Local vars => vars) (List.rev scope))
+
+  fun arithmetic_inputs opaque observations =
+    let
+      fun operand (OpaqueCast (_,SOME source,_,scope)) =
+            SOME (source,bound_vars scope)
+        | operand _ = NONE
+      fun argument scope (source,doc) =
+        {source=source, bound=bound_vars scope,
+         casts=fn () => List.mapPartial operand (observations_in scope doc)}
+      fun gather (Arguments (head,args,scope), state as (arguments,casts,lengths)) =
+            if opaque head then
+              (List.revAppend (List.map (argument scope) args, arguments),
+               casts,lengths)
+            else state
+        | gather (OpaqueCast (_,SOME source,_,_), (args,casts,lengths)) =
+            (args,HOLset.add (casts,source),lengths)
+        | gather (Length source, (args,casts,lengths)) =
+            (args,casts,HOLset.add (lengths,source))
+        | gather (_, state) = state
+      val (arguments,casts,lengths) = List.foldl gather
+        ([],Term.empty_tmset,Term.empty_tmset) observations
+    in {arguments=List.rev arguments,casts=casts,lengths=lengths} end
 
   val int_pos = integerTheory.INT_POS
 
@@ -77,8 +114,7 @@ struct
                   (case List.filter (needed o #1) bindings of
                      [] => close outer (thm, wire)
                    | used =>
-                       if List.all (fn (var,_,sort) =>
-                         matches_sort (var,sort)) used
+                       if List.all (fn (var,_,sort) => matches_sort (var,sort)) used
                        then close outer
                          (Thm.GENL (List.map #1 used) thm,
                           forall (List.map (fn (_,name,sort) =>
@@ -96,8 +132,7 @@ struct
                               "(" ^ name ^ " " ^ render rhs ^ ")") used) ^
                           ") " ^ wire ^ ")"))
               | Local vars =>
-                  if List.exists needed vars then NONE
-                  else close outer (thm, wire)
+                  if List.exists needed vars then NONE else close outer (thm, wire)
             end
     in close scope (Thm.SPEC operand int_pos, lower_bound doc) end
 
@@ -114,15 +149,15 @@ struct
       val uses = List.concat (List.map #3 kept) @ other
       val captured = List.foldl
         (fn (use as OpaqueCast (_,operand,_,scope),groups) =>
-              if captures operand scope then group (use,groups) else groups
+              if Option.getOpt (Option.map (fn tm => captures tm scope) operand,
+                                true)
+              then group (use,groups) else groups
           | (_,groups) => groups) (Redblackset.empty group_compare) uses
       fun initial ((source,wire,_), (sources,wires,groups,facts)) =
-        (HOLset.add (sources,source), Redblackset.add (wires,wire),
-         groups,facts)
+        (HOLset.add (sources,source), Redblackset.add (wires,wire), groups,facts)
       fun add (thm,wire) (sources,wires,groups,facts) =
         let val source = Thm.concl thm in
-          if HOLset.member (sources,source) orelse
-             Redblackset.member (wires,wire)
+          if HOLset.member (sources,source) orelse Redblackset.member (wires,wire)
           then (sources,wires,groups,facts)
           else (HOLset.add (sources,source), Redblackset.add (wires,wire),
                 groups,(thm,wire) :: facts)
@@ -141,10 +176,12 @@ struct
                   ("(<= 0 (" ^ symbol ^ " " ^ binder ^ "))"))
                   (sources,wires,Redblackset.add (groups,key),facts)
               end
-            else add (Thm.SPEC operand int_pos, lower_bound doc) state
+            else (case operand of
+              SOME source => add (Thm.SPEC source int_pos, lower_bound doc) state
+            | NONE => state)
+        | emit (_, state) = state
       val (_,_,_,facts) = List.foldl emit
         (List.foldl initial
-          (Term.empty_tmset,Redblackset.empty String.compare,covered,[]) kept)
-        uses
+          (Term.empty_tmset,Redblackset.empty String.compare,covered,[]) kept) uses
     in List.rev facts end
 end

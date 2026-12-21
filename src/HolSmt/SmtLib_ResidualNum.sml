@@ -66,17 +66,11 @@ struct
 
   fun round_trip tm = Thm.SYM (Thm.SPEC tm integerTheory.NUM_OF_INT)
 
-  val string_length_head =
-    Term.rator (boolSyntax.lhs (Thm.concl smtstringTheory.str_inj_STRLEN))
-
-  datatype selection = Argument of Term.term | Guard of Term.term
-
   exception BoundArithmetic
 
-  fun for_goal {preserve_bound_arith, opaque, bag_count, string_to_smt}
-      (asms, concl) =
+  fun for_query {preserve_bound_arith, include_ranges, bag_count, string_to_smt}
+      {assumptions, arguments, casts=cast_operands, lengths=length_views} =
     let
-      val roots = concl :: asms
       fun supported tm = Option.isSome (image_rule tm)
 
       fun in_value_branch memo test tm =
@@ -87,35 +81,8 @@ struct
                in_value_branch memo test no end
           else test tm)
 
-      fun arguments pick tm =
-        if Term.is_comb tm then
-          let val application as (_, args) = boolSyntax.strip_comb tm
-          in if List.exists pick args andalso opaque application then args else []
-          end
-        else []
-
       val has_arithmetic = in_value_branch (new_memo ()) supported
-      val active = List.exists (SmtResource.exists_dag
-        (not o null o arguments has_arithmetic)) roots
-
-      (* An opaque argument can share an integer view with a premise,
-         even if the argument itself is not an arithmetic expression. *)
-      val (cast_operands, length_views) =
-        let
-          val operands = ref Term.empty_tmset
-          val lengths = ref Term.empty_tmset
-          fun visit tm =
-            if intSyntax.is_injected tm then
-              operands := HOLset.add (!operands, intSyntax.dest_injected tm)
-            else if Term.is_comb tm andalso
-                    Library.same_const string_length_head (Term.rator tm) then
-              lengths := HOLset.add (!lengths, tm)
-            else ()
-        in
-          if active then List.app (SmtResource.app_dag visit) roots
-          else ();
-          (!operands, !lengths)
-        end
+      val active = List.exists (has_arithmetic o #source) arguments
 
       fun has_length_view tm =
         not (HOLset.isEmpty length_views) andalso stringSyntax.is_strlen tm
@@ -130,64 +97,26 @@ struct
 
       val has_candidate = in_value_branch (new_memo ()) candidate
 
-      val assumptions =
-        if active then HOLset.addList (Term.empty_tmset, asms)
-        else Term.empty_tmset
+      val existing = HOLset.addList (Term.empty_tmset, assumptions)
+      val universal = Thm.concl integerTheory.INT_POS
+      val add_ranges = include_ranges andalso
+        not (HOLset.member (existing, universal))
 
-      (* The transfer can introduce Num i together with 0 <= i.
-         Its absolute-value image adds nothing in that case. *)
+      (* The transfer can introduce Num i together with 0 <= i. *)
       fun redundant_num_image arg =
         intSyntax.is_Num arg andalso
         not (HOLset.member (cast_operands, arg)) andalso
-        HOLset.member (assumptions,
+        HOLset.member (existing,
           intSyntax.mk_leq (intSyntax.zero_tm, intSyntax.dest_Num arg))
 
       fun enclosing_vars bound tm =
         if null bound then [] else
           let val free = Term.FVL [tm] Term.empty_tmset
           in List.filter (fn v => HOLset.member (free, v)) bound end
-
-      (* Keep cvc5's original instantiation triggers when the arithmetic
-         depends on a surviving binder. *)
-      fun scoped_arguments bound terms acc =
-        let
-          val seen = new_memo ()
-          val selected = new_memo ()
-          fun add (arg, found) =
-            if not (SmtPointerTable.mark selected arg) then found
-            else if num_cond arg then
-              let
-                val (guard, yes, no) = boolSyntax.dest_cond arg
-                val found =
-                  if has_candidate arg then (bound, Guard guard) :: found
-                  else found
-              in add (no, add (yes, found)) end
-            else if candidate arg then
-              let val enclosing = enclosing_vars bound arg in
-                if preserve_bound_arith andalso not (null enclosing) then
-                  if supported arg then raise BoundArithmetic else found
-                else if null enclosing andalso redundant_num_image arg then
-                  found
-                else (enclosing, Argument arg) :: found
-              end
-            else found
-          fun visit (tm, found) =
-            if not (SmtPointerTable.mark seen tm) then found
-            else if Term.is_abs tm then
-              let val (v, body) = Term.dest_abs tm
-              in scoped_arguments (v :: bound) [body] found end
-            else if Term.is_comb tm then
-              let
-                val found = List.foldl add found (arguments has_candidate tm)
-                val found = visit (Term.rator tm, found)
-              in visit (Term.rand tm, found) end
-            else found
-        in List.foldl visit acc terms end
     in
       if not active then []
       else
         let
-          val args = scoped_arguments [] roots []
           val image_memo = new_memo ()
           val num_image =
             Conv.THENC (REWR_CONV integerTheory.Num_EQ_ABS,
@@ -210,6 +139,7 @@ struct
             end)
           and lower_casts tm =
             if intSyntax.is_injected tm then image (intSyntax.dest_injected tm)
+            else if boolSyntax.is_cond tm then BINOP_CONV lower_casts tm
             else descend lower_casts tm
 
           fun add_fact bound th (seen, facts) =
@@ -245,56 +175,69 @@ struct
                 else found
             in visit (arg, facts) end
 
-          (* A remaining cast is an integer view of a natural term also
-             present in the original goal. Connect the two views and
-             record the range of the integer view. *)
-          fun add_leaf_facts bound =
-            let
-              fun scan local_bound root facts =
-                let
-                  val seen = new_memo ()
-                  fun visit tm found =
-                    if not (SmtPointerTable.mark seen tm) then found
-                    else if intSyntax.is_injected tm then
-                      let
-                        val operand = intSyntax.dest_injected tm
-                        val found = visit operand found
-                      in
-                        if numSyntax.is_numeral operand orelse
-                           not (null (enclosing_vars local_bound operand)) then
-                          found
-                        else
-                          let
-                            val found =
-                              if bag_count operand then found
-                              else add_fact bound (round_trip operand) found
-                          in
-                            add_fact bound
-                              (Thm.SPEC operand integerTheory.INT_POS) found
-                          end
-                      end
-                    else if Term.is_abs tm then
-                      let val (v, body) = Term.dest_abs tm
-                      in scan (v :: local_bound) body found end
-                    else if Term.is_comb tm then
-                      visit (Term.rand tm) (visit (Term.rator tm) found)
-                    else found
-                in visit root facts end
-            in scan (if preserve_bound_arith then bound else []) end
+          fun add_leaf bound operand facts =
+            if numSyntax.is_numeral operand then facts
+            else
+              let
+                val facts =
+                  if bag_count operand then facts
+                  else add_fact bound (round_trip operand) facts
+              in
+                if add_ranges then
+                  add_fact bound (Thm.SPEC operand integerTheory.INT_POS) facts
+                else facts
+              end
 
-          fun add_selection ((bound, Argument arg), found) =
-                let
-                  val eq = image arg
-                  val found =
-                    add_num_images bound arg (add_image bound arg eq found)
-                in
-                  add_leaf_facts bound (boolSyntax.rhs (Thm.concl eq)) found
-                end
-            | add_selection ((bound, Guard guard), found) =
-                add_leaf_facts bound guard found
+          (* Integer imaging exposes casts at the leaves of the arithmetic
+             value. The guard's existing casts come from its emitted document. *)
+          fun add_value_leaves bound operand facts =
+            if intSyntax.is_Num operand then facts
+            else if num_cond operand then
+              let val (_, yes, no) = boolSyntax.dest_cond operand
+              in add_value_leaves bound no (add_value_leaves bound yes facts)
+              end
+            else if supported operand then
+              List.foldl (fn (t, acc) => add_value_leaves bound t acc)
+                facts (#2 (boolSyntax.strip_comb operand))
+            else add_leaf bound operand facts
+
+          fun add_argument ({source,bound,casts}, facts) =
+            if not (has_candidate source) then facts
+            else
+              let
+                fun select arg found =
+                  if num_cond arg then
+                    let val (_, yes, no) = boolSyntax.dest_cond arg
+                    in select no (select yes found) end
+                  else if not (candidate arg) then found
+                  else
+                    let val enclosing = enclosing_vars bound arg in
+                      if preserve_bound_arith andalso not (null enclosing) then
+                        if supported arg then raise BoundArithmetic else found
+                      else if null enclosing andalso redundant_num_image arg
+                      then found
+                      else add_value_leaves enclosing arg
+                        (add_num_images enclosing arg
+                          (add_image enclosing arg (image arg) found))
+                    end
+                fun add_visible ((operand,scope), found) =
+                  if preserve_bound_arith andalso
+                     not (null (enclosing_vars scope operand)) then found
+                  else add_leaf scope operand found
+              in List.foldl add_visible (select source facts) (casts ()) end
 
           val (_, facts) =
-            List.foldl add_selection (Term.empty_tmset, []) (List.rev args)
+            List.foldl add_argument (existing, []) arguments
+          val facts =
+            if List.exists (Term.aconv universal o Thm.concl) facts then
+              let
+                val body = #2 (boolSyntax.strip_forall universal)
+                fun keep th =
+                  Term.aconv universal (Thm.concl th) orelse
+                  not (Lib.can (Term.match_term body)
+                    (#2 (boolSyntax.strip_forall (Thm.concl th))))
+              in List.filter keep facts end
+            else facts
         in List.rev facts end
     end
     handle BoundArithmetic => []

@@ -3225,6 +3225,7 @@ val _ = new_constant ("smt_range_peer", ``:num -> num``)
 val _ = new_constant ("smt_range_int", ``:int -> num``)
 val _ = new_constant ("smt_range_cast_user", ``:(num -> int) -> int``)
 val _ = new_constant ("smt_range_bag_array", ``:int -> num``)
+val _ = new_constant ("smt_range_consumer", ``:(num -> num) -> bool``)
 val _ = bossLib.Hol_datatype `smt_range_string_box = SmtRangeString of smtstr`
 val _ = bossLib.Hol_datatype
   `smt_range_float_box = SmtRangeFloat of (4,3) smtfp`
@@ -3246,6 +3247,23 @@ local
   fun range_of term = Thm.concl (Thm.SPEC term integerTheory.INT_POS)
   fun has terms term = List.exists (Term.aconv term) terms
   val universal = Thm.concl integerTheory.INT_POS
+  fun assertions (simp, native, solver, dialect, apply_operator) goal =
+    let
+      val (prepared, _) = SolverSpec.simplify simp goal
+      val (translation, _) = SmtLib.solver_query native
+        {policy=K NONE,dialect=dialect,apply_operator=apply_operator,
+         get_proof=false,target=SOME {solver=solver,version=NONE}} prepared
+    in
+      List.map Thm.concl (#range_facts translation @ #residual_facts translation) @
+      #1 (SmtLib.sent_goal translation prepared)
+    end
+  val z3_simp = SmtLib.Z3_CHECKED_SIMP_TAC SmtSeqProve.ground_last_indexof_conv
+  val cvc_simp = SmtLib.CVC_SIMP_TAC true
+  fun z3_assertions simp = assertions
+    (simp,false,"Z3",SmtLib.Z3LambdaArray,SmtLib.ApplyUnderscore)
+  fun cvc_assertions simp = assertions
+    (simp,true,"cvc5",SmtLib.Standard27,SmtLib.ApplyAt)
+  val queries = [z3_assertions z3_simp,cvc_assertions cvc_simp]
   val goals =
     [opaque, bare_cast,
      ``!n m:num. m <= m + smt_range_num n``,
@@ -3274,8 +3292,7 @@ in
     goals
   val _ = block (fn () =>
     let
-      val ((asms, _), _) = SolverSpec.simplify
-        (introduce (SmtLib.CVC_SIMP_TAC true)) ([], bare_cast)
+      val asms = cvc_assertions (introduce cvc_simp) ([], bare_cast)
     in
       if List.exists (Term.aconv (Thm.concl integerTheory.INT_POS)) asms
       then testutils.OK ()
@@ -3288,11 +3305,10 @@ in
                          &(smt_range_int k)``)
       val k_range = range_of ``smt_range_int (k:int)``
       val l_range = range_of ``smt_range_int (l:int)``
-      fun check simp_tac =
+      fun check query =
         let
-          val ((asms,_),_) = SolverSpec.simplify simp_tac goal
-          val ((with_range,_),_) = SolverSpec.simplify simp_tac
-            ([k_range], #2 goal)
+          val asms = query goal
+          val with_range = query ([k_range], #2 goal)
           fun exact ranges =
             not (has ranges universal) andalso
             length (List.filter (Term.aconv k_range) ranges) = 1 andalso
@@ -3302,14 +3318,13 @@ in
           else die "Free range facts should be specialized without duplicates"
         end
     in
-      check (SmtLib.SIMP_TAC true);
-      check (SmtLib.CVC_SIMP_TAC true);
+      List.app check queries;
       testutils.OK ()
     end)
   val _ = block (fn () =>
     let
-      fun check simp_tac =
-        let val ((asms, _), _) = SolverSpec.simplify simp_tac mixed
+      fun check query =
+        let val asms = query mixed
         in
           if has asms universal andalso
              not (has asms (range_of ``smt_range_num (n:num)``) orelse
@@ -3318,8 +3333,7 @@ in
           else die "Ordinary range instances duplicated a universal fact"
         end
     in
-      check (SmtLib.SIMP_TAC true);
-      check (SmtLib.CVC_SIMP_TAC true);
+      List.app check queries;
       List.app (fn solver => proves solver mixed) [z3, cvc]
     end)
   val _ = block (fn () =>
@@ -3333,10 +3347,10 @@ in
       val image =
         ``smt_range_int k + smt_range_int l =
             Num (&(smt_range_int k) + &(smt_range_int l))``
-      fun check simp_tac =
+      fun check query =
         let
-          val ((asms,_),_) = SolverSpec.simplify simp_tac arithmetic
-          val ((original,_),_) = SolverSpec.simplify simp_tac
+          val asms = query arithmetic
+          val original = query
             (k_range :: #1 arithmetic, #2 arithmetic)
           val () =
             if has asms universal andalso
@@ -3351,11 +3365,29 @@ in
         ([``!i:int. (g:int -> int) i =
               &(smt_range_num (smt_range_int i + 1))``],
          ``0i <= (g:int -> int) j``)
-      val ((asms,_),_) = SolverSpec.simplify
-        (SmtLib.SIMP_TAC true) quantified
+      val asms = z3_assertions z3_simp quantified
+      val lambda =
+        ``smt_range_consumer (\n:num. smt_range_num (n + smt_range_int 1))``
+      val outer =
+        ``(j:int) < &(smt_range_num (smt_range_int k + smt_range_int l))``
+      fun check_lambda premises expected =
+        let
+          val asms = z3_assertions z3_simp (lambda :: premises, outer)
+          fun is_positive tm = Lib.can
+            (Term.match_term (#2 (boolSyntax.strip_forall universal)))
+            (#2 (boolSyntax.strip_forall tm))
+          val positives = List.filter is_positive asms
+        in
+          if length positives = length expected andalso
+             List.all (has positives) expected then ()
+          else die "Generated range facts duplicated the lambda's universal fact"
+        end
     in
-      check (SmtLib.SIMP_TAC true);
-      check (SmtLib.CVC_SIMP_TAC true);
+      List.app check queries;
+      check_lambda [] [universal];
+      check_lambda [k_range] [k_range,universal];
+      check_lambda [``str_inj (s:string) = (u:smtstr)``,k_range]
+        [k_range,universal];
       if has asms universal andalso
          not (has asms ``!i:int. 0i <= &(smt_range_int i)``)
       then ()
@@ -5764,13 +5796,17 @@ val _ = block (fn () =>
        ``(xs:int list) = ys``,
        ``str_inj (if (0:int) < &(smt_range_int x) then a else b) = (u:smtstr)``,
        ``smtfp_is_nan
-          (smtfp_intro
-             (if (0:int) < &(smt_range_int x) then a else b) : (4,3) smtfp)``]
-    fun check
-          (backend as (name,configured,_), solver, dialect, apply_operator) =
+          (smtfp_intro (if (0:int) < &(smt_range_int x) then a else b) : (4,3) smtfp)``]
+    val hidden_guard =
+      ``(j:int) < &(smt_range_num (smt_range_int k + smt_range_int l))``
+    val hidden_images =
+      [``str_inj (if ^hidden_guard then a else b) = (u:smtstr)``,
+       ``smtfp_is_nan
+          (smtfp_intro (if ^hidden_guard then a else b) : (4,3) smtfp)``]
+    fun check (backend as (name,configured,_), solver, dialect, apply_operator) =
       if not configured then () else
       let
-        val query = solver_query
+        val query = solver_query (solver = "cvc5")
           {policy=K NONE,dialect=dialect,apply_operator=apply_operator,
            get_proof=false,target=SOME {solver=solver,version=NONE}}
         fun bounds (goal, expected, fragment) =
@@ -5782,36 +5818,83 @@ val _ = block (fn () =>
             else die (name ^ " emitted different range facts for " ^
               Hol_pp.term_to_string (#2 goal))
           end
-        val local_bound =
-          ``(0:int) <= &((collection_function:int -> num) (x:int))``
+        val local_bound = ``(0:int) <= &((collection_function:int -> num) (x:int))``
         val () = bounds (([],scalar),
           [``!j:int. (0:int) <=
              &(BAG_INSERT (x:int) (collection_function:int -> num) j)``,
            local_bound], "(assert (forall")
         val () = bounds (([],let_count),
-          [``(0:int) <=
-             &(BAG_INSERT (x:int) (collection_function:int -> num) (j:int))``,
+          [``(0:int) <= &(BAG_INSERT (x:int) (collection_function:int -> num) (j:int))``,
            local_bound], "(assert (let")
         val () = bounds (([],wide), [], "(Array Int Int)")
+        val () = bounds
+          (([], ``BAG_IN (x:int) (collection_function:int -> num)``),
+           [], "< 0 (select")
         val () = bounds (([captured],opaque), [universal], "(assert (forall")
         val () = bounds (([universal],opaque), [], "(assert (forall")
         val () = bounds (([existing],opaque), [retained], "(assert (<= 0")
+        val () = List.app (fn premise =>
+          bounds (([premise],opaque), [retained,existing], "(assert (<= 0"))
+          hidden_images
+        val simp = if solver = "cvc5" then CVC_SIMP_TAC true
+          else Z3_CHECKED_SIMP_TAC SmtSeqProve.ground_last_indexof_conv
+        fun check_hidden premises =
+          let
+            val (prepared as (asms,_),_) = SolverSpec.simplify simp
+              (premises, opaque)
+            val (translation,_) = query prepared
+          in
+            if length asms = length premises andalso
+               null (#residual_facts translation) andalso
+               not (Redblackmap.existsi (fn ((term,_),_) =>
+                 Term.same_const term ``smt_range_num``) (#tmdict translation))
+            then proves backend (premises,opaque)
+            else die "Opaque payload contributed arithmetic support"
+          end
+        val () = List.app (fn premise => check_hidden [premise]) hidden_images
+        val () = Lib.with_flag (include_theorems,false) (fn () =>
+          List.app (fn premise =>
+            let val (translation,_) = query ([premise],opaque)
+            in
+              if null (#residual_facts translation) andalso
+                 null (#range_facts translation) then ()
+              else die "Disabled range collection inspected an opaque payload"
+            end) hidden_images) ()
+        val captured_string =
+          ``!i:int. str_inj
+            (if i < &(smt_range_num (smt_range_int k + smt_range_int l))
+             then a else b) = (u:smtstr)``
+        val case_string =
+          ``(case (opt:int option) of NONE => u | SOME i =>
+               str_inj (if i < &(smt_range_num (smt_range_int k + smt_range_int l))
+                        then a else b)) = (v:smtstr)``
+        val (visible,_) = query ([captured_string],opaque)
+        val (hidden,_) = query ([case_string],opaque)
+        val () =
+          if not (null (#residual_facts visible)) andalso
+             null (#residual_facts hidden) then ()
+          else die "Inconsistent arithmetic support for scoped string images"
+        val () =
+          if solver = "cvc5" then
+            check_hidden
+              [``FINITE (s:int -> bool)``,
+               ``!i:int. str_inj
+                 (if FINITE (i INSERT (s:int -> bool)) /\ ^hidden_guard
+                  then a else b) = (u:smtstr)``]
+          else ()
         val () =
           if solver = "cvc5" then
             let
               val bad = ``(0:int) <= &(smt_range_int x) /\
                 BAG_IN (BAG_INSERT (z:int) (collection_function:int -> num))
                   (b:(int -> num) -> num)``
-              val (dropped,_) =
-                Thread_Data.setmp drop_untranslatable_assumptions
-                  (SOME true) query ([bad],opaque)
-              val native =
-                ``(0:int) < 1 + &(BAG_INSERT (x:int) (b:int -> num) (j:int))``
+              val (dropped,_) = Thread_Data.setmp drop_untranslatable_assumptions
+                (SOME true) query ([bad],opaque)
+              val native = ``(0:int) < 1 + &(BAG_INSERT (x:int) (b:int -> num) (j:int))``
             in
               if #dropped dropped = [0] andalso
                  length (#range_facts dropped) = 2 then
-                bounds (([``FINITE_BAG (b:int -> num)``],native),
-                  [], "(bag.count")
+                bounds (([``FINITE_BAG (b:int -> num)``],native), [], "(bag.count")
               else die "Dropped premise contributed a range fact"
             end
           else ()

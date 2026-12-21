@@ -79,6 +79,7 @@ type translation = {
     (Term.term * int -> (string list * string) option) option,
   generated_array_definitions : generated_array_definition list,
   range_facts : Thm.thm list,
+  residual_facts : Thm.thm list,
   (* Built lazily.  Diagnostics and checked replay force this through
      [translation_records] and [translation_definitions], respectively. *)
   records : unit -> translation_record list,
@@ -86,12 +87,12 @@ type translation = {
   dropped : int list
 }
 
-fun discharge_range_facts ({range_facts,...} : translation) replayed =
+fun discharge_generated_facts ({range_facts,residual_facts,...} : translation) replayed =
   let
     fun discharge (fact,thm) =
       if HOLset.member (Thm.hypset thm, Thm.concl fact)
       then Drule.PROVE_HYP fact thm else thm
-  in List.foldl discharge replayed range_facts end
+  in List.foldl discharge replayed (range_facts @ residual_facts) end
 
 type logic_selection_policy = {
   features : logic_features,
@@ -5687,6 +5688,12 @@ local
                 then ()
                 else check_static_arguments acc rands names
         val expression = builtin_expression acc name names
+        val expression =
+          case annotate of
+            SOME mark => if name = "str.len" then typed (sort_of expression)
+              (mark (Ranges.LengthView tm) (document expression))
+              else expression
+          | NONE => expression
         val (tydict,terms) = acc
         val terms = record_encoding (terms,
           {input=rator,smt_symbol=name,arity=original_arity})
@@ -6543,13 +6550,14 @@ local
              | CVC5ArrayBag => fallback fallback_body)
           | _ => raise ERR "native_bag_builtin" "wrong binary bag arity"
       in
+        (* Membership keeps its sign test. Record reads used as integers
+           in casts and updates. *)
         if carrier_same_const rator bag_in_tm then
-          (case (rands,names) of ([source_element,source_bag],[element,bag]) =>
+          (case names of [element,bag] =>
              (acc, (decls,
                case !(current_bag_backend ()) of
                  CVC5NativeBag => sexpr "bag.member" [element, bag]
-               | _ => sexpr "<" [atom "Int" "0",
-                   signed_bag_read (source_bag,source_element) bag element]))
+               | _ => sexpr "<" [atom "Int" "0", sexpr "select" [bag,element]]))
            | _ => raise ERR "native_bag_builtin" "wrong membership arity")
         else if carrier_same_const rator bagSyntax.BAG_INSERT_tm then
           (case (rands,names) of ([source_element,source_bag],[element,bag]) =>
@@ -6694,8 +6702,15 @@ local
             translate (a, (bounds, t)))
           (acc, rands)
         val (declss, names) = Lib.split declnames
+        val expression = builtin_expression acc name names
+        val expression =
+          case annotate of
+            SOME mark => if name = "str.len" then typed (sort_of expression)
+              (mark (Ranges.LengthView tm) (document expression))
+              else expression
+          | NONE => expression
       in
-        (acc, (List.concat declss, builtin_expression acc name names))
+        (acc, (List.concat declss, expression))
       end
     fun translate_lambda acc =
       let val (v, body) = carrier_dest_abs tm in
@@ -7496,15 +7511,36 @@ local
                   explicit_apply function argument) (symbol name) names
               else ranked (symbol name) (#1 name) names
             val value =
-              case (annotate, rands, name) of
-                (SOME mark, [operand], (symbol,([domain],"Int"))) =>
-                  if carrier_same_const rator intSyntax.int_injection then
-                    typed (sort_of value) (mark
-                      (Ranges.Coercion
-                        {operand=operand, symbol=symbol, domain=domain})
-                      (document value))
-                  else value
-              | _ => value
+              case annotate of
+                NONE => value
+              | SOME mark =>
+                  let
+                    fun annotated observation =
+                      typed (sort_of value) (mark observation (document value))
+                    fun coercion operand domain =
+                      annotated (Ranges.Coercion
+                        {operand=operand,symbol= #1 name,domain=domain})
+                  in
+                    if carrier_same_const rator intSyntax.int_injection then
+                      (case (rands, #2 name, sort_of value) of
+                         ([operand],([domain],"Int"),_) =>
+                           coercion (SOME operand) domain
+                       | ([],_,Sort ("->",[domain,Sort ("Int",[])])) =>
+                           coercion NONE (emitted_sort_text domain)
+                       | _ => value)
+                    else if rands_count > 0 andalso carrier_is_const rator andalso
+                            rands_count = carrier_declared_const_arity rator then
+                      let
+                        val arguments = List.mapPartial
+                          (fn (term,expression) =>
+                            if carrier_type_of term = numSyntax.num
+                            then SOME (term,document expression) else NONE)
+                          (ListPair.zipEq (rands,names))
+                      in if null arguments then value
+                         else annotated (Ranges.OpaqueArguments (rator,arguments))
+                      end
+                    else value
+                  end
           in
             (acc, (decls @ List.concat declss, value))
           end
@@ -7904,9 +7940,89 @@ local
       if get_proof then [text "(get-proof)\n",text "(exit)\n"]
       else [text "(exit)\n"] end
 
+  val hol_string_transfer_rewrites = [
+    Conv.GSYM smtstringTheory.str_inj_11,
+    Conv.GSYM smtstringTheory.str_inj_STRLEN,
+    smtstringTheory.str_inj_STRCAT,
+    smtstringTheory.str_inj_isPREFIX,
+    smtstringTheory.str_inj_IS_SUFFIX,
+    smtstringTheory.str_inj_IS_SUBLIST,
+    stringTheory.string_gt_def,
+    stringTheory.string_ge_def,
+    smtstringTheory.str_inj_string_lt,
+    smtstringTheory.str_inj_string_le
+  ]
+
+  (* Replay sees SmtStr literals in solver proofs. Normalize the HOL side
+     to the same form, leaving symbolic injection images intact. *)
+  val hol_string_ss =
+    let
+      val inj = Drule.SPEC_ALL smtstringTheory.str_inj_def
+      fun literal tm =
+        if stringSyntax.is_string_literal (Term.rand tm) then
+          Conv.RIGHT_CONV_RULE computeLib.EVAL_CONV (Conv.REWR_CONV inj tm)
+        else raise Conv.UNCHANGED
+    in
+      simpLib.++ (pureSimps.pure_ss, simpLib.conv_ss {
+        name = "str_inj_literal", trace = 2,
+        key = SOME ([], boolSyntax.lhs (Thm.concl inj)),
+        conv = Lib.K (Lib.K literal)})
+    end
+
+  fun HOL_STRING_TO_SMT_CONV tm =
+    simpLib.SIMP_CONV hol_string_ss hol_string_transfer_rewrites tm
+    handle Conv.UNCHANGED => Thm.REFL tm
+
+  fun type_mentions_num ty =
+    let
+      fun children ty =
+        case Lib.total Type.dom_rng ty of
+          SOME (dom, rng) => [dom, rng]
+        | NONE => []
+    in
+      Library.type_contains_pure_with children
+        (fn ty => Type.compare (ty, numSyntax.num) = EQUAL) ty
+    end
+
+  fun is_num_transfer_const tm =
+    if not (Term.is_const tm) orelse not (type_mentions_num (Term.type_of tm))
+    then false
+    else
+      case Lib.total Term.dest_thy_const tm of
+        SOME {Thy = "arithmetic", Name, ...} =>
+          List.exists (fn n => n = Name)
+            ["*", "+", "-", "<=", ">", ">=", "DIV", "EXP", "MAX", "MIN",
+             "MOD"]
+      | SOME {Thy = "num", Name = "SUC", ...} => true
+      | SOME {Thy = "integer", Name = "int_exp", ...} => true
+      | SOME {Thy = "prim_rec", Name = "<", ...} => true
+      | SOME {Thy = "integer", Name = "Num", ...} => true
+      | SOME {Thy = "integer", Name = "int_of_num", ...} => true
+      | SOME {Thy = "realax", Name = "NUM_FLOOR", ...} => true
+      | SOME {Thy = "realax", Name = "NUM_CEILING", ...} => true
+      | SOME {Thy = "pred_set", Name = "CARD", ...} => true
+      | SOME {Thy = "bag", Name = "BAG_CARD", ...} => true
+      | SOME {Thy = "list", Name = "LENGTH", ...} => true
+      | _ => false
+
+  fun goal_entangles_num_and_word (asms, concl) =
+    List.exists Library.term_entangles_num_and_word (concl :: asms)
+
+  val indexed_or_coercion_heads =
+    [Term.prim_mk_const {Thy="realax", Name="real_of_num"},
+     numSyntax.numeral_tm, numSyntax.bit1_tm, numSyntax.bit2_tm,
+     listSyntax.take_tm, listSyntax.drop_tm, listSyntax.el_tm,
+     pred_setSyntax.in_tm, stringSyntax.chr_tm]
+
+  fun opaque_arithmetic_head head =
+    not (is_num_transfer_const head orelse
+         TypeBase.is_constructor head orelse
+         List.exists (same_const head) indexed_or_coercion_heads) andalso
+    collection_symbol head
+
   fun goal_to_SmtLib_aux_inner (request as AutomaticRegime dialect)
       apply_operator
-      (policy : logic_selection_policy) target emit_sequences emit_ranges
+      (policy : logic_selection_policy) target emit_sequences emit_ranges residual
       inventory scoped refused (goal as (original_ts, t))
       : translation * string list =
   let
@@ -8121,12 +8237,13 @@ local
     val bounds = Redblackmap.mkDict Term.compare
     val _ = current_translation_failures () := no_translation_failures
     val _ = current_eta_expansions () := []
-    val annotate = if emit_ranges then SOME Ranges.annotate else NONE
+    val annotate =
+      if Option.isSome residual then SOME Ranges.annotate else NONE
     fun translate (acc, tm) =
       let
         val (acc, (declarations, expression)) =
-          translate_term annotate known_finite normalize_image
-            regime apply_operator (acc, (bounds, tm))
+          translate_term annotate known_finite normalize_image regime apply_operator
+            (acc, (bounds, tm))
       in
         (* Keep each declaration and assertion in its original query chunk. *)
         let val (doc,sort) = expression
@@ -8141,7 +8258,7 @@ local
     (* Dropping, an assumption that fails to translate leaves the
        accumulator and the emission cells as they were before it.  No
        reachable input is known that changes a cell before failing. *)
-    fun translate_assumption ((acc, kept, dropped), (index, tm)) =
+    fun translate_assumption ((acc, kept, dropped), (index, source, tm)) =
       let
         val restorers = [
           save_cell (current_generated_forall_emissions ()),
@@ -8154,7 +8271,7 @@ local
         ]
       in
         let val (acc', smtlib) = translate (acc, tm)
-        in (acc', (tm, smtlib) :: kept, dropped) end
+        in (acc', (source, smtlib) :: kept, dropped) end
         handle Feedback.HOL_ERR _ =>
                  (restore_cells restorers; (acc, kept, index :: dropped))
              | NestedTranslation _ =>
@@ -8164,10 +8281,10 @@ local
       if dropping then
         let
           val (acc, kept, dropped) =
-            List.foldl (fn ((excluded, pair as (index, _)),
+            List.foldl (fn ((excluded, (index, tm)),
                             state as (acc, kept, dropped)) =>
                 if excluded then (acc, kept, index :: dropped)
-                else translate_assumption (state, pair))
+                else translate_assumption (state, (index, tm, tm)))
               ((tydict, tmdict), [], []) checked
           val (ts, smtlibs) = ListPair.unzip (List.rev kept)
         in (acc, ts, smtlibs, List.rev dropped) end
@@ -8177,6 +8294,49 @@ local
     val denied = boolSyntax.mk_neg t
     val (acc, (negated, conclusion_uses, conclusion_decls)) =
       translate (acc, denied)
+    val residual_facts =
+      case residual of
+        SOME preserve_bound_arith =>
+          if goal_entangles_num_and_word (ts,t) then []
+          else
+            let
+              val {arguments, casts, lengths} = Ranges.arithmetic_inputs
+                opaque_arithmetic_head (conclusion_uses @ conclusion_decls @
+                  List.concat (List.map (fn (_,uses,decls) => uses @ decls)
+                    committed))
+              fun bag_count tm =
+                Term.is_comb tm andalso
+                let val (head,args) = boolSyntax.strip_comb tm in
+                  Option.isSome ((#bag_count_application
+                    term_collection_recognizers) head args) orelse
+                  effective_bag (Term.rator tm)
+                end
+              val facts = SmtLib_ResidualNum.for_query
+                {preserve_bound_arith=preserve_bound_arith,
+                 include_ranges=not emit_ranges, bag_count=bag_count,
+                 string_to_smt=HOL_STRING_TO_SMT_CONV}
+                {assumptions=ts,arguments=arguments,casts=casts,lengths=lengths}
+            in List.map (Conv.CONV_RULE HOL_STRING_TO_SMT_CONV) facts end
+      | NONE => []
+    val residual_terms = List.map Thm.concl residual_facts
+    val _ = current_raw_num_terms () := Redblackset.addList
+      (!(current_raw_num_terms ()),
+       SmtLib_RawNumAnalysis.collect_terms raw_num_operations raw_bags residual_terms)
+    val (acc, residual_facts, support) =
+      if dropping then
+        let
+          val (acc, emitted, _) = List.foldl
+            (fn (thm,state) => translate_assumption
+              (state, (0, thm, Thm.concl thm))) (acc,[],[]) residual_facts
+          val (facts, docs) = ListPair.unzip (List.rev emitted)
+        in (acc,facts,docs) end
+      else
+        let val (acc, docs) = Lib.foldl_map translate
+          (acc, residual_terms)
+        in (acc,residual_facts,docs) end
+    val source_assertions = List.map #1 committed
+    val committed = committed @ support
+    val ts = ts @ List.map Thm.concl residual_facts
     val (tydict, typed_terms) = acc
     val emitted_ranges =
       if emit_ranges then
@@ -8190,8 +8350,8 @@ local
       else []
     val (range_facts, range_wires) = ListPair.unzip emitted_ranges
     val terms = ts @ (denied :: List.map Thm.concl range_facts)
-    val smtlibs = List.map #1 committed @
-      (negated :: List.map (fn wire => ([],wire)) range_wires)
+    val smtlibs = source_assertions @
+      (negated :: (List.map #1 support @ List.map (fn wire => ([],wire)) range_wires))
     val tmdict = Redblackmap.map (fn (_, (name,_)) => name) typed_terms
     val features =
       infer_features_with_state known_finite
@@ -8243,6 +8403,7 @@ local
         else NONE,
       generated_array_definitions = List.rev (!(generated_array_definitions ())),
       range_facts = range_facts,
+      residual_facts = residual_facts,
       records = records, dropped = dropped}
   in
     (translation,outbound_query_script string_output_operations
@@ -8927,39 +9088,6 @@ local
     in
       Thm.TRANS guarded (Thm.TRANS lowered_guards lowered)
     end
-
-  val hol_string_transfer_rewrites = [
-    Conv.GSYM smtstringTheory.str_inj_11,
-    Conv.GSYM smtstringTheory.str_inj_STRLEN,
-    smtstringTheory.str_inj_STRCAT,
-    smtstringTheory.str_inj_isPREFIX,
-    smtstringTheory.str_inj_IS_SUFFIX,
-    smtstringTheory.str_inj_IS_SUBLIST,
-    stringTheory.string_gt_def,
-    stringTheory.string_ge_def,
-    smtstringTheory.str_inj_string_lt,
-    smtstringTheory.str_inj_string_le
-  ]
-
-  (* Replay sees SmtStr literals in solver proofs. Normalize the HOL side
-     to the same form, leaving symbolic injection images intact. *)
-  val hol_string_ss =
-    let
-      val inj = Drule.SPEC_ALL smtstringTheory.str_inj_def
-      fun literal tm =
-        if stringSyntax.is_string_literal (Term.rand tm) then
-          Conv.RIGHT_CONV_RULE computeLib.EVAL_CONV (Conv.REWR_CONV inj tm)
-        else raise Conv.UNCHANGED
-    in
-      simpLib.++ (pureSimps.pure_ss, simpLib.conv_ss {
-        name = "str_inj_literal", trace = 2,
-        key = SOME ([], boolSyntax.lhs (Thm.concl inj)),
-        conv = Lib.K (Lib.K literal)})
-    end
-
-  fun HOL_STRING_TO_SMT_CONV tm =
-    simpLib.SIMP_CONV hol_string_ss hol_string_transfer_rewrites tm
-    handle Conv.UNCHANGED => Thm.REFL tm
 
   (* Boolean cases are already SMT's native `ite`; treating COND as a
      datatype case would recursively lower each generated conditional. *)
@@ -9920,7 +10048,7 @@ in
 
   local
 
-    fun translate_with_preflight preflight emit_ranges
+    fun translate_with_preflight preflight emit_ranges residual
         ({request = request as AutomaticRegime dialect,
           apply_operator, policy, get_proof, target} : smtlib_emit_options)
         input =
@@ -9955,7 +10083,7 @@ in
         Lib.apsnd (fn xs => xs @ tail)
           (with_saved_translation_context (fn () =>
              goal_to_SmtLib_aux_inner request apply_operator policy target
-               (Susp.force sequence_emission) emit_ranges inventory scoped
+               (Susp.force sequence_emission) emit_ranges residual inventory scoped
                refused goal))
       end
 
@@ -10004,7 +10132,7 @@ in
   in
 
     fun goal_to_SmtLib_translation_gen opts goal =
-      translate_with_preflight (fn _ => fn _ => NONE) false opts goal
+      translate_with_preflight (fn _ => fn _ => NONE) false NONE opts goal
 
     fun goal_to_SmtLib_gen opts goal =
       Lib.apfst translation_dicts (goal_to_SmtLib_translation_gen opts goal)
@@ -10012,7 +10140,7 @@ in
     (* A solver boundary that pins every emission dimension.  It takes a
        dialect rather than a full regime request: overriding the regime and
        asking for a proof are not combinations any boundary needs. *)
-    fun translate_for_solver emit_ranges
+    fun translate_for_solver emit_ranges residual
         {policy, dialect, apply_operator, get_proof, target} goal =
       let
         fun preflight inventory sequence_emission =
@@ -10035,7 +10163,7 @@ in
                 SOME subterms
               end
       in
-        translate_with_preflight preflight emit_ranges
+        translate_with_preflight preflight emit_ranges residual
           (emit_options [with_request (AutomaticRegime dialect),
                          with_apply_operator apply_operator,
                          with_policy policy, with_get_proof get_proof,
@@ -10043,10 +10171,11 @@ in
       end
 
     fun goal_to_SmtLib_translation_for_solver options goal =
-      translate_for_solver false options goal
+      translate_for_solver false NONE options goal
 
-    fun solver_query options goal =
-      translate_for_solver (!include_theorems) options goal
+    fun solver_query preserve_bound_arith options goal =
+      translate_for_solver (!include_theorems) (SOME preserve_bound_arith)
+        options goal
 
     fun goal_to_SmtLib logic =
       goal_to_SmtLib_gen
@@ -10132,44 +10261,9 @@ in
     unsupported_smtfloat_constant_diagnostic
   val native_float_transfer_theorems = native_float_transfer_theorems
 
-  fun type_mentions_num ty =
-    let
-      fun children ty =
-        case Lib.total Type.dom_rng ty of
-          SOME (dom, rng) => [dom, rng]
-        | NONE => []
-    in
-      Library.type_contains_pure_with children
-        (fn ty => Type.compare (ty, numSyntax.num) = EQUAL) ty
-    end
-
-  fun is_num_transfer_const tm =
-    if not (Term.is_const tm) orelse not (type_mentions_num (Term.type_of tm))
-    then false
-    else
-      case Lib.total Term.dest_thy_const tm of
-        SOME {Thy = "arithmetic", Name, ...} =>
-          List.exists (fn n => n = Name)
-            ["*", "+", "-", "<=", ">", ">=", "DIV", "EXP", "MAX", "MIN",
-             "MOD"]
-      | SOME {Thy = "num", Name = "SUC", ...} => true
-      | SOME {Thy = "integer", Name = "int_exp", ...} => true
-      | SOME {Thy = "prim_rec", Name = "<", ...} => true
-      | SOME {Thy = "integer", Name = "Num", ...} => true
-      | SOME {Thy = "integer", Name = "int_of_num", ...} => true
-      | SOME {Thy = "realax", Name = "NUM_FLOOR", ...} => true
-      | SOME {Thy = "realax", Name = "NUM_CEILING", ...} => true
-      | SOME {Thy = "pred_set", Name = "CARD", ...} => true
-      | SOME {Thy = "bag", Name = "BAG_CARD", ...} => true
-      | SOME {Thy = "list", Name = "LENGTH", ...} => true
-      | _ => false
-
   fun atom_needs_num_transfer atom =
     (Term.is_var atom andalso type_mentions_num (Term.type_of atom)) orelse
     is_num_transfer_const atom
-
-  fun goal_entangles_num_and_word (asms, concl) =
-    List.exists Library.term_entangles_num_and_word (concl :: asms)
 
   local
     fun mentions_shared skip counts (asms, concl) =
@@ -10460,185 +10554,16 @@ end
     cvc5_native_bags goal bag_terms
   end
 
-  local
-    val indexed_or_coercion_heads =
-      [Term.prim_mk_const {Thy="realax", Name="real_of_num"},
-       numSyntax.numeral_tm, numSyntax.bit1_tm, numSyntax.bit2_tm,
-       listSyntax.take_tm, listSyntax.drop_tm, listSyntax.el_tm,
-       pred_setSyntax.in_tm, stringSyntax.chr_tm]
-
-    fun opaque_application (head, args) =
-      Term.is_const head andalso
-      length args = declared_const_arity head andalso
-      not (is_num_transfer_const head orelse
-           TypeBase.is_constructor head orelse
-           List.exists (same_const head) indexed_or_coercion_heads) andalso
-      collection_symbol head
-  in
-    fun residual_num_thms preserve_bound_arith dialect (g as (asms, concl)) =
-      if goal_entangles_num_and_word g then []
-      else
-        let
-          val roots = concl :: asms
-          val bags = Susp.delay (fn () =>
-            let
-              val inventory = Susp.delay (fn () => query_subterms roots)
-              val closure_inventory =
-                collection_closure_inventory dialect roots inventory
-              val (terms, _) = query_bag_closure dialect false roots inventory
-                closure_inventory
-            in HOLset.addList (Term.empty_tmset, terms) end)
-          fun bag_count tm =
-            if Term.is_comb tm then
-              let
-                val (head, args) = boolSyntax.strip_comb tm
-                val function = Term.rator tm
-              in
-                Option.isSome
-                  ((#bag_count_application term_collection_recognizers)
-                    head args) orelse
-                (is_bag_type function andalso
-                 (HOLset.member (Susp.force bags, function) orelse
-                  (dialect = Standard27 andalso
-                   is_parsed_bag_literal function)))
-              end
-            else false
-        in
-          List.map (Conv.CONV_RULE HOL_STRING_TO_SMT_CONV)
-            (SmtLib_ResidualNum.for_goal
-               {preserve_bound_arith = preserve_bound_arith,
-                opaque = opaque_application, bag_count = bag_count,
-                string_to_smt = HOL_STRING_TO_SMT_CONV} g)
-        end
-  end
-
-  (* Only add range facts in the ordinary natural-number encoding.
-     Collection and image translation can use a different representation. *)
-  fun residual_num_range_plan arithmetic (asl, concl) =
-    let
-      val range = integerTheory.INT_POS
-      val universal = Thm.concl range
-      val prior = List.revAppend (List.map Thm.concl arithmetic, asl)
-      val roots = concl :: prior
-      fun special_type ty =
-        listSyntax.is_list_type ty orelse ty = smtstr_ty orelse
-        ty = reglan_ty orelse type_is_smtfp ty orelse
-        type_is_binary_ieee_float ty orelse
-        Option.isSome (seq_reglan_element ty)
-      val seen_types = ref (HOLset.empty Type.compare)
-      fun special_type_reachable ty =
-        if special_type ty then true
-        else if HOLset.member (!seen_types, ty) then false
-        else
-          (seen_types := HOLset.add (!seen_types, ty);
-           List.exists special_type_reachable
-             (#2 (Type.dest_type ty) handle Feedback.HOL_ERR _ => []) orelse
-           case datatype_family ty of
-             SOME family => List.exists
-               (List.exists special_type_reachable o constructor_field_types)
-               family
-           | NONE => false)
-      fun special_atom tm =
-        same_const pred_setSyntax.in_tm tm orelse
-        (case Lib.total Term.dest_thy_const tm of
-           SOME {Thy,...} => List.exists (fn name => Thy = name)
-             ["pred_set", "bag", "list", "string",
-              "smtstring", "smtstringz3",
-              "smtfloat", "binary_ieee"]
-         | NONE => false) orelse
-        special_type_reachable (Term.type_of tm)
-      fun special_term tm =
-        if Term.is_comb tm then
-          boolSyntax.is_eq tm andalso is_set_type (boolSyntax.lhs tm)
-        else if Term.is_abs tm then
-          is_parsed_bag_literal tm orelse special_atom (Term.bvar tm)
-        else special_atom tm
-      fun has_cast tm =
-        Library.exists_shared_atom intSyntax.is_int_literal
-          (same_const int_of_num_tm) tm
-      (* A cast in a binder body needs the universal fact only when its
-         operand depends on that binder. Visit shared terms once per scope. *)
-      fun free_operands () =
-        let
-          exception Universal
-          val operands = ref Term.empty_tmset
-          fun collect bound =
-            let
-              val seen = SmtPointerTable.new
-                {hint = SmtReplayImport.pointer_code 4,
-                 initial = 31, plateau = Array.maxLen}
-              fun visit tm =
-                if not (SmtPointerTable.mark seen tm) then ()
-                else if Term.is_comb tm then
-                  let val (operator, operand) = Term.dest_comb tm in
-                    if same_const operator int_of_num_tm then
-                      if numSyntax.is_numeral operand then ()
-                      else
-                        let
-                          val captured = not (null bound) andalso
-                            let val free = SmtReplayImport.free_variables_dag operand
-                            in List.exists (fn v => HOLset.member (free, v)) bound
-                            end
-                        in
-                          if captured then raise Universal
-                          else (operands := HOLset.add (!operands, operand);
-                                visit operand)
-                        end
-                    else (visit operator; visit operand)
-                  end
-                else if Term.is_abs tm then
-                  let val (v, body) = Term.dest_abs tm
-                  in collect (v :: bound) body end
-                else if same_const tm int_of_num_tm then raise Universal
-                else ()
-            in visit end
-        in
-          (List.app (collect []) roots;
-           SOME (HOLset.listItems (!operands))) handle Universal => NONE
-        end
-    in
-      if !include_theorems andalso
-         not (List.exists (Term.aconv universal) prior) andalso
-         List.exists has_cast roots andalso
-         not (goal_entangles_num_and_word (prior, concl)) andalso
-         not (List.exists (Library.exists_shared_subterm special_term) roots)
-      then
-        case free_operands () of
-          SOME operands =>
-            let
-              val present = HOLset.addList (Term.empty_tmset, prior)
-              val facts = List.map (fn tm => Thm.SPEC tm range) operands
-            in
-              (arithmetic, List.filter
-                (fn th => not (HOLset.member (present, Thm.concl th))) facts)
-            end
-        | NONE =>
-            let
-              val body = #2 (boolSyntax.strip_forall universal)
-              fun covered th = Lib.can (Term.match_term body)
-                (#2 (boolSyntax.strip_forall (Thm.concl th)))
-            in (List.filter (not o covered) arithmetic, [range]) end
-      else (arithmetic, [])
-    end
-
   (* Eliminates some HOL terms that are not supported by the SMT-LIB
      translation. It also adds some useful theorems to the list of assumptions
      so that SMT solvers can reason about some symbols defined in HOL4 theories. *)
-  fun SIMP_TAC_WITH {preserve_native_bags, preserve_bound_arith} simp_let =
+  fun SIMP_TAC_WITH preserve_native_bags simp_let =
   let
     open Tactical simpLib
     fun num_to_int g =
       if preserve_native_bags andalso cvc_native_bag_goal g then
         NUM_TO_INT_TAC_EXCEPT is_bag_type g
       else NUM_TO_INT_TAC g
-    fun residual_ranges g =
-      let
-        val arithmetic = residual_num_thms preserve_bound_arith
-          (if preserve_native_bags then Standard27 else Z3LambdaArray) g
-        val (kept, facts) = residual_num_range_plan arithmetic g
-      in
-        MAP_EVERY Tactic.ASSUME_TAC (kept @ facts) g
-      end
   in
     HOL_STRING_TO_SMT_TAC THEN
     NATIVE_FLOAT_TO_SMT_TAC THEN
@@ -10715,16 +10640,15 @@ end
     num_to_int THEN
     CLEANUP_ASSUMPTIONS_TAC THEN
     HOL_STRING_TO_SMT_TAC THEN
-    DATATYPE_TO_SMT_TAC THEN
-    residual_ranges
+    DATATYPE_TO_SMT_TAC
   end
 
   fun SIMP_TAC simp_let =
-    SIMP_TAC_WITH {preserve_native_bags = false, preserve_bound_arith = false}
+    SIMP_TAC_WITH false
       simp_let
 
   fun CVC_SIMP_TAC simp_let =
-    SIMP_TAC_WITH {preserve_native_bags = true, preserve_bound_arith = true}
+    SIMP_TAC_WITH true
       simp_let
 
   (* The oracle tactics trust the solver's verdict, so they can also

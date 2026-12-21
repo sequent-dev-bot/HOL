@@ -293,7 +293,7 @@ structure Z3 = struct
         let
           val (goal, _) = SolverSpec.simplify simp_tac goal
           val version = configured_version ()
-          val (_, strings) = z3_translation_with_policy SmtLib.solver_query
+          val (_, strings) = z3_translation_with_policy (SmtLib.solver_query false)
             (z3_414_logic_policy version) false version goal
         in
           ((), strings)
@@ -375,10 +375,11 @@ structure Z3 = struct
             (SmtLib.Z3_CHECKED_SIMP_TAC SmtSeqProve.ground_last_indexof_conv)
             goal
           val (translation, strings) =
-            proof_translation_for_version SmtLib.solver_query
+            proof_translation_for_version (SmtLib.solver_query false)
               (configured_version ()) goal
           val goal = SmtLib.sent_goal translation goal
-          val goal = (List.map Thm.concl (#range_facts translation) @
+          val goal = (List.map Thm.concl
+                    (#range_facts translation @ #residual_facts translation) @
                       Lib.fst goal, Lib.snd goal)
         in
           (((goal, validation), translation), strings)
@@ -433,7 +434,7 @@ structure Z3 = struct
                           (current_proof_cmd_stem ()) holerr
                     val thm = quiet (fn () =>
                       let val replayed =
-                            SmtLib.discharge_range_facts translation thm
+                            SmtLib.discharge_generated_facts translation thm
                           val theorem = validation [Thm.CCONTR g replayed]
                           val _ = Library.check_oracle_tags
                             "HolSmtLib" "Z3_SMT_Prover" theorem

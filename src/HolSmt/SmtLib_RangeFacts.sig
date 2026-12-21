@@ -7,9 +7,13 @@ sig
 
   datatype ('term, 'doc) annotation =
       Count of 'term
-    | Coercion of {operand : 'term, symbol : string, domain : string}
+    | Coercion of {operand : 'term option, symbol : string, domain : string}
+    | OpaqueArguments of 'term * ('term * 'doc) list
+    | LengthView of 'term
     | Scope of ('term, 'doc) frame
 
+  type argument = {source : Term.term, bound : Term.term list,
+                   casts : unit -> (Term.term * Term.term list) list}
   type doc
   type observation
 
@@ -19,6 +23,9 @@ sig
   val render : doc -> string
   val annotate : (Term.term, doc) annotation -> doc -> doc
   val observations : doc -> observation list
+  val arithmetic_inputs : (Term.term -> bool) -> observation list ->
+    {arguments : argument list, casts : Term.term HOLset.set,
+     lengths : Term.term HOLset.set}
 
   val assertions :
     {matches_sort : Term.term * string -> bool,

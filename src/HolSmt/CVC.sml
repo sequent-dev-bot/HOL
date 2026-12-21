@@ -222,7 +222,7 @@ structure CVC = struct
       (fn goal =>
         let
           val (goal, _) = SolverSpec.simplify simp_tac goal
-          val (_, strings) = cvc_translation SmtLib.solver_query false goal
+          val (_, strings) = cvc_translation (SmtLib.solver_query true) false goal
         in
           (arrays_exp strings, strings)
         end)
@@ -249,9 +249,10 @@ structure CVC = struct
         (Lib.fst original_goal)
       val (goal, validation) = SolverSpec.simplify (SmtLib.CVC_SIMP_TAC true) goal
       val (translation, strings) =
-        cvc_translation SmtLib.solver_query true goal
+        cvc_translation (SmtLib.solver_query true) true goal
       val goal = SmtLib.sent_goal translation goal
-      val goal = (List.map Thm.concl (#range_facts translation) @
+      val goal = (List.map Thm.concl
+                    (#range_facts translation @ #residual_facts translation) @
                   Lib.fst goal, Lib.snd goal)
     in
       (((goal, validation, finite_hyps),
@@ -328,7 +329,7 @@ structure CVC = struct
               raise_with_context proof_name "proof replay"
                 (command_stem data) holerr
           val thm = quiet (fn () =>
-            let val replayed = SmtLib.discharge_range_facts translation thm
+            let val replayed = SmtLib.discharge_generated_facts translation thm
                 val theorem = validation [Thm.CCONTR g replayed]
                 val _ = Library.check_oracle_tags "HolSmtLib" proof_name theorem
             in theorem end)
