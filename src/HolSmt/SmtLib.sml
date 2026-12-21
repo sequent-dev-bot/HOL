@@ -1652,6 +1652,14 @@ local
   fun is_native_bag_head tm =
     List.exists (fn head => same_const head tm) native_bag_heads
 
+  fun is_bag_count_head same head 0 = same head bagSyntax.EMPTY_BAG_tm
+    | is_bag_count_head same head 2 =
+        same head bagSyntax.BAG_INSERT_tm orelse
+        same head bagSyntax.BAG_UNION_tm orelse
+        same head bagSyntax.BAG_DIFF_tm orelse
+        same head bag_merge_tm orelse same head bag_inter_tm
+    | is_bag_count_head _ _ _ = false
+
   fun is_bag_type tm = bagSyntax.is_bag_ty (Term.type_of tm)
 
   fun bag_element_type tm =
@@ -2501,15 +2509,11 @@ local
         fun native_bag_count_application rator rands =
           case rands of
             [left, right, element] =>
-              if same_const rator bagSyntax.BAG_INSERT_tm orelse
-                 same_const rator bagSyntax.BAG_UNION_tm orelse
-                 same_const rator bagSyntax.BAG_DIFF_tm orelse
-                 same_const rator bag_merge_tm orelse
-                 same_const rator bag_inter_tm then
+              if is_bag_count_head same_const rator 2 then
                 SOME (list_mk_comb (rator, [left, right]), element)
               else NONE
           | [element] =>
-              if same_const rator bagSyntax.EMPTY_BAG_tm then
+              if is_bag_count_head same_const rator 0 then
                 SOME (rator, element)
               else NONE
           | _ => NONE
@@ -5112,43 +5116,28 @@ local
     commit_error : exn -> exn
   }
 
-  (* LIST_BETA_CONV only substitutes the leading case-branch binders.
-     Transfer raw-number keys at corresponding source and emitted positions,
-     including capture-avoiding renaming, while this branch is translated. *)
+  (* Analyze the actual branch after beta reduction and selector substitution.
+     Both can introduce raw count applications absent from the source goal. *)
   fun lower_case_branch (casefn, selectors) =
     let
       val application = Term.list_mk_comb (casefn, selectors)
-      val branch = boolSyntax.rhs (Thm.concl (Drule.LIST_BETA_CONV application))
+      val branch = boolSyntax.rhs
+        (Thm.concl (Drule.LIST_BETA_CONV application))
         handle Feedback.HOL_ERR _ => application
-      val raw_numbers = current_raw_num_terms ()
-      val saved = !raw_numbers
-      fun body 0 term = SOME term
-        | body count term =
-            Option.mapPartial (fn (_,rest) => body (count - 1) rest)
-              (Lib.total Term.dest_abs term)
-      fun transfer source result keys =
-        if Term.identical source result then keys
-        else
-          let
-            val keys = if Redblackset.member (saved,source) then
-                Redblackset.add (keys,result) else keys
-          in
-            if Term.is_comb source andalso Term.is_comb result then
-              let
-                val (source_f,source_x) = Term.dest_comb source
-                val (result_f,result_x) = Term.dest_comb result
-              in transfer source_x result_x (transfer source_f result_f keys) end
-            else if Term.is_abs source andalso Term.is_abs result then
-              transfer (#2 (Term.dest_abs source)) (#2 (Term.dest_abs result)) keys
-            else keys
-          end
-      val _ = if !(current_bag_backend ()) <> Z3ArrayBag andalso
-          not (null selectors) andalso not (Redblackset.isEmpty saved) then
-          (case body (length selectors) casefn of
-             SOME source => raw_numbers := transfer source branch saved
-           | NONE => ())
-        else ()
-    in (branch,fn () => raw_numbers := saved) end
+    in
+      if Term.identical branch casefn then (branch,fn () => ())
+      else
+        let
+          val raw_numbers = current_raw_num_terms ()
+          val saved = !raw_numbers
+          fun is_bag tm = is_marked_bag_term tm orelse
+            let val (head,args) = boolSyntax.strip_comb tm
+            in is_bag_count_head same_const head (length args) end
+          val keys = SmtLib_RawNumAnalysis.collect_branch raw_num_operations
+            (!(current_bag_backend ()) <> Z3ArrayBag) is_bag branch
+          val _ = raw_numbers := Redblackset.addList (saved,keys)
+        in (branch,fn () => raw_numbers := saved) end
+    end
 
   val term_translation_operations : Term.term term_translation_operations = {
     type_of = (Term.type_of),

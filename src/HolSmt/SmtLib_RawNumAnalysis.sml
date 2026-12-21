@@ -21,7 +21,7 @@ struct
     | expects_number _ NONE = false
 
   fun collect_root (operations : 'term operations) memoize branch_cache
-      has_bags is_bag insert root =
+      has_bags is_bag insert initial_expected root =
     let
       fun compound term = (#is_combination operations) term orelse
         (#is_abstraction operations) term
@@ -79,7 +79,7 @@ struct
             | NONE => descend ()
           end
         else acc)
-    in visit NONE root [] end
+    in visit initial_expected root [] end
 
   fun collect_with_membership (operations : 'term operations) memoize
       {bag_member, number_member, merge_member} bag_terms roots =
@@ -87,7 +87,7 @@ struct
       fun insert term terms =
         if number_member term terms then terms else term :: terms
       val collect = collect_root operations memoize NONE (not (null bag_terms))
-        (bag_member bag_terms) insert
+        (bag_member bag_terms) insert NONE
     in
       List.foldl (fn (root,terms) =>
         List.foldl (fn (number,acc) =>
@@ -112,17 +112,15 @@ struct
   fun collect operations bag_terms roots =
     collect_with_memo operations direct bag_terms roots
 
-  fun collect_by_using operations compare branch_cache bag_terms roots =
+  fun collect_by_using operations compare branch_cache has_bags is_bag
+      expected roots =
     let
-      val empty = Redblackset.empty compare
-      val bags = Redblackset.addList (empty,bag_terms)
-      val seen = ref empty
+      val seen = ref (Redblackset.empty compare)
       fun insert term terms =
         if Redblackset.member (!seen,term) then terms
         else (seen := Redblackset.add (!seen,term); term :: terms)
       val collect = collect_root operations direct branch_cache
-        (not (null bag_terms))
-        (fn term => Redblackset.member (bags,term)) insert
+        has_bags is_bag insert expected
     in
       (* Each root's new markers precede the earlier roots' markers in
          order of first occurrence within that root. *)
@@ -130,7 +128,8 @@ struct
         [] roots
     end
 
-  fun collect_terms (operations : Term.term operations) bag_terms roots =
+  fun collect_cached (operations : Term.term operations) has_bags is_bag
+      expected roots =
     let
       val branches = Array.array (127, [])
       fun cached expected term incoming compute =
@@ -153,6 +152,18 @@ struct
               val _ = Array.update (branches,index,(term,numeric)::entries)
             in result end
         end
-    in collect_by_using operations Term.compare (SOME cached) bag_terms roots
+    in collect_by_using operations Term.compare (SOME cached) has_bags is_bag
+      expected roots
     end
+
+  fun collect_terms operations bag_terms roots =
+    let
+      val bags = Redblackset.addList (Redblackset.empty Term.compare,bag_terms)
+    in collect_cached operations (not (null bag_terms))
+      (fn term => Redblackset.member (bags,term)) NONE roots
+    end
+
+  fun collect_branch operations has_bags is_bag branch =
+    collect_cached operations has_bags is_bag (SOME (Term.type_of branch))
+      [branch]
 end

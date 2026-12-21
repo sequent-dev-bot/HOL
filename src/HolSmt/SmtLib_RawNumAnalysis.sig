@@ -32,6 +32,11 @@ sig
   val collect_terms : Term.term operations -> Term.term list ->
     Term.term list -> Term.term list
 
+  (* A lowered datatype-case branch has the result type expected by the case.
+     Its bag predicate refers to the actual emitted term view. *)
+  val collect_branch : Term.term operations -> bool -> (Term.term -> bool) ->
+    Term.term -> Term.term list
+
   (* Each visit supplies its exact expected type (including NONE), current
      term, immutable incoming per-root list and synchronous computation.
      A graph caller keys successful full output lists on expected type,

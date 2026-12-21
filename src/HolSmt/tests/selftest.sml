@@ -5305,7 +5305,34 @@ val _ = block (fn () =>
             | SOME y => BAG_UNION b b y = BAG_UNION b c y``),
          (" case raw ordinary count",
           ``case (u:int option) of NONE => T
-            | SOME y => (b:int -> num) y = (c:int -> num) y``)];
+            | SOME y => (b:int -> num) y = (c:int -> num) y``),
+         (" case preapplied raw count",
+          ``option_CASE (u:int option) T
+            ((\k:int. \y:int. (b:int -> num) (y + k) =
+                            (c:int -> num) (y + k)) z)``),
+         (" case nullary raw count",
+          ``option_CASE (u:int option)
+            ((\y:int. (b:int -> num) y = (c:int -> num) y) j)
+            (\y:int. T)``),
+         (" case argument-exposed raw count",
+          ``option_CASE (u:int option) T
+            ((\h:int -> bool. h)
+             (\y:int. (b:int -> num) y = (c:int -> num) y))``),
+         (" case preapplied bag parameters",
+          ``option_CASE (u:int option) T
+            ((\f:int -> num. \g:int -> num. \y:int. f y = g y) b c)``),
+         (" case nullary bag parameters",
+          ``option_CASE (u:int option)
+            ((\f:int -> num. \g:int -> num. f j = g j) b c) (\y:int. T)``),
+         (" case preapplied empty bag",
+          ``option_CASE (u:int option) T
+            ((\f:int -> num. \y:int. f y = f y) EMPTY_BAG)``),
+         (" case eta-contracted bags",
+          ``sum_CASE (u:int + int) (b:int -> num) (c:int -> num) =
+            sum_CASE u c b``),
+         (" case eta-contracted compound bags",
+          ``sum_CASE (u:int + int) (BAG_UNION b b) (BAG_UNION b c) =
+            sum_CASE u (BAG_UNION b c) (BAG_UNION b b)``)];
        List.app (fn (label, premise) =>
          List.app (fn (mode, trans) => run_test (fn () =>
            let val asms = context @ [premise]
@@ -5322,10 +5349,54 @@ val _ = block (fn () =>
               (&((b:int -> num) y):int) = &((c:int -> num) y)``),
           (" case dependent compound integer count",
            ``case (u:int option) of NONE => T | SOME y =>
-              (&(BAG_UNION b b y):int) = &(BAG_UNION b c y)``)]))
+              (&(BAG_UNION b b y):int) = &(BAG_UNION b c y)``),
+          (" case preapplied integer count",
+           ``option_CASE (u:int option) T
+             ((\k:int. \y:int. (&((b:int -> num) (y + k)):int) =
+                              &((c:int -> num) (y + k))) z)``),
+          (" case nullary integer count",
+           ``option_CASE (u:int option)
+             ((\y:int. (&((b:int -> num) y):int) = &((c:int -> num) y)) j)
+             (\y:int. T)``),
+          (" case argument-exposed integer count",
+           ``option_CASE (u:int option) T
+             ((\h:int -> bool. h)
+              (\y:int. (&((b:int -> num) y):int) = &((c:int -> num) y)))``),
+          (" case preapplied bag parameter integer count",
+           ``option_CASE (u:int option) T
+             ((\f:int -> num. \g:int -> num. \y:int.
+               (&(f y):int) = &(g y)) b c)``),
+          (" case nullary bag parameter integer count",
+           ``option_CASE (u:int option)
+             ((\f:int -> num. \g:int -> num. (&(f j):int) = &(g j)) b c)
+             (\y:int. T)``),
+          (" case compound bag membership",
+           ``option_CASE (u:int option) T
+             (\y:int. BAG_IN y (BAG_UNION b c))``)]))
       [("Array", case_context, "cvc5 array bag count requires an Int coercion"),
        ("Native", finite_bag :: ``FINITE_BAG (c:int -> num)`` :: case_context,
         "native cvc5 bag.count requires an Int coercion")]
+    (* Num must remain opaque in a raw natural-number context after lowering. *)
+    val num_cases =
+      [(" preapplied Num", ``option_CASE (u:int option)
+          ((\k:int -> num. k (-1) = k 1) Num) (\y:int. T)``),
+       (" eta-contracted Num", ``sum_CASE (u:int + int) Num Num =
+                                  sum_CASE u Num Num``),
+       (" dependent Num", ``option_CASE (u:int option) T
+          (\y:int. Num y = Num 1)``),
+       (" coerced Num", ``option_CASE (u:int option) T
+          (\y:int. (&(Num y):int) = &(Num 1))``)]
+    fun opaque_num trans input =
+      let val result as (_,query) = trans input in
+        if String.isSubstring "(abs " (String.concat query) then
+          die "raw case Num emitted as abs" else result
+      end
+    val _ = List.app (fn (label, premise) =>
+      List.app (fn (mode, trans) => run_test (fn () =>
+        let val asms = [guard, premise] in
+          checked ("cvc5 case" ^ label ^ mode) (opaque_num trans)
+            (asms, goal) asms [guard]
+        end)) [(" strict",raw_proof),(" permissive",drop_proof)]) num_cases
     val array_context = [finite_set, ``FINITE (t:int -> bool)``,
       ``BAG_IN (x:int) (\k:int. if FINITE (s:int -> bool) then 1:num else 0)``,
       guard]
@@ -5850,7 +5921,7 @@ val _ = block (fn () =>
   let
     val guard = ``(i:int) < j``
     val goal = ``(i:int) <= j``
-    fun check (label, premises, fragments) =
+    fun check_query (label, premises, query_ok) =
       let
         val _ = testutils.tprint label
         val asms = premises @ [guard]
@@ -5861,8 +5932,7 @@ val _ = block (fn () =>
         val solver = Z3.mk_Z3_fun label (fn _ => ((), query))
           " -smt2 -file:" (Lib.K Z3.is_sat_file)
         val _ = if ListPair.allEq (fn (a,b) => Term.identical a b) (sent, asms) andalso
-          conclusion ~~ goal andalso List.all (fn fragment =>
-            String.isSubstring fragment (String.concat query)) fragments
+          conclusion ~~ goal andalso query_ok (String.concat query)
           then () else die (String.concat query)
         val _ = case solver input of SolverSpec.UNSAT NONE => ()
           | _ => die "expected unsat Z3 query"
@@ -5873,6 +5943,24 @@ val _ = block (fn () =>
         then (check_oracle_tags label thm; testutils.OK ())
         else die (Hol_pp.thm_to_string thm)
       end
+    fun check (label, premises, fragments) =
+      check_query (label, premises, fn query => List.all
+        (fn fragment => String.isSubstring fragment query) fragments)
+    val _ = List.app (fn (label, premise) =>
+      List.app (fn (mode, permissive) => run_test (fn () =>
+        Thread_Data.setmp SmtLib.drop_untranslatable_assumptions
+          (SOME permissive) check_query
+          ("Z3 case" ^ label ^ mode, [premise],
+           fn query => not (String.isSubstring "(abs " query))))
+        [(" strict",false),(" permissive",true)])
+      [(" preapplied Num", ``option_CASE (u:int option)
+          ((\k:int -> num. k (-1) = k 1) Num) (\y:int. T)``),
+       (" eta-contracted Num", ``sum_CASE (u:int + int) Num Num =
+                                  sum_CASE u Num Num``),
+       (" dependent Num", ``option_CASE (u:int option) T
+          (\y:int. Num y = Num 1)``),
+       (" coerced Num", ``option_CASE (u:int option) T
+          (\y:int. (&(Num y):int) = &(Num 1))``)]
     val {assertions,...} = parse_script
       {dict_logic=NONE,solver=SOME "Z3",elaborate_datatypes=false}
       "(set-logic ALL)(declare-const s String)(declare-const t String)\
