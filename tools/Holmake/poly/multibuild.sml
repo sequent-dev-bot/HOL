@@ -461,14 +461,15 @@ fun graphbuild optinfo g =
                                    oos_retry {node = n, tag = tag, dir = dir}
                                 then
                                   (release_target_lock nI;
-                                   ((updall (g, Pending{needed=true}), true),
+                                   ((updall (g, Pending{needed=true}), ok),
                                     retrying_result))
                                 else
                                   let
                                     val g' = updall (g, status)
                                     val succeeded = status = Succeeded
-                                    val ok' = succeeded orelse keep_going
-                                    val _ = note_time nI ok t
+                                    val ok' =
+                                        ok andalso (succeeded orelse keep_going)
+                                    val _ = note_time nI succeeded t
                                     val _ =
                                         tgtcomplete(#dir nI, neededi, thycount,
                                                     succeeded, t)
@@ -556,7 +557,7 @@ fun graphbuild optinfo g =
                                 if not ok2 andalso
                                    oos_retry {node = n, tag = tag, dir = dir}
                                 then
-                                  ((updall (Pending{needed=true}) g, true),
+                                  ((updall (Pending{needed=true}) g, ok),
                                    retrying_result)
                                 else
                                   let
@@ -574,7 +575,7 @@ fun graphbuild optinfo g =
                                     val _ = tgtcomplete(#dir nI, ndi, thyc,
                                                         ok2, t)
                                   in
-                                    ((g', if ok2 then true else keep_going),
+                                    ((g', ok andalso (ok2 orelse keep_going)),
                                      {marker = marker, retrying = false})
                                   end
                               end
