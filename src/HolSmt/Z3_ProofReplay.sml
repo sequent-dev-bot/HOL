@@ -680,6 +680,7 @@ local
        set; this is the enforcement half of translation round-trip identity. *)
     allowed_asserted_hyps : Term.term HOLset.set,
     assertion_projections : Thm.thm Termtab.table option ref,
+    bag_assertion_projections : Thm.thm Termtab.table option ref option,
     datatype_services : {admit : Term.term -> unit,
       prove : Term.term -> Thm.thm},
     (* keeps track of assumptions; (only) these may remain in the
@@ -732,6 +733,7 @@ local
       datatype_services = #datatype_services s,
       allowed_asserted_hyps = #allowed_asserted_hyps s,
       assertion_projections = #assertion_projections s,
+      bag_assertion_projections = #bag_assertion_projections s,
       asserted_hyps = HOLset.add (#asserted_hyps s, t),
       fp_context = #fp_context s,
       definition_hyps = #definition_hyps s,
@@ -776,6 +778,7 @@ local
     in {
       allowed_asserted_hyps = #allowed_asserted_hyps s,
       assertion_projections = #assertion_projections s,
+      bag_assertion_projections = #bag_assertion_projections s,
       asserted_hyps = #asserted_hyps s,
       definition_hyps = HOLset.addList (#definition_hyps s, terms),
       fp_context = #fp_context s,
@@ -811,6 +814,7 @@ local
     in {
       allowed_asserted_hyps = #allowed_asserted_hyps s,
       assertion_projections = #assertion_projections s,
+      bag_assertion_projections = #bag_assertion_projections s,
       asserted_hyps = #asserted_hyps s,
       definition_hyps = #definition_hyps s,
       definition_occurrences_rev = #definition_occurrences_rev s,
@@ -2355,45 +2359,82 @@ local
         (asserted_membership_diagnostic ^
          ": proof asserted a term outside {~goal} U assumptions; term=" ^
          Library.term_to_string t)
-    fun regroup () =
+    fun assertion_sources () =
       let
         val cache = #assertion_projections state
-        val sources =
-          case !cache of
-            SOME sources => sources
-          | NONE =>
-              let
-                fun add (source, sources) =
-                  let
-                    val encoded = Thm.EQ_MP (assertion_encoding_conv source)
-                      (Thm.ASSUME source)
-                    (* Keep the first witness in assertion/projection order. *)
-                    fun index (theorem, sources) =
-                      Termtab.default (Thm.concl theorem, theorem) sources
-                  in List.foldl index sources (Drule.CONJUNCTS encoded) end
-                val sources =
+        fun add (source, sources) =
+          let
+            val encoded = Thm.EQ_MP (assertion_encoding_conv source)
+              (Thm.ASSUME source)
+            fun index (theorem, sources) =
+              Termtab.default (Thm.concl theorem, theorem) sources
+          in List.foldl index sources (Drule.CONJUNCTS encoded) end
+      in
+        case !cache of
+          SOME sources => sources
+        | NONE =>
+            let val sources =
                   List.foldl add Termtab.empty (HOLset.listItems allowed)
-              in cache := SOME sources; sources end
-        val conversion = assertion_encoding_conv t
+            in cache := SOME sources; sources end
+      end
+    fun regroup sources conversion =
+      let
         fun derive target =
           case Termtab.lookup sources target of
-            SOME theorem => theorem
+            SOME theorem => SOME theorem
           | NONE =>
-              if Teq target then boolTheory.TRUTH
+              if Teq target then SOME boolTheory.TRUTH
               else
                 case Lib.total boolSyntax.dest_conj target of
-                  SOME (left, right) => Thm.CONJ (derive left) (derive right)
-                | NONE => reject ()
+                  SOME (left, right) =>
+                    (case (derive left,derive right) of
+                       (SOME l,SOME r) => SOME (Thm.CONJ l r)
+                     | _ => NONE)
+                | NONE => NONE
       in
-        Thm.EQ_MP (Thm.SYM conversion)
+        Option.map (Thm.EQ_MP (Thm.SYM conversion))
           (derive (boolSyntax.rhs (Thm.concl conversion)))
       end
+    fun array_bag_echo sources encoded =
+      case #bag_assertion_projections state of
+        NONE => NONE
+      | SOME cache =>
+          let
+            val conv = SmtBagProve.count_echo_conv
+            fun project (_,thm) table =
+              let val thm = Thm.EQ_MP (conv (Thm.concl thm)) thm
+              in Termtab.default (Thm.concl thm,thm) table end
+            fun match () =
+              let
+                val bag_sources =
+                  case !cache of
+                    SOME bag_sources => bag_sources
+                  | NONE =>
+                      let val table = Termtab.fold project sources Termtab.empty
+                      in cache := SOME table; table end
+                val target = boolSyntax.rhs (Thm.concl encoded)
+              in regroup bag_sources (Thm.TRANS encoded (conv target)) end
+          in
+            SmtResource.within_cpu_time
+              SmtResource.max_hypothesis_entailment_time match ()
+          end
     (* ASSUME is applied only to original translation inputs.  Z3 may merge
        assertions, reassociate them, or project an input conjunction; all
        such nodes retain the original hypotheses through kernel CONJ rules. *)
     val theorem =
       if HOLset.member (allowed, t) then Thm.ASSUME t
-      else regroup ()
+      else
+        let
+          val sources = assertion_sources ()
+          val encoded = assertion_encoding_conv t
+        in
+          case regroup sources encoded of
+            SOME thm => thm
+          | NONE =>
+              (case array_bag_echo sources encoded of
+                 SOME thm => thm
+               | NONE => reject ())
+        end
     val state = List.foldl
       (fn (hypothesis, state) => state_assert state hypothesis)
       state (Thm.hyp theorem)
@@ -11004,11 +11045,12 @@ in
         state (proof_steps proof)
     end
 
-  fun new_replay_state_using datatype_services
+  fun new_replay_state_using datatype_services bag_arrays
       allowed_asserted_hyps definitions proof : state = {
     datatype_services = datatype_services,
     allowed_asserted_hyps = allowed_asserted_hyps,
     assertion_projections = ref NONE,
+    bag_assertion_projections = if bag_arrays then SOME (ref NONE) else NONE,
     asserted_hyps = Term.empty_tmset,
     definition_hyps = Term.empty_tmset,
     definition_occurrences_rev = NONE,
@@ -11028,18 +11070,18 @@ in
     z3_version = proof_version proof
   }
 
-  fun initial_replay_state_using services allowed definitions proof =
+  fun initial_replay_state_using services bag_arrays allowed definitions proof =
     discover_concat_bits proof
-      (new_replay_state_using services allowed definitions proof)
+      (new_replay_state_using services bag_arrays allowed definitions proof)
 
-  fun initial_replay_state allowed definitions proof =
+  fun initial_replay_state bag_arrays allowed definitions proof =
     initial_replay_state_using (SmtDatatypeProve.native_datatype_services ())
-      allowed definitions proof
+      bag_arrays allowed definitions proof
 
 
   (* returns a theorem that concludes ``F``, with its hypotheses (a
      subset of) those asserted in the proof *)
-  fun check_proof_impl definitions (asl, g, proof) : Thm.thm =
+  fun check_proof_impl bag_arrays definitions (asl, g, proof) : Thm.thm =
   SmtSeqProve.with_admission_errors (fn () =>
   let
     val _ = replay_completed_steps () := 0
@@ -11050,7 +11092,8 @@ in
     (* initial state *)
     val expected = boolSyntax.mk_neg g :: asl
     val allowed_asserted_hyps = HOLset.addList (Term.empty_tmset, expected)
-    val state = initial_replay_state allowed_asserted_hyps definitions proof
+    val state = initial_replay_state bag_arrays
+      allowed_asserted_hyps definitions proof
 
     (* ID 0 denotes the proof's root node *)
     val ((state, _), thm) = thm_of_proofterm ((state, proof), ID 0) Lib.I
@@ -11083,9 +11126,17 @@ in
   end)
 
 
-  fun check_proof_with_definitions definitions args : Thm.thm =
+  fun check_proof_with_arrays bag_arrays definitions args : Thm.thm =
     with_def_axiom_cache_boundary
-      (profile "check_proof(total)" (check_proof_impl definitions)) args
+      (profile "check_proof(total)"
+        (check_proof_impl bag_arrays definitions)) args
+
+  fun check_proof_with_definitions definitions args : Thm.thm =
+    check_proof_with_arrays false definitions args
+
+  fun check_proof_for_translation (translation : SmtLib.translation) =
+    check_proof_with_arrays (Option.isSome (#bag_array_sorts translation))
+      (SmtLib.translation_definitions translation)
 
   fun check_proof args : Thm.thm = check_proof_with_definitions [] args
 

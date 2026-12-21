@@ -21833,6 +21833,16 @@ local
            RareArgumentRewrite =>
              validate_rare_inventory_contract name prems conclusion
                (replay_rare_rewrite name args)
+         | RareOptionalConclusionRewrite =>
+             let
+               val theorem = replay_rare_rewrite name args
+             in
+               case conclusion of
+                 NONE => discharge_rare_inventory_contract name prems theorem
+               | SOME _ =>
+                   validate_rare_inventory_contract
+                     name prems conclusion theorem
+             end
          | RareRecursiveArgumentRewrite =>
              validate_recursive_rare_inventory_contract name prems conclusion
                (replay_rare_rewrite name args)

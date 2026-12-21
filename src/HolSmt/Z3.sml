@@ -244,17 +244,15 @@ structure Z3 = struct
     else
       NONE
 
-  fun z3_translation_with_policy policy get_proof version =
-    SmtLib.goal_to_SmtLib_translation_for_solver
+  fun z3_translation_with_policy translate policy get_proof version =
+    translate
       {policy = policy, dialect = SmtLib.Z3LambdaArray,
        apply_operator = SmtLib.ApplyUnderscore, get_proof = get_proof,
        target = SOME {solver = "Z3", version = version}}
 
-  fun z3_translation get_proof version =
-    z3_translation_with_policy (z3_414_logic_policy version) get_proof version
-
   fun goal_to_SmtLib_translation_for_version version =
-    z3_translation false version
+    z3_translation_with_policy SmtLib.goal_to_SmtLib_translation_for_solver
+      (z3_414_logic_policy version) false version
 
   val plain_check_sat_command = "(check-sat)\n"
   val quantified_proof_check_sat_command = "(check-sat-using smt)\n"
@@ -269,14 +267,14 @@ structure Z3 = struct
     else
       plain_check_sat_command
 
-  fun goal_to_SmtLib_with_get_proof_translation_for_version version goal =
+  fun proof_translation_for_version translate version goal =
     let
       val has_quantifiers = ref false
       fun policy (selection as
           {features = SmtLib.LogicFeatures {quantifiers, ...}, ...}) =
         (has_quantifiers := quantifiers; z3_414_logic_policy version selection)
       val (translation, strings) =
-        z3_translation_with_policy policy true version goal
+        z3_translation_with_policy translate policy true version goal
       val selected_check_sat = proof_check_sat_command (!has_quantifiers)
       fun select_check_sat command =
         if command = plain_check_sat_command then selected_check_sat
@@ -285,14 +283,18 @@ structure Z3 = struct
       (translation, List.map select_check_sat strings)
     end
 
+  val goal_to_SmtLib_with_get_proof_translation_for_version =
+    proof_translation_for_version SmtLib.goal_to_SmtLib_translation_for_solver
+
   (* Z3 (Linux/Unix), SMT-LIB file format, no proofs *)
   fun z3_smt_oracle_with simp_tac =
     mk_Z3_fun "Z3_SMT_Oracle"
       (fn goal =>
         let
           val (goal, _) = SolverSpec.simplify simp_tac goal
-          val (_, strings) =
-            goal_to_SmtLib_translation_for_version (configured_version ()) goal
+          val version = configured_version ()
+          val (_, strings) = z3_translation_with_policy SmtLib.solver_query
+            (z3_414_logic_policy version) false version goal
         in
           ((), strings)
         end)
@@ -373,9 +375,11 @@ structure Z3 = struct
             (SmtLib.Z3_CHECKED_SIMP_TAC SmtSeqProve.ground_last_indexof_conv)
             goal
           val (translation, strings) =
-            goal_to_SmtLib_with_get_proof_translation_for_version
+            proof_translation_for_version SmtLib.solver_query
               (configured_version ()) goal
           val goal = SmtLib.sent_goal translation goal
+          val goal = (List.map Thm.concl (#range_facts translation) @
+                      Lib.fst goal, Lib.snd goal)
         in
           (((goal, validation), translation), strings)
         end)
@@ -422,14 +426,15 @@ structure Z3 = struct
                         Feedback.HOL_MESG "HolSmtLib: checking Z3 proof"
                       else ()
                     val thm = quiet (fn () =>
-                      (Z3_ProofReplay.check_proof_with_definitions
-                          (SmtLib.translation_definitions translation))
+                      (Z3_ProofReplay.check_proof_for_translation translation)
                         (As, g, proof))
                       handle Feedback.HOL_ERR holerr =>
                         raise_with_context "Z3_SMT_Prover" "proof replay"
                           (current_proof_cmd_stem ()) holerr
                     val thm = quiet (fn () =>
-                      let val theorem = validation [Thm.CCONTR g thm]
+                      let val replayed =
+                            SmtLib.discharge_range_facts translation thm
+                          val theorem = validation [Thm.CCONTR g replayed]
                           val _ = Library.check_oracle_tags
                             "HolSmtLib" "Z3_SMT_Prover" theorem
                       in theorem end)

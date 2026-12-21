@@ -269,6 +269,7 @@ struct
 
   datatype rare_replay_kind =
       RareArgumentRewrite
+    | RareOptionalConclusionRewrite
     | RareRecursiveArgumentRewrite
     | RareStringRecipe of rare_string_recipe
     | RareSourceRecipe of rare_source_recipe
@@ -335,7 +336,7 @@ struct
     string_entry RarePrefix PrefixElim,
     string_entry RarePrefix PrefixEq,
     string_entry RarePrefix PrefixOne,
-    rare_entry RareArray RareArgumentRewrite "array-read-over-write",
+    rare_entry RareArray RareOptionalConclusionRewrite "array-read-over-write",
     rare_entry RareArray RareArgumentRewrite "array-read-over-write2",
     rare_entry RareArray RareArgumentRewrite "array-store-overwrite",
     rare_entry RareArray RareArgumentRewrite "array-store-self",

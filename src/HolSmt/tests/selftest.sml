@@ -5729,6 +5729,101 @@ val _ = block (fn () =>
   end)
 
 val _ = block (fn () =>
+  let
+    val count = ``(0:int) < 1 +
+      &(BAG_INSERT (x:int) (collection_function:int -> num) (j:int))``
+    val inserted = ``(0:int) <
+      &(BAG_INSERT (x:int) (collection_function:int -> num) x)``
+    val marked = ``BAG_IN (x:int) (collection_function:int -> num)``
+    val marked_count =
+      ``(0:int) < 1 + &((collection_function:int -> num) (j:int))``
+    val member =
+      ``BAG_IN (x:int) (BAG_INSERT x (collection_function:int -> num))``
+  in
+    List.app (fn solver => List.app
+      (fn goal => run_test (fn () => proves solver goal))
+      [([],count), ([],inserted), ([],member), ([marked],marked_count)])
+      [z3,cvc]
+  end)
+
+val _ = block (fn () =>
+  let
+    open SmtLib
+    val scalar = ``!j:int. (0:int) < 1 +
+      &(BAG_INSERT (x:int) (collection_function:int -> num) j)``
+    val let_count = ``let b = (collection_function:int -> num) in
+      (0:int) < 1 + &(BAG_INSERT (x:int) b (j:int))``
+    val wide = ``!(b:int -> num) j. (0:int) < 1 + &(BAG_INSERT (x:int) b j)``
+    val opaque = ``(0:int) < 1 + &(smt_range_int k) + &(smt_range_int j)``
+    val captured = ``!i:int. (f:int -> int) i = &(smt_range_int i)``
+    val existing = ``(0:int) <= &(smt_range_int (j:int))``
+    val universal = Thm.concl integerTheory.INT_POS
+    val retained = ``(0:int) <= &(smt_range_int (k:int))``
+    val mixed =
+      [``BAG_IN (x:int) (collection_function:int -> num)``,
+       ``(xs:int list) = ys``,
+       ``str_inj (if (0:int) < &(smt_range_int x) then a else b) = (u:smtstr)``,
+       ``smtfp_is_nan
+          (smtfp_intro
+             (if (0:int) < &(smt_range_int x) then a else b) : (4,3) smtfp)``]
+    fun check
+          (backend as (name,configured,_), solver, dialect, apply_operator) =
+      if not configured then () else
+      let
+        val query = solver_query
+          {policy=K NONE,dialect=dialect,apply_operator=apply_operator,
+           get_proof=false,target=SOME {solver=solver,version=NONE}}
+        fun bounds (goal, expected, fragment) =
+          let val (translation,wires) = query goal
+          in
+            if ListPair.allEq (fn (thm,term) => Thm.concl thm ~~ term)
+                 (#range_facts translation,expected) andalso
+               String.isSubstring fragment (String.concat wires) then ()
+            else die (name ^ " emitted different range facts for " ^
+              Hol_pp.term_to_string (#2 goal))
+          end
+        val local_bound =
+          ``(0:int) <= &((collection_function:int -> num) (x:int))``
+        val () = bounds (([],scalar),
+          [``!j:int. (0:int) <=
+             &(BAG_INSERT (x:int) (collection_function:int -> num) j)``,
+           local_bound], "(assert (forall")
+        val () = bounds (([],let_count),
+          [``(0:int) <=
+             &(BAG_INSERT (x:int) (collection_function:int -> num) (j:int))``,
+           local_bound], "(assert (let")
+        val () = bounds (([],wide), [], "(Array Int Int)")
+        val () = bounds (([captured],opaque), [universal], "(assert (forall")
+        val () = bounds (([universal],opaque), [], "(assert (forall")
+        val () = bounds (([existing],opaque), [retained], "(assert (<= 0")
+        val () =
+          if solver = "cvc5" then
+            let
+              val bad = ``(0:int) <= &(smt_range_int x) /\
+                BAG_IN (BAG_INSERT (z:int) (collection_function:int -> num))
+                  (b:(int -> num) -> num)``
+              val (dropped,_) =
+                Thread_Data.setmp drop_untranslatable_assumptions
+                  (SOME true) query ([bad],opaque)
+              val native =
+                ``(0:int) < 1 + &(BAG_INSERT (x:int) (b:int -> num) (j:int))``
+            in
+              if #dropped dropped = [0] andalso
+                 length (#range_facts dropped) = 2 then
+                bounds (([``FINITE_BAG (b:int -> num)``],native),
+                  [], "(bag.count")
+              else die "Dropped premise contributed a range fact"
+            end
+          else ()
+      in
+        List.app (fn premise => proves backend ([premise],opaque)) mixed
+      end
+  in
+    List.app check
+      [(z3,"Z3",Z3LambdaArray,ApplyUnderscore), (cvc,"cvc5",Standard27,ApplyAt)]
+  end)
+
+val _ = block (fn () =>
   if not (CVC.is_configured ()) then () else
   let
     val raw = CVC.goal_to_SmtLib_translation

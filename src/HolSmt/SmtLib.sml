@@ -60,12 +60,14 @@ datatype emitted_definition = EmittedDefinition of {
   unfolding : Thm.thm
 }
 
+structure Ranges = SmtLib_RangeFacts
+
 type generated_array_definition = {
   name : string,
   arity : int,
   binders : string list,
   sorts : string list * string,
-  body : SmtLib_OutputFragments.doc
+  body : SmtLib_RangeFacts.doc
 }
 
 type translation = {
@@ -76,12 +78,20 @@ type translation = {
   bag_array_sorts :
     (Term.term * int -> (string list * string) option) option,
   generated_array_definitions : generated_array_definition list,
+  range_facts : Thm.thm list,
   (* Built lazily.  Diagnostics and checked replay force this through
      [translation_records] and [translation_definitions], respectively. *)
   records : unit -> translation_record list,
   (* Original indices left out by [drop_untranslatable_assumptions]. *)
   dropped : int list
 }
+
+fun discharge_range_facts ({range_facts,...} : translation) replayed =
+  let
+    fun discharge (fact,thm) =
+      if HOLset.member (Thm.hypset thm, Thm.concl fact)
+      then Drule.PROVE_HYP fact thm else thm
+  in List.foldl discharge replayed range_facts end
 
 type logic_selection_policy = {
   features : logic_features,
@@ -1322,27 +1332,22 @@ local
     join = String.concatWith
   }
 
-  val fragment_output_operations
-      : SmtLib_OutputFragments.doc output_operations =
-    {text = SmtLib_OutputFragments.text,
-     concat = SmtLib_OutputFragments.concat,
-     join = SmtLib_OutputFragments.join}
+  val fragment_output_operations : Ranges.doc output_operations =
+    {text = Ranges.text, concat = Ranges.concat, join = Ranges.join}
 
-  fun render_output document =
-    let
-      val reversed = ref []
-      val _ = SmtLib_OutputFragments.render
-        (fn fragment => reversed := fragment :: !reversed) document
-    in String.concat (List.rev (!reversed)) end
+  val render_output = Ranges.render
 
-  fun generated_forall_with (output : 'doc output_operations)
+  fun forall_with (output : 'doc output_operations)
       declarations body =
+    (#concat output)
+      [(#text output)
+         ("(forall (" ^ String.concatWith " " declarations ^ ") "),
+       body, (#text output) ")"]
+
+  fun generated_forall_with output declarations body =
     (current_generated_forall_emissions () :=
        !(current_generated_forall_emissions ()) + 1;
-     (#concat output)
-       [(#text output)
-          ("(forall (" ^ String.concatWith " " declarations ^ ") "),
-        body, (#text output) ")"])
+     forall_with output declarations body)
 
   (* Snapshot a translation-context cell now; the returned thunk puts it
      back.  Each cell then costs one list entry rather than a declaration,
@@ -4502,6 +4507,12 @@ local
       | NONE => dict) initial types
 
   local
+    fun parser_type_dictionary logic_types types =
+      Library.union_dict logic_types
+        (Redblackmap.foldl (fn (ty,s,dict) =>
+          Redblackmap.insert (dict,s,[SmtLib_Theories.K_zero_zero ty]))
+          (Redblackmap.mkDict String.compare) types)
+
     datatype count_view =
         UnchangedSort of Type.hol_type
       | BagCountSort of Type.hol_type
@@ -4589,6 +4600,25 @@ local
                 | NONE => UnchangedSort ty
         in transport_counts true (spine_view (Term.type_of tm) (domains @ [range])) tm end
   in
+  fun range_binder_matches target types =
+    let
+      val dictionaries = Susp.delay (fn () =>
+        let val (logic_types,_) =
+          case target of
+            SOME {solver,version=_} =>
+              SmtLib_Logics.parsedicts_of_solver_logic solver "ALL"
+          | NONE => SmtLib_Logics.parsedicts_of_any_solver_logic "ALL"
+        in parser_type_dictionary logic_types types end)
+    in
+      fn (var,sort) =>
+        let val (text,_,loc) = declaration_sorts ([],sort)
+        in
+          Term.type_of var =
+            SmtLib_Parser.parse_located_sort (Susp.force dictionaries) text loc
+        end
+        handle Feedback.HOL_ERR _ => false
+    end
+
   fun parser_dicts_for_translation_aux solver
       ({logic, regime, tydict, tmdict, bag_array_sorts,
         generated_array_definitions, ...} : translation) =
@@ -4605,11 +4635,8 @@ local
              | NONE => SmtLib_Logics.parsedicts_of_any_solver_logic "ALL")
           else
             raise e
-      val ty_dict = Redblackmap.foldl (fn (ty, s, dict) =>
-        Redblackmap.insert (dict, s, [SmtLib_Theories.K_zero_zero ty]))
-        (Redblackmap.mkDict String.compare) tydict
       val (logic_tydict, logic_tmdict) = parsedicts_for_logic logic
-      val parser_tydict = Library.union_dict logic_tydict ty_dict
+      val parser_tydict = parser_type_dictionary logic_tydict tydict
       fun add_term s n source dict =
         let
           val accepted_arity =
@@ -4636,7 +4663,7 @@ local
         let
           val source =
             case (solver, bag_array_sorts) of
-              (SOME "cvc5", SOME sorts) =>
+              (SOME _, SOME sorts) =>
                 (case sorts (tm, n) of
                    SOME signature_sorts =>
                      dictionary_view parser_tydict signature_sorts tm
@@ -5007,7 +5034,7 @@ local
 
 
   type ('bounds, 'terms, 'key) term_store_operations =
-    (Term.term, 'bounds, 'terms, 'key, SmtLib_OutputFragments.doc)
+    (Term.term, 'bounds, 'terms, 'key, Ranges.doc)
       carrier_term_store_operations
   val legacy_term_store_operations :
       ((Term.term, string * string) Redblackmap.dict,
@@ -5221,11 +5248,19 @@ local
       (seal : 'terms * 'doc -> 'doc)
       (operations : 'term term_translation_operations)
       (store : ('term, 'bounds, 'terms, 'key, 'doc) carrier_term_store_operations)
+      (annotate : (('term, 'doc) Ranges.annotation -> 'doc -> 'doc) option)
       normalize_image translate translate_body regime apply_operator
       (acc as (tydict, tmdict), (bounds, tm)) =
   let
     val {text = output_text, concat = output_concat,
          join = output_join} = output
+    fun scoped frame doc =
+      case annotate of
+        SOME mark => mark (Ranges.Scope frame) doc
+      | NONE => doc
+    fun bind vars names sorts =
+      Ranges.Binders (ListPair.mapEq (fn (v,(name,sort)) => (v,name,sort))
+        (vars, ListPair.zipEq (names, sorts)))
     exception DispatchFailure of exn
     fun expected thunk =
       thunk () handle primary =>
@@ -5809,7 +5844,8 @@ local
           typed sort (output_concat
             [output_text ("(" ^ head ^ " (" ^
                String.concatWith " " binders ^ ") "),
-             document bodyname, output_text ")"])))
+             scoped (bind vars smtvars vartys) (document bodyname),
+             output_text ")"])))
       end
     fun fallback_dependencies expression =
       let
@@ -5903,7 +5939,10 @@ local
                          (seal (tmdict, output_concat
                            [output_text "(= (select ", document application,
                             output_text (" " ^ binder ^ ") "),
-                            document rhs, output_text ")"])),
+                            scoped (Ranges.Binders (List.map
+                              (fn (var,(name,sort)) => (var,name,sort))
+                              dependencies))
+                              (document rhs), output_text ")"])),
                        output_text ")\n"]]
                   end
           in
@@ -6406,11 +6445,21 @@ local
     val native_bag_count_application =
       fn head => fn args => expected (fn () =>
         (#bag_count_application recognizers) head args)
-    fun bag_count_expression bag element =
+    fun signed_bag_read (source_bag,source_element) bag element =
+      let
+        val value = sexpr "select" [bag,element]
+      in
+        case annotate of
+          SOME mark => typed (sort_of value)
+            (mark (Ranges.Count (carrier_mk_comb (source_bag,source_element)))
+              (document value))
+        | NONE => value
+      end
+    fun bag_count_expression sources bag element =
       let
         val count = case !(current_bag_backend ()) of
             CVC5NativeBag => sexpr "bag.count" [element,bag]
-          | _ => sexpr "select" [bag,element]
+          | _ => signed_bag_read sources bag element
         val _ = require "incompatible bag count sort" int_sort (sort_of count)
       in count end
     fun emit_bag_count (bag,element) =
@@ -6422,7 +6471,7 @@ local
           translate (acc, (bounds, element))
       in
         (acc, (bag_decls @ element_decls,
-          bag_count_expression bag_name element_name))
+          bag_count_expression (bag,element) bag_name element_name))
       end
     fun native_bag_builtin (rator, rands) =
       if carrier_same_const rator intSyntax.int_injection orelse
@@ -6495,21 +6544,22 @@ local
           | _ => raise ERR "native_bag_builtin" "wrong binary bag arity"
       in
         if carrier_same_const rator bag_in_tm then
-          (case names of [element, bag] =>
+          (case (rands,names) of ([source_element,source_bag],[element,bag]) =>
              (acc, (decls,
                case !(current_bag_backend ()) of
                  CVC5NativeBag => sexpr "bag.member" [element, bag]
-               | _ => sexpr "<" [atom "Int" "0", sexpr "select" [bag,
-                 element]]))
+               | _ => sexpr "<" [atom "Int" "0",
+                   signed_bag_read (source_bag,source_element) bag element]))
            | _ => raise ERR "native_bag_builtin" "wrong membership arity")
         else if carrier_same_const rator bagSyntax.BAG_INSERT_tm then
-          (case names of [element, bag] =>
+          (case (rands,names) of ([source_element,source_bag],[element,bag]) =>
              (acc, (decls,
                case !(current_bag_backend ()) of
                  CVC5NativeBag => sexpr "bag.union_disjoint"
                    [sexpr "bag" [element, atom "Int" "1"], bag]
                | _ => sexpr "store" [bag, element,
-                   sexpr "+" [sexpr "select" [bag, element], atom "Int" "1"]]))
+                   sexpr "+" [signed_bag_read (source_bag,source_element)
+                     bag element, atom "Int" "1"]]))
            | _ => raise ERR "native_bag_builtin" "wrong insert arity")
         else if carrier_same_const rator bagSyntax.BAG_UNION_tm then
           binary "bag.union_disjoint"
@@ -6687,7 +6737,8 @@ local
                  (sort_of binder);
                typed (sort_of body_name) (output_concat
                  [output_text ("(let ((" ^ smtvar ^ " "), document binder,
-                  output_text ")) ", document body_name, output_text ")"]))
+                  output_text ")) ", scoped (Ranges.Local [v])
+                    (document body_name), output_text ")"]))
             val (acc, (decls, name)) = fallback_array_definition prefix
               range element_type acc tm (SOME definition)
           in
@@ -6960,13 +7011,20 @@ local
       val smtbinds = List.map (fn ((_, b), v) =>
         output_concat [output_text ("(" ^ v ^ " "), document b,
                        output_text ")"]) decls_bodies_smtvars
+      val scope =
+        if List.all carrier_is_var vars then
+          Ranges.Let (ListPair.mapEq
+            (fn ((var,rhs),((_,value),name)) => (var,name,rhs,document value))
+            (bindings,decls_bodies_smtvars))
+        else Ranges.Local (List.concat (List.map carrier_free_vars vars))
       val bindings = output_join " " smtbinds
       val (acc, (bodydecls, body)) =
         translate_body (acc, (bounds, body))
     in
       (acc, (decls @ bodydecls,
         typed (sort_of body) (output_concat
-          [output_text "(let (", bindings, output_text ") ", document body,
+          [output_text "(let (", bindings, output_text ") ",
+           scoped scope (document body),
            output_text ")"])))
     end
     handle DispatchFailure _ =>
@@ -7064,8 +7122,7 @@ local
       fun cast_bag_count () =
         case rands of
           [count] =>
-            if !(current_bag_backend ()) <> Z3ArrayBag andalso
-              (carrier_same_const rator intSyntax.int_injection orelse
+            if (carrier_same_const rator intSyntax.int_injection orelse
                carrier_same_const rator int_of_num_tm) then
               (case optional carrier_dest_comb count of
                  SOME (bag, element) =>
@@ -7128,7 +7185,8 @@ local
                 typed (arrow_sort [checked_sort tyname] (sort_of body))
                   (output_concat
                     [output_text ("(lambda ((" ^ smtvar ^ " " ^ tyname ^ ")) "),
-                     document body, output_text ")"])))
+                     scoped (bind [v] [smtvar] [tyname]) (document body),
+                     output_text ")"])))
             end
         | _ =>
             let
@@ -7259,7 +7317,7 @@ local
             sexpr "set.member" [argumentname, functionname]
           else if effective_bag function andalso
                   !(current_bag_backend ()) <> Z3ArrayBag then
-            bag_count_expression functionname argumentname
+            bag_count_expression (function,argument) functionname argumentname
           else explicit_apply functionname argumentname))
       end
     handle DispatchFailure _ =>
@@ -7432,12 +7490,23 @@ local
                 translate (a, (bounds, t)))
               (acc, rands)
             val (declss, names) = Lib.split declnames
-          in
-            (acc, (decls @ List.concat declss,
+            val value =
               if Option.isSome signature_limits then
                 List.foldl (fn (argument, function) =>
                   explicit_apply function argument) (symbol name) names
-              else ranked (symbol name) (#1 name) names))
+              else ranked (symbol name) (#1 name) names
+            val value =
+              case (annotate, rands, name) of
+                (SOME mark, [operand], (symbol,([domain],"Int"))) =>
+                  if carrier_same_const rator intSyntax.int_injection then
+                    typed (sort_of value) (mark
+                      (Ranges.Coercion
+                        {operand=operand, symbol=symbol, domain=domain})
+                      (document value))
+                  else value
+              | _ => value
+          in
+            (acc, (decls @ List.concat declss, value))
           end
       end
     end
@@ -7449,24 +7518,30 @@ local
      bound variable IDs and names. Ordinary children, including LET RHS,
      remain in the incoming lexical region. The legacy continuation is
      identical at both kinds of recursive call. *)
-  fun translate_term_step_with_scoped_output output seal operations store
+  fun translate_term_step_with_scoped_output
+      output seal operations store annotate
       normalize_image translate regime apply_operator input =
     translate_term_step_with_lexical_output output seal operations store
+      annotate
       normalize_image translate translate regime apply_operator input
 
   (* Generated definitions are global commands. A graph instance closes
      their expression references INSIDE their own quantified dependencies;
      unrelated definitions or enclosing lexical names must not escape.
      The string instance has no local reference graph to close. *)
-  fun translate_term_step_with_output output operations store normalize_image
+  fun translate_term_step_with_output output operations store annotate
+      normalize_image
       translate regime apply_operator input =
     translate_term_step_with_scoped_output output
-      (fn (_,document) => document) operations store normalize_image translate
+      (fn (_,document) => document) operations store annotate normalize_image
+      translate
       regime apply_operator input
 
-  fun translate_term_step normalize_image translate regime apply_operator input =
+  fun translate_term_step
+      annotate normalize_image translate regime apply_operator input =
     translate_term_step_with_output fragment_output_operations
-      term_translation_operations legacy_term_store_operations normalize_image
+      term_translation_operations legacy_term_store_operations annotate
+      normalize_image
       translate regime apply_operator input
 
   (* Translation failures of the current goal, keyed by subterm and lexical
@@ -7508,7 +7583,7 @@ local
      application again, and expanding it again would repeat the body with
      fresh variables forever.  Report the failing operand instead, or else
      the repetition. *)
-  fun translate_term known_finite normalize_image regime apply_operator
+  fun translate_term annotate known_finite normalize_image regime apply_operator
       (input as (acc, (bounds, tm))) =
   if known_finite tm then
     (acc, ([], ((#text fragment_output_operations) "true", Sort ("Bool",[]))))
@@ -7533,7 +7608,7 @@ local
       let val enclosing = !(current_eta_expansions ()) in
         if List.exists (fn t => Term.identical t tm) enclosing then
           (List.app (fn operand =>
-             ignore (translate_term known_finite normalize_image
+             ignore (translate_term annotate known_finite normalize_image
                regime apply_operator (acc, (bounds, operand))))
              (Lib.snd (boolSyntax.strip_comb tm));
            raise ERR "translate_term"
@@ -7541,14 +7616,16 @@ local
         else
           (current_eta_expansions () := tm :: enclosing;
            Portable.finally (fn () => current_eta_expansions () := enclosing)
-             (fn () => translate_term known_finite normalize_image
+             (fn () => translate_term annotate known_finite normalize_image
                regime apply_operator child) ())
       end
     fun translate (child as (_, (_, child_tm))) =
       if is_eta_expansion_of tm child_tm then expand child
-      else translate_term known_finite normalize_image regime apply_operator child
+      else translate_term annotate known_finite normalize_image
+        regime apply_operator child
   in
-    translate_term_step normalize_image translate regime apply_operator input
+    translate_term_step annotate normalize_image translate
+      regime apply_operator input
     handle e as Feedback.HOL_ERR _ => remember e
          | e as NestedTranslation _ => remember e
   end
@@ -7829,7 +7906,7 @@ local
 
   fun goal_to_SmtLib_aux_inner (request as AutomaticRegime dialect)
       apply_operator
-      (policy : logic_selection_policy) target emit_sequences
+      (policy : logic_selection_policy) target emit_sequences emit_ranges
       inventory scoped refused (goal as (original_ts, t))
       : translation * string list =
   let
@@ -8044,18 +8121,21 @@ local
     val bounds = Redblackmap.mkDict Term.compare
     val _ = current_translation_failures () := no_translation_failures
     val _ = current_eta_expansions () := []
+    val annotate = if emit_ranges then SOME Ranges.annotate else NONE
     fun translate (acc, tm) =
       let
         val (acc, (declarations, expression)) =
-          translate_term known_finite normalize_image regime apply_operator
-            (acc, (bounds, tm))
+          translate_term annotate known_finite normalize_image
+            regime apply_operator (acc, (bounds, tm))
       in
         (* Keep each declaration and assertion in its original query chunk. *)
         let val (doc,sort) = expression
             val _ = if cvc5 andalso sort <> Sort ("Bool",[]) then
               raise ERR "translate_term" "non-Boolean assertion"
               else ()
-        in (acc, (List.map render_output declarations, render_output doc)) end
+        in (acc, ((List.map render_output declarations, render_output doc),
+          Ranges.observations doc,
+          List.concat (List.map Ranges.observations declarations))) end
       end
       handle NestedTranslation e => raise e
     (* Dropping, an assumption that fails to translate leaves the
@@ -8080,7 +8160,7 @@ local
              | NestedTranslation _ =>
                  (restore_cells restorers; (acc, kept, index :: dropped))
       end
-    val (acc, ts, smtlibs, dropped) =
+    val (acc, ts, committed, dropped) =
       if dropping then
         let
           val (acc, kept, dropped) =
@@ -8095,10 +8175,23 @@ local
         let val (acc, smtlibs) = Lib.foldl_map translate ((tydict, tmdict), ts)
         in (acc, ts, smtlibs, []) end
     val denied = boolSyntax.mk_neg t
-    val (acc, negated) = translate (acc, denied)
-    val terms = ts @ [denied]
-    val smtlibs = smtlibs @ [negated]
+    val (acc, (negated, conclusion_uses, conclusion_decls)) =
+      translate (acc, denied)
     val (tydict, typed_terms) = acc
+    val emitted_ranges =
+      if emit_ranges then
+        Ranges.assertions
+          {matches_sort=range_binder_matches target tydict,
+           forall=forall_with string_output_operations}
+          {kept=ListPair.mapEq (fn (source,((_,wire),uses,_)) =>
+             (source,wire,uses)) (ts,committed),
+           other=List.concat (List.map #3 committed) @
+             conclusion_decls @ conclusion_uses}
+      else []
+    val (range_facts, range_wires) = ListPair.unzip emitted_ranges
+    val terms = ts @ (denied :: List.map Thm.concl range_facts)
+    val smtlibs = List.map #1 committed @
+      (negated :: List.map (fn wire => ([],wire)) range_wires)
     val tmdict = Redblackmap.map (fn (_, (name,_)) => name) typed_terms
     val features =
       infer_features_with_state known_finite
@@ -8144,11 +8237,12 @@ local
     val translation = {logic = selected_logic, regime = regime,
       tydict = tydict, tmdict = tmdict,
       bag_array_sorts =
-        if record_bag_backend = CVC5ArrayBag andalso
+        if record_bag_backend <> CVC5NativeBag andalso
            not (Redblackset.isEmpty (!(current_bag_terms ()))) then
           SOME recorded_sorts
         else NONE,
       generated_array_definitions = List.rev (!(generated_array_definitions ())),
+      range_facts = range_facts,
       records = records, dropped = dropped}
   in
     (translation,outbound_query_script string_output_operations
@@ -9826,7 +9920,7 @@ in
 
   local
 
-    fun translate_with_preflight preflight
+    fun translate_with_preflight preflight emit_ranges
         ({request = request as AutomaticRegime dialect,
           apply_operator, policy, get_proof, target} : smtlib_emit_options)
         input =
@@ -9861,7 +9955,8 @@ in
         Lib.apsnd (fn xs => xs @ tail)
           (with_saved_translation_context (fn () =>
              goal_to_SmtLib_aux_inner request apply_operator policy target
-               (Susp.force sequence_emission) inventory scoped refused goal))
+               (Susp.force sequence_emission) emit_ranges inventory scoped
+               refused goal))
       end
 
     (* Generic callers emit for the automatic Standard27 regime, with the `_`
@@ -9909,7 +10004,7 @@ in
   in
 
     fun goal_to_SmtLib_translation_gen opts goal =
-      translate_with_preflight (fn _ => fn _ => NONE) opts goal
+      translate_with_preflight (fn _ => fn _ => NONE) false opts goal
 
     fun goal_to_SmtLib_gen opts goal =
       Lib.apfst translation_dicts (goal_to_SmtLib_translation_gen opts goal)
@@ -9917,7 +10012,7 @@ in
     (* A solver boundary that pins every emission dimension.  It takes a
        dialect rather than a full regime request: overriding the regime and
        asking for a proof are not combinations any boundary needs. *)
-    fun goal_to_SmtLib_translation_for_solver
+    fun translate_for_solver emit_ranges
         {policy, dialect, apply_operator, get_proof, target} goal =
       let
         fun preflight inventory sequence_emission =
@@ -9940,12 +10035,18 @@ in
                 SOME subterms
               end
       in
-        translate_with_preflight preflight
+        translate_with_preflight preflight emit_ranges
           (emit_options [with_request (AutomaticRegime dialect),
                          with_apply_operator apply_operator,
                          with_policy policy, with_get_proof get_proof,
                          with_target target]) goal
       end
+
+    fun goal_to_SmtLib_translation_for_solver options goal =
+      translate_for_solver false options goal
+
+    fun solver_query options goal =
+      translate_for_solver (!include_theorems) options goal
 
     fun goal_to_SmtLib logic =
       goal_to_SmtLib_gen

@@ -203,17 +203,18 @@ structure CVC = struct
           "; cvc5 lambda/HO_QF compatibility widening"}
     else NONE
 
-  fun cvc_translation get_proof goal =
-    SmtLib.goal_to_SmtLib_translation_for_solver
+  fun cvc_translation translate get_proof goal =
+    translate
       {policy = cvc_logic_policy, dialect = SmtLib.Standard27,
        apply_operator = SmtLib.ApplyAt, get_proof = get_proof,
        target = SOME {solver = "cvc5", version = SOME (version_string ())}}
       goal
 
-  fun goal_to_SmtLib_translation goal = cvc_translation false goal
+  val goal_to_SmtLib_translation =
+    cvc_translation SmtLib.goal_to_SmtLib_translation_for_solver false
 
-  fun goal_to_SmtLib_with_get_proof_translation goal =
-    cvc_translation true goal
+  val goal_to_SmtLib_with_get_proof_translation =
+    cvc_translation SmtLib.goal_to_SmtLib_translation_for_solver true
 
   (* cvc5, SMT-LIB file format, no proofs *)
   fun cvc_smt_oracle_with simp_tac =
@@ -221,7 +222,7 @@ structure CVC = struct
       (fn goal =>
         let
           val (goal, _) = SolverSpec.simplify simp_tac goal
-          val (_, strings) = goal_to_SmtLib_translation goal
+          val (_, strings) = cvc_translation SmtLib.solver_query false goal
         in
           (arrays_exp strings, strings)
         end)
@@ -248,8 +249,10 @@ structure CVC = struct
         (Lib.fst original_goal)
       val (goal, validation) = SolverSpec.simplify (SmtLib.CVC_SIMP_TAC true) goal
       val (translation, strings) =
-        goal_to_SmtLib_with_get_proof_translation goal
+        cvc_translation SmtLib.solver_query true goal
       val goal = SmtLib.sent_goal translation goal
+      val goal = (List.map Thm.concl (#range_facts translation) @
+                  Lib.fst goal, Lib.snd goal)
     in
       (((goal, validation, finite_hyps),
         (translation, arrays_exp strings)), strings)
@@ -325,7 +328,8 @@ structure CVC = struct
               raise_with_context proof_name "proof replay"
                 (command_stem data) holerr
           val thm = quiet (fn () =>
-            let val theorem = validation [Thm.CCONTR g thm]
+            let val replayed = SmtLib.discharge_range_facts translation thm
+                val theorem = validation [Thm.CCONTR g replayed]
                 val _ = Library.check_oracle_tags "HolSmtLib" proof_name theorem
             in theorem end)
         in SolverSpec.UNSAT (SOME thm) end
