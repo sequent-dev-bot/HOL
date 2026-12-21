@@ -145,6 +145,9 @@ fun check_operator_availability_unless ignore occurs {solver, version} =
     List.app check (!operator_availabilities)
   end
 
+fun goal_entangles_num_and_word (asms, concl) =
+  List.exists Library.term_entangles_num_and_word (concl :: asms)
+
 local
 
   (* For successful proof reconstruction, it is important that the
@@ -7517,16 +7520,25 @@ local
                   let
                     fun annotated observation =
                       typed (sort_of value) (mark observation (document value))
-                    fun coercion operand domain =
+                    fun coercion operand domain apply =
                       annotated (Ranges.Coercion
-                        {operand=operand,symbol= #1 name,domain=domain})
+                        {operand=operand,symbol= #1 name,domain=domain,apply=apply})
+                    fun apply_value domain binder =
+                      document (explicit_apply value
+                        (atom (emitted_sort_text domain) binder))
+                    fun apply_symbol domain binder =
+                      document (ranked (symbol name) (#1 name) [atom domain binder])
                   in
                     if carrier_same_const rator intSyntax.int_injection then
                       (case (rands, #2 name, sort_of value) of
                          ([operand],([domain],"Int"),_) =>
-                           coercion (SOME operand) domain
+                           coercion (SOME operand) domain (apply_symbol domain)
                        | ([],_,Sort ("->",[domain,Sort ("Int",[])])) =>
+                           coercion NONE (emitted_sort_text domain) (apply_value domain)
+                       | ([],_,Sort ("Array",[domain,Sort ("Int",[])])) =>
                            coercion NONE (emitted_sort_text domain)
+                             (fn binder => document
+                               (sexpr "select" [value,atom (emitted_sort_text domain) binder]))
                        | _ => value)
                     else if rands_count > 0 andalso carrier_is_const rator andalso
                             rands_count = carrier_declared_const_arity rator then
@@ -8004,9 +8016,6 @@ local
       | SOME {Thy = "bag", Name = "BAG_CARD", ...} => true
       | SOME {Thy = "list", Name = "LENGTH", ...} => true
       | _ => false
-
-  fun goal_entangles_num_and_word (asms, concl) =
-    List.exists Library.term_entangles_num_and_word (concl :: asms)
 
   val indexed_or_coercion_heads =
     [Term.prim_mk_const {Thy="realax", Name="real_of_num"},

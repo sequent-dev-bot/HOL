@@ -128,11 +128,9 @@ struct
                 Conv.THENC (conditional_image, BINOP_CONV lower_casts) cast
               else case image_rule tm of
                 SOME rule =>
-                  let val lift = lift_conditional_operand tm
-                      val first = case lift of
-                         SOME conv => RAND_CONV conv
-                       | NONE => rule
-                  in Conv.THENC (first, lower_casts) cast end
+                  (case lift_conditional_operand tm of
+                     SOME conv => Conv.THENC (RAND_CONV conv, lower_casts) cast
+                   | NONE => Conv.THENC (rule, descend lower_casts) cast)
               | NONE =>
                   if intSyntax.is_Num tm then num_image cast
                   else Thm.REFL cast

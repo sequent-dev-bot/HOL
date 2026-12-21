@@ -3372,7 +3372,7 @@ in
         ``(j:int) < &(smt_range_num (smt_range_int k + smt_range_int l))``
       fun check_lambda premises expected =
         let
-          val asms = z3_assertions z3_simp (lambda :: premises, outer)
+          val asms = z3_assertions Tactical.ALL_TAC (lambda :: premises, outer)
           fun is_positive tm = Lib.can
             (Term.match_term (#2 (boolSyntax.strip_forall universal)))
             (#2 (boolSyntax.strip_forall tm))

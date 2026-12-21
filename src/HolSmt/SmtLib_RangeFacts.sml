@@ -9,7 +9,8 @@ struct
 
   datatype ('term, 'doc) annotation =
       Count of 'term
-    | Coercion of {operand : 'term option, symbol : string, domain : string}
+    | Coercion of {operand : 'term option, symbol : string, domain : string,
+                   apply : string -> 'doc}
     | OpaqueArguments of 'term * ('term * 'doc) list
     | LengthView of 'term
     | Scope of ('term, 'doc) frame
@@ -21,7 +22,8 @@ struct
                    casts : unit -> (Term.term * Term.term list) list}
   datatype observation =
       SignedCount of Term.term * doc * scope
-    | OpaqueCast of (string * string) * Term.term option * doc * scope
+    | OpaqueCast of (string * string) * Term.term option * doc * scope *
+                    (string -> doc)
     | Arguments of Term.term * (Term.term * doc) list * scope
     | Length of Term.term
 
@@ -47,8 +49,8 @@ struct
         case mark of
           Count operand =>
             (found := SignedCount (operand, doc, scope) :: !found; scope)
-        | Coercion {operand,symbol,domain} =>
-            (found := OpaqueCast ((symbol,domain), operand, doc, scope) :: !found;
+        | Coercion {operand,symbol,domain,apply} =>
+            (found := OpaqueCast ((symbol,domain), operand, doc, scope, apply) :: !found;
              scope)
         | OpaqueArguments (head,arguments) =>
             (found := Arguments (head,arguments,scope) :: !found; scope)
@@ -66,7 +68,7 @@ struct
 
   fun arithmetic_inputs opaque observations =
     let
-      fun operand (OpaqueCast (_,SOME source,_,scope)) =
+      fun operand (OpaqueCast (_,SOME source,_,scope,_)) =
             SOME (source,bound_vars scope)
         | operand _ = NONE
       fun argument scope (source,doc) =
@@ -77,7 +79,7 @@ struct
               (List.revAppend (List.map (argument scope) args, arguments),
                casts,lengths)
             else state
-        | gather (OpaqueCast (_,SOME source,_,_), (args,casts,lengths)) =
+        | gather (OpaqueCast (_,SOME source,_,_,_), (args,casts,lengths)) =
             (args,HOLset.add (casts,source),lengths)
         | gather (Length source, (args,casts,lengths)) =
             (args,casts,HOLset.add (lengths,source))
@@ -140,7 +142,7 @@ struct
     let
       val group_compare = Lib.pair_compare (String.compare, String.compare)
       val universal = Thm.concl int_pos
-      fun group (OpaqueCast (key,_,_,_), groups) = Redblackset.add (groups,key)
+      fun group (OpaqueCast (key,_,_,_,_), groups) = Redblackset.add (groups,key)
         | group (_, groups) = groups
       fun cover ((source,_,uses), groups) =
         if Term.aconv source universal then List.foldl group groups uses
@@ -148,7 +150,7 @@ struct
       val covered = List.foldl cover (Redblackset.empty group_compare) kept
       val uses = List.concat (List.map #3 kept) @ other
       val captured = List.foldl
-        (fn (use as OpaqueCast (_,operand,_,scope),groups) =>
+        (fn (use as OpaqueCast (_,operand,_,scope,_),groups) =>
               if Option.getOpt (Option.map (fn tm => captures tm scope) operand,
                                 true)
               then group (use,groups) else groups
@@ -157,7 +159,8 @@ struct
         (HOLset.add (sources,source), Redblackset.add (wires,wire), groups,facts)
       fun add (thm,wire) (sources,wires,groups,facts) =
         let val source = Thm.concl thm in
-          if HOLset.member (sources,source) orelse Redblackset.member (wires,wire)
+          if (not (Term.aconv source universal) andalso
+              HOLset.member (sources,source)) orelse Redblackset.member (wires,wire)
           then (sources,wires,groups,facts)
           else (HOLset.add (sources,source), Redblackset.add (wires,wire),
                 groups,(thm,wire) :: facts)
@@ -166,14 +169,14 @@ struct
             (case close_count operations (operand,doc,scope) of
                SOME fact => add fact state
              | NONE => state)
-        | emit (OpaqueCast (key as (symbol,domain),operand,doc,_),
+        | emit (OpaqueCast (key as (_,domain),operand,doc,_,apply),
                 state as (sources,wires,groups,facts)) =
             if Redblackset.member (groups,key) then state
             else if Redblackset.member (captured,key) then
               let val binder = "range_n"
               in
                 add (int_pos, forall ["(" ^ binder ^ " " ^ domain ^ ")"]
-                  ("(<= 0 (" ^ symbol ^ " " ^ binder ^ "))"))
+                  (lower_bound (apply binder)))
                   (sources,wires,Redblackset.add (groups,key),facts)
               end
             else (case operand of

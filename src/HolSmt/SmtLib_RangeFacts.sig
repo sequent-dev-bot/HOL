@@ -7,7 +7,8 @@ sig
 
   datatype ('term, 'doc) annotation =
       Count of 'term
-    | Coercion of {operand : 'term option, symbol : string, domain : string}
+    | Coercion of {operand : 'term option, symbol : string, domain : string,
+                   apply : string -> 'doc}
     | OpaqueArguments of 'term * ('term * 'doc) list
     | LengthView of 'term
     | Scope of ('term, 'doc) frame
