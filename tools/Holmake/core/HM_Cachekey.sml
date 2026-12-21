@@ -196,6 +196,19 @@ fun startup_requires_theory g roots thy =
       open hm_target
       val target = filestr_to_tgt (fromFile (DAT thy))
       val physical = physical_target target
+      val script = filestr_to_tgt (fromFile (SML (Script thy)))
+      val physical_script = physical_target script
+      fun builds_script {command, dir} =
+          case command of
+              HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript s, _) =>
+                let
+                  val source =
+                      filestr_to_tgt_in_dir dir (fromFile (SML (Script s)))
+                in
+                  compare (source, script) = EQUAL orelse
+                  compare (physical_target source, physical_script) = EQUAL
+                end
+            | _ => false
       fun is_theory_product dep =
           let
             fun matches s =
@@ -221,7 +234,9 @@ fun startup_requires_theory g roots thy =
                   case Option.mapPartial (HM_DepGraph.peeknode g)
                                          (HM_DepGraph.target_node g d) of
                       NONE => false
-                    | SOME nI => List.exists (visit o #2) (#dependencies nI)
+                    | SOME nI =>
+                        builds_script {command = #command nI, dir = #dir nI}
+                        orelse List.exists (visit o #2) (#dependencies nI)
             in
               is_theory_product dep orelse is_theory_product actual orelse
               graph_dependencies dep orelse
@@ -351,9 +366,9 @@ fun compute is_regular proof_startup g raw_deps heap ordered =
                   theory_entries
             val search_dirs =
                 List.foldl
-                  (fn ({path, ...}, acc) =>
+                  (fn ({dep, path, ...}, acc) =>
                       let val d = OS.Path.dir path
-                      in if List.exists (fn x => x = d) acc
+                      in if ordinary dep orelse List.exists (fn x => x = d) acc
                          then acc else d :: acc end)
                   []
                   deps0
