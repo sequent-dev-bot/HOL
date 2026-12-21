@@ -2313,6 +2313,7 @@ local
         mk_bound_var = Term.genvar o Lib.snd,
         lookup_binder_list = fn _ => NONE,
         record_binder_block = fn _ => (),
+        parse_term_head = fn _ => fn _ => fn _ => NONE,
         symbol_key = proof_symbol_text,
         type_symbol_key = Lib.I,
         parse_choice = false,
