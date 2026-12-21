@@ -157,9 +157,10 @@ fun heap_input (Meta.Record (name, ext)) = ["record", name, ext]
                   | SOME {fullfile, ...} => fullfile}
         val name = OS.Path.file path
         val theory =
-            if String.isSuffix "Theory.sml" name
-            then [digest (OS.Path.base path ^ ".dat")]
-            else []
+            case HOLFileSys.toFile name of
+                HOLFS_dtype.SML (HOLFS_dtype.Theory _) =>
+                  [digest (OS.Path.base path ^ ".dat")]
+              | _ => []
       in "source" :: name :: digest path :: theory end
 
 fun create_heap diag qp findMod (objs, outputheap) finish_key = let
@@ -178,11 +179,10 @@ in
   p ("Writing heap: "^outputheap);
   PolyML.SaveState.saveChild
     (outputheap, length (PolyML.SaveState.showHierarchy()));
-  (if HM_HeapKey.is_standard outputheap then ()
-   else Option.app (fn (base, key) =>
-                      HM_HeapKey.publish outputheap base
-                        {key = key, may_replay = !Meta.traceReplayActive})
-                   heap_key);
+  Option.app (fn (base, key) =>
+                HM_HeapKey.publish outputheap base
+                  {key = key, may_replay = !Meta.traceReplayActive})
+             heap_key;
   p ("Exported "^outputheap^"\n");
   (case OS.Process.getEnv Systeml.build_after_reloc_envvar of
       NONE => ()
@@ -353,7 +353,7 @@ fun main() = let
      warn ("[LSP-init] " ^ msg))
   val heap_base =
       if subcmd = BUILDHEAP andalso not (isSome exe)
-      then HM_HeapKey.identify base_state
+      then HM_HeapKey.identify_portable base_state
       else NONE
   val _ =
       case base_state of
@@ -420,7 +420,7 @@ fun main() = let
             let
               val data = case extra_data of NONE => [] | SOME s => [s]
               val key = HM_HeapKey.digest
-                  (["buildheap:3", HM_HeapKey.key base, getOpt (thmsrc, "dat"),
+                  (["buildheap:4", HM_HeapKey.key base, getOpt (thmsrc, "dat"),
                     Bool.toString (!Meta.traceReplayActive),
                     HM_HeapKey.encode data] @ rev loads)
             in SOME (base, key) end

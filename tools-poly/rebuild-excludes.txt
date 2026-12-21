@@ -1,9 +1,12 @@
 .HOLMK
 .hollogs
 src/num/termination/numheap
+src/num/termination/numheap.heapkey
 
 bin/hol.state0
+bin/hol.state0.heapkey
 bin/hol.state
+bin/hol.state.heapkey
 bin/build
 bin/hol
 bin/holdeptool.exe

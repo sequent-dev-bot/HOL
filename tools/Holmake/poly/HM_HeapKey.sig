@@ -2,6 +2,7 @@ signature HM_HeapKey =
 sig
   type identity
   val identify : string option -> identity option
+  val identify_portable : string option -> identity option
   val key : identity -> string
   val may_replay : identity -> bool
   val is_standard : string -> bool

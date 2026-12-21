@@ -1105,17 +1105,23 @@ subsequent invocation is interpreted relative to the previous, so
 
 **`--cachekey <theory>`** Computes and prints a deterministic
 SHA1 hash (cache key) for the given theory target, then exits.
-The hash is based on the contents of the theory's dependencies:
-source files and ancestor `.dat` (theory data) files.
-Dependencies on `.uo` and `.ui` files are excluded; where a
-dependency on a `Theory.uo` or `Theory.ui` file exists, the
-corresponding `.dat` file is used instead.  Dependencies are
-sorted by filename (with hash as a tiebreaker) to produce a
-canonical, machine-independent ordering.  All dependencies must
-already be built; the command will fail if any dependency file
-does not exist.  This option is intended for use in caching built
-theories in CI or similar workflows: if the cache key has not
-changed, the theory does not need to be rebuilt.
+The hash includes source and ancestor theory data dependencies of
+the script's outputs and the selected proof mode. Poly/ML keys also
+include the order in which the script loads its inputs and the identity
+of its startup heap. All inputs needed for the key must already be
+available.
+
+Saved states built by `hol buildheap` can share a key across installations
+when they have equivalent build inputs and each has a valid `.heapkey`
+file for its local saved state and parent chain. With a missing or stale
+record, Poly/ML Holmake can use an installation-local key if it can inspect
+the complete chain. MLton Holmake requires a valid record for a saved
+state's key.
+
+Reuse assumes the stock startup behaviour and a fixed toolchain. After
+changing startup inputs outside the heap producer's observations, such
+as the Poly/ML runtime, `bin/hol` or init files, clean the affected
+outputs, rebuild the heaps and use an empty cache or disable caching.
 
 **`--dirs`** Treat the positional command-line arguments as
 *root directories* rather than build targets.  `Holmake` will

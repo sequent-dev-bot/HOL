@@ -645,7 +645,7 @@ fun chatty_remove act (ofns : output_functions) s =
 
 fun heapkey_path path = path ^ ".heapkey"
 val heapkey_format = "hol-heapkey:"
-val heapkey_version = heapkey_format ^ "3"
+val heapkey_version = heapkey_format ^ "4"
 
 fun clean_heapkey remove heap =
     let
@@ -656,7 +656,7 @@ fun clean_heapkey remove heap =
       fun generated () =
           (not (isLink path orelse isDir path) andalso
            (* In particular, avoid opening a named pipe. *)
-           fileSize path >= Position.fromInt len andalso
+           fileSize path > 0 andalso
            let
              val stream = TextIO.openIn path
              val header = TextIO.inputN (stream, len)
@@ -752,7 +752,8 @@ fun clean_forReloc {holheap} =
     case holheap of
         SOME s =>
           (quiet_remove s;
-           clean_heapkey (fn p => OS.FileSys.remove p handle OS.SysErr _ => ()) s)
+           clean_heapkey
+             (fn p => OS.FileSys.remove p handle OS.SysErr _ => ()) s)
       | NONE => ()
   else ()
 

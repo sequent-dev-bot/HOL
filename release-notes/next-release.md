@@ -230,9 +230,13 @@ Bugs fixed
 
 -   Holmake's theory cache keys now distinguish the order in which Poly/ML
     loads script dependencies, the effective startup heap and proof mode.
-    Changing these inputs invalidates existing cache entries and cachekey-based
-    rebuild stamps. Cachekey-based rebuilds under Moscow ML also detect proof
-    mode changes even when the theory's output files are newer than its inputs.
+    A rebuilt startup heap with different recorded inputs invalidates cached
+    results, while equivalent installations can share them. Poly/ML keys
+    and rebuild stamps include the prerequisites of all outputs of a script,
+    and cleaning a custom heap removes its generated key record. Cachekey
+    rebuilds under Moscow ML also detect proof mode changes.
+    Changes outside the recorded inputs, such as a different Poly/ML runtime
+    or startup init files, require clean affected outputs and a fresh cache.
 
 -   `Holmake -r` now overrides `--no_prereqs`, as the documentation has always said it does.
 

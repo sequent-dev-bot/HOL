@@ -260,6 +260,14 @@ val _ =
     else let
       val hol = Globals.HOLDIR ++ "bin" ++ "hol"
       val bare = Globals.HOLDIR ++ "bin" ++ "hol.state0"
+      val min = Globals.HOLDIR ++ "bin" ++ "hol.state.min"
+      fun has_key heap =
+          OS.FileSys.access (heap ^ ".heapkey", [OS.FileSys.A_READ]) andalso
+          OS.Process.isSuccess (run_holmake_out
+            ["--holstate", heap, "--no-cache", "--cachekey", "baseTheory"])
+      val _ = tprint "Minimum and bare startup heaps publish usable keys"
+      val _ = if List.all has_key [min, bare] then OK()
+              else die "Missing a usable key for a standard startup heap"
       fun make_heap name =
           OS.Process.isSuccess (Systeml.systeml
             [hol, "--gcthreads=1", "buildheap", "-b", bare,

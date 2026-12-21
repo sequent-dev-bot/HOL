@@ -5,6 +5,7 @@
 *Theory.dat
 *.dumpedheap
 *.cachekey
+*.heapkey
 !Theory.sig
 !Theory.sml
 *.uo
