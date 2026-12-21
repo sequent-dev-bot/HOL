@@ -14647,11 +14647,13 @@ local
         boolSyntax.rhs (Thm.concl
           (Rewrite.PURE_REWRITE_CONV alias_rewrites tm))
         handle Conv.UNCHANGED => tm
+      val normalize_beta = Conv.QCONV (Conv.DEPTH_CONV Thm.BETA_CONV)
       fun normalize_operand tm =
         let
+          val reduced = boolSyntax.rhs (Thm.concl (normalize_beta tm))
           val aliased = boolSyntax.rhs
             (Thm.concl (SmtReplayCanon.cpc_term_canon_conv
-              (normalize_aliases tm)))
+              (normalize_aliases reduced)))
         in
           boolSyntax.rhs (Thm.concl
             (SmtReplayCanon.arith_poly_norm_conversion aliased))
@@ -14668,10 +14670,17 @@ local
           Thm.MP (Drule.SPECL [left, right] rule)
             (Thm.CONJ left_le_right right_le_left)
         end
+      fun prove target =
+        let
+          val beta = normalize_beta target
+          val premises = List.map Conv.BETA_RULE prems
+          val normalized = arith_prove_from_prems premises
+            (boolSyntax.rhs (Thm.concl beta))
+        in Thm.EQ_MP (Thm.SYM beta) normalized end
       fun prove_declared fallback =
         case declared of
-          SOME target => arith_prove_from_prems prems target
-        | NONE => arith_prove_from_prems prems fallback
+          SOME target => prove target
+        | NONE => prove fallback
     in
       case prems of
         [premise1, premise2] =>
@@ -14701,7 +14710,7 @@ local
                  (normalize_aliases right) premise2' premise1'
              | (Le, Ge) => antisym (normalize_aliases left)
                  (normalize_aliases right) premise1' premise2'
-             | _ => arith_prove_from_prems prems
+             | _ => prove
                  (conclusion (relation1, relation2, left, right)))
              handle Feedback.HOL_ERR _ =>
                prove_declared

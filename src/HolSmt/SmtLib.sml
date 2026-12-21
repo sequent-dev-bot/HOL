@@ -6553,14 +6553,13 @@ local
              | CVC5ArrayBag => fallback fallback_body)
           | _ => raise ERR "native_bag_builtin" "wrong binary bag arity"
       in
-        (* Membership keeps its sign test. Record reads used as integers
-           in casts and updates. *)
         if carrier_same_const rator bag_in_tm then
-          (case names of [element,bag] =>
+          (case (rands,names) of ([source_element,source_bag],[element,bag]) =>
              (acc, (decls,
                case !(current_bag_backend ()) of
                  CVC5NativeBag => sexpr "bag.member" [element, bag]
-               | _ => sexpr "<" [atom "Int" "0", sexpr "select" [bag,element]]))
+               | _ => sexpr "<" [atom "Int" "0",
+                   signed_bag_read (source_bag,source_element) bag element]))
            | _ => raise ERR "native_bag_builtin" "wrong membership arity")
         else if carrier_same_const rator bagSyntax.BAG_INSERT_tm then
           (case (rands,names) of ([source_element,source_bag],[element,bag]) =>
@@ -6715,8 +6714,13 @@ local
       in
         (acc, (List.concat declss, expression))
       end
+    fun z3_array_bag t =
+      regime = HigherOrder Z3LambdaArray andalso effective_bag t
     fun translate_lambda acc =
-      let val (v, body) = carrier_dest_abs tm in
+      let
+        val (v, body) = carrier_dest_abs tm
+        val body = if z3_array_bag tm then carrier_bag_count_body body else body
+      in
         emit_binder {head = "lambda", nest_errors = true} acc [v] body
       end
     (* Standard27 emits abstractions, selectors and partially applied
@@ -7352,7 +7356,11 @@ local
           case regime of
             FirstOrder => rands_count
           | HigherOrder _ =>
-              if partial_array_collection () then rands_count
+              if partial_array_collection () orelse
+                 (z3_array_bag tm andalso carrier_is_const rator andalso
+                  not (carrier_has_ranked_semantics rator) andalso
+                  rands_count < carrier_declared_const_arity rator)
+              then rands_count
               else if carrier_is_const rator then
                 carrier_declared_const_arity rator
               else 0

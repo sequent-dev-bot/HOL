@@ -5801,11 +5801,24 @@ val _ = block (fn () =>
       ``(0:int) < 1 + &((collection_function:int -> num) (j:int))``
     val member =
       ``BAG_IN (x:int) (BAG_INSERT x (collection_function:int -> num))``
+    val typed_count =
+      ``(0:int) < 1 + &(BAG_INSERT (x:int) eq_int_f (j:int))``
+    val typed_member = ``BAG_IN (x:int) (BAG_INSERT x eq_int_f)``
+    val lambda_member =
+      ``BAG_IN (x:int) (BAG_INSERT x (\j:int. eq_int_f (k:int)))``
+    val union_member =
+      ([``BAG_IN (x:int) eq_int_f``, ``~BAG_IN (x:int) eq_int_g``],
+       ``BAG_IN (x:int) (BAG_UNION eq_int_f eq_int_g)``)
+    val absent_member =
+      ([``~^marked``],
+       ``BAG_IN (x:int)
+          (BAG_UNION (collection_function:int -> num) (BAG_INSERT x EMPTY_BAG))``)
   in
     List.app (fn solver => List.app
       (fn goal => run_test (fn () => proves solver goal))
-      [([],count), ([],inserted), ([],member), ([marked],marked_count)])
-      [z3,cvc]
+      [([],count), ([],inserted), ([],member), ([marked],marked_count),
+       ([],typed_count), ([],typed_member), ([],lambda_member),
+       union_member, absent_member]) [z3,cvc]
   end)
 
 val _ = block (fn () =>
@@ -5859,7 +5872,7 @@ val _ = block (fn () =>
         val () = bounds (([],wide), [], "(Array Int Int)")
         val () = bounds
           (([], ``BAG_IN (x:int) (collection_function:int -> num)``),
-           [], "< 0 (select")
+           [local_bound], "< 0 (select")
         val () = bounds (([captured],opaque), [universal], "(assert (forall")
         val () = bounds (([universal],opaque), [], "(assert (forall")
         val () = bounds (([existing],opaque), [retained], "(assert (<= 0")
