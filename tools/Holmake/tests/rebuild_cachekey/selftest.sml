@@ -399,29 +399,42 @@ end
 
 val _ = if Systeml.ML_SYSNAME <> "poly" then () else
     let
-      val _ = tprint "Script groups build prerequisites of every output"
+      val _ = tprint "Script groups respect prerequisites of every output"
       fun check jobs =
           let
             val dir = scratch ++ ("group-j" ^ Int.toString jobs)
             val _ = OS.FileSys.mkDir dir
             val _ = HOLFileSys.chDir dir
-            val _ = write_file "Holmakefile" "baseTheory.dat: zzzLib.uo\n"
-            val _ = write_file "zzzLib.sml"
-                ("val out = TextIO.openOut \"load-order\"\n" ^
-                 "val _ = TextIO.output (out, \"module\\n\")\n" ^
+            val dat_rule = "baseTheory.dat: zzzLib.uo\n"
+            fun write_module marker = write_file "zzzLib.sml"
+                ("val out = TextIO.openAppend \"load-order\"\n" ^
+                 "val _ = TextIO.output (out, \"" ^ marker ^ "\\n\")\n" ^
                  "val _ = TextIO.closeOut out\n")
+            fun build opts expected =
+                if OS.Process.isSuccess (run_holmake_out
+                     (opts @ ["--no-cache", "-j" ^ Int.toString jobs,
+                              "baseTheory.sml"])) andalso
+                   read_file "load-order" = expected then ()
+                else die "Unexpected script or module execution"
+            val _ = write_file "Holmakefile" dat_rule
+            val _ = write_module "module"
             val _ = write_file "baseScript.sml"
                 (baseScript_v1 ^
                  "val out = TextIO.openAppend \"load-order\"\n" ^
                  "val _ = TextIO.output (out, \"script\\n\")\n" ^
                  "val _ = TextIO.closeOut out\n")
-            val status = run_holmake_out
-                ["--no-cache", "--rebuild=cachekey",
-                 "-j" ^ Int.toString jobs, "baseTheory.sml"]
+            val first = "module\nscript\n"
+            val _ = build ["--rebuild=cachekey"] first
+            val _ = write_file "Holmakefile"
+                ("baseTheory.sml: baseTheory.dat\n" ^ dat_rule)
+            val mtime = ["--rebuild=mtime"]
+            val _ = build mtime first
+            val _ = sleep_for_mtime ()
+            val _ = write_module "edited"
+            val expected = first ^ "edited\nscript\n"
+            val _ = build mtime expected
           in
-            if OS.Process.isSuccess status andalso
-               read_file "load-order" = "module\nscript\n" then ()
-            else die "Script group ran before its prerequisite"
+            build mtime expected
           end
     in
       List.app check [1, 2];

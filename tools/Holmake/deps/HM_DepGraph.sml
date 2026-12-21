@@ -270,8 +270,7 @@ fun add_dependency n (dn, dt) (g : 'a t) : 'a t =
               g
           end
 
-(* One command settles the whole group. Its internal edges neither block
-   it nor count as unbuilt prerequisites. *)
+(* The external prerequisites of a command group. *)
 fun outside_deps g ns =
     let
       fun inside m = List.exists (fn k => k = m) ns
@@ -287,6 +286,8 @@ fun outside_deps g ns =
 fun command_dependencies g (nI : 'a nodeInfo) =
     case #command nI of
         cmd as BuiltInCmd (BIC_BuildScript _, _) =>
+          (* Explicit sibling edges still order the mtime rechecks. *)
+          #dependencies nI @
           outside_deps g (find_nodes_by_command g (#dir nI, cmd))
       | _ => #dependencies nI
 
