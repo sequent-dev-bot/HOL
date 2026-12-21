@@ -450,11 +450,16 @@ val _ = let
       "name = \"LOCAL_INPUTS\"\nholmake = false\n"
   fun prepare dir other content =
       let val path = project ++ dir
+          val subdir = path ++ "theories"
           val _ = OS.FileSys.mkDir path
-          val _ = write_file (path ++ "baseScript.sml") baseScript_v1
+          val _ = OS.FileSys.mkDir subdir
+          val _ = List.app (fn d => write_file (d ++ "baseScript.sml")
+                                                baseScript_v1) [path,subdir]
           val _ = write_file (path ++ "Holmakefile")
               ("baseTheory.sml: parameters.txt ../" ^ other ^
                "/parameters.txt\n")
+          val _ = write_file (subdir ++ "Holmakefile")
+              "baseTheory.sml: ../../a/parameters.txt ../../b/parameters.txt\n"
       in write_file (path ++ "parameters.txt") content end
   val _ = prepare "a" "b" "F\n"
   val _ = prepare "b" "a" "T\n"
@@ -468,7 +473,7 @@ val _ = let
                 else die "Could not query a local file input key"
       in read_file "key" end
 in
-  if key "a" <> key "b" then OK()
+  if key "a" <> key "b" andalso key "a/theories" <> key "b/theories" then OK()
   else die "Different local inputs had the same shared key"
 end
 

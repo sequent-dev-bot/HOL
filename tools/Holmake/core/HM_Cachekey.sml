@@ -248,17 +248,20 @@ fun compute is_regular proof_startup g raw_deps heap ordered =
             | SOME h => hm_target.compare (h, d) = EQUAL
       fun ordinary d =
           case hm_target.filepart d of Unhandled _ => true | _ => false
+      val script_dir = FileSys.getDir ()
+      fun owner path = Option.map #vname (holpathdb.owning_var {path = path})
+      val script_owner = owner script_dir
       fun input_name dep =
           let
             val path = tgt_toString dep
             val relative = OS.Path.mkRelative
-                             {path = path, relativeTo = FileSys.getDir ()}
+                             {path = path, relativeTo = script_dir}
                            handle OS.Path.Path => path
             val {isAbs, arcs, ...} = OS.Path.fromString relative
             val external = isAbs orelse
                            (case arcs of ".." :: _ => true | _ => false)
           in
-            if external then
+            if external andalso owner path <> script_owner then
               let val portable = holpathdb.reverse_lookup {path = path}
               in if portable = path then relative else portable end
             else relative
