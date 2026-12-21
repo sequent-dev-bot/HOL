@@ -65,7 +65,7 @@ fun main() =
       | [fname] =>
         let
           val {deps = deps0,...} =
-              Holdep.main{assumes = [], includes = I,
+              Holdep.main{assumes = fn _ => false, includes = I,
                           diag = (fn s => ()), fname = fname}
               handle Holdep.Holdep_Error s =>
                      die ("Holdep failure: " ^ s)

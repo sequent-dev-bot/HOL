@@ -2,7 +2,7 @@ signature Holdep =
 sig
 
 exception Holdep_Error of string
-val main : { assumes : string list,
+val main : { assumes : string -> bool,
              includes : string list,
              diag : (unit -> string) -> unit,
              fname : string } ->

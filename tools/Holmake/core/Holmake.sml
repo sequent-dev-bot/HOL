@@ -1943,13 +1943,15 @@ fun get_targets dir =
       val from_directory =
           deplist_to_set (generate_all_plausible_targets warn NONE)
       val (_, rules, _, _) = get_hmf()
+      (* A rescan can discover a library whose source is still to be made. *)
+      fun add_target (dep, _, acc) =
+          case hm_target.filepart dep of
+              Unhandled ".PHONY" => acc
+            | SML (ct as Other _) =>
+                set_add (hm_target.setFile (UO ct) dep) (set_add dep acc)
+            | _ => set_add dep acc
     in
-      Binarymap.foldl (fn (dep,v,acc) =>
-                          if hm_target.filepart dep <> Unhandled ".PHONY" then
-                            set_add dep acc
-                          else acc)
-                      from_directory
-                      rules
+      Binarymap.foldl add_target from_directory rules
     end
 
 fun extend_graph_in_dir incinfo warn dir graph =

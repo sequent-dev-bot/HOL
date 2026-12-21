@@ -136,7 +136,7 @@ fun finish_compilation warn depMods0 filename tgt =
 fun compile_inputs diag file includes deps objs = let
   open hm_target
   val {deps = extra_deps, ...} =
-      Holdep.main {assumes = [], includes = includes, diag = diag,
+      Holdep.main {assumes = fn _ => false, includes = includes, diag = diag,
                    fname = fromFile file}
   val deps =
       Binaryset.listItems

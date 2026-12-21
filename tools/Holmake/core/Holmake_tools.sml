@@ -1244,7 +1244,8 @@ fun runholdep {ofs, extras, includes, arg, destination} = let
                  String.concatWith ", " includes ^ "], assumes = [" ^
                  String.concatWith ", " buildable_extras ^"]")
   val holdep_result =
-    Holdep.main {assumes = buildable_extras, diag = diag "holdep",
+    Holdep.main {assumes = fn f => List.exists (fn e => e = f) buildable_extras,
+                 diag = diag "holdep",
                  includes = includes, fname = fromFile arg}
     handle Holdep.Holdep_Error s =>
              (warn ("Holdep failed on "^fromFile arg^": "^s);

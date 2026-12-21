@@ -34,7 +34,7 @@ fun access {assumes, includes} cdir s ext = let
   val sext = addExt s ext
   fun inDir dir = FileSys.access (addDir dir sext, [])
 in
-  if inDir cdir orelse List.exists (fn nm => nm = sext) assumes then SOME s
+  if inDir cdir orelse assumes sext then SOME s
   else
     case List.find inDir includes of
       SOME dir => SOME(addDir dir s)
@@ -156,8 +156,7 @@ fun processfile {assumes, includes, fname = filename, diag} =
           | _          => {tgt = filename, deps = []}
     end
 
-(* assumes parameter is a list of files that we assume can be built in this
-   directory *)
+(* assumes tests whether a file can be built in this directory *)
 fun main (r as {assumes, diag, includes, fname}) =
   let
     val results = processfile r

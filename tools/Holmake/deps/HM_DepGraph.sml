@@ -469,7 +469,7 @@ fun add_dependency note_needed n (dn, dt) (g : 'a t) : 'a t =
                              fupdDependencies (fn ds => (dn, dt) :: ds) nI))
               g
           in
-            if dep_unbuilt andalso #status nI = Pending {needed = true}
+            if #status nI = Pending {needed = true}
             then mark_needed note_needed [dn] g
             else g
           end
@@ -499,8 +499,13 @@ fun rescan_theory_deps {diag, tgtfatal, on_pending} (nI : 'a nodeInfo) g =
             val resolve = hm_target.filestr_to_tgt_in_dir dir
             fun scan uo g =
                 let
+                  fun buildable file =
+                      case Option.mapPartial (peeknode g)
+                               (target_node g (resolve file)) of
+                          SOME info => #command info <> NoCmd
+                        | NONE => false
                   val {deps, ...} = Holdep.main
-                    {assumes = [], includes = preincludes @ includes,
+                    {assumes = buildable, includes = preincludes @ includes,
                      diag = fn f => diag (f ()), fname = thy ^ "Theory.sml"}
                   fun add (path, g) =
                       let val target = resolve path
