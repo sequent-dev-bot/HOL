@@ -195,7 +195,9 @@ fun script_cachekey proof_startup g (extra : GraphExtra.t) thy deps
                   "for a custom heap"),
                g)
             else
-              HM_Cachekey.compute_for_loads proof_startup g deps
+              HM_Cachekey.compute_for_loads
+                (Posix.FileSys.ST.isReg o Posix.FileSys.stat)
+                proof_startup g deps
                 (#holheap extra)
                 {script = OS.Path.file script, interface = interface,
                  modules = modules, load_path = load_path,

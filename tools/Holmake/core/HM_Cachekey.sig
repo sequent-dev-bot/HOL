@@ -16,12 +16,14 @@ sig
 
   (* Both functions memoise per-dependency file hashes on the returned graph. *)
   val compute_for_deps :
-      string option -> 'a HM_DepGraph.t -> Holmake_tools.dep list ->
+      (string -> bool) -> string option ->
+      'a HM_DepGraph.t -> Holmake_tools.dep list ->
       compute_result * 'a HM_DepGraph.t
 
   (* Poly/ML load records carry ordered module and source references. *)
   val compute_for_loads :
-      string option -> 'a HM_DepGraph.t -> Holmake_tools.dep list ->
+      (string -> bool) -> string option ->
+      'a HM_DepGraph.t -> Holmake_tools.dep list ->
       Holmake_tools.dep option ->
       {script : string, interface : string option, modules : string list,
        load_path : unit -> string list, preloaded : string list,

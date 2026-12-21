@@ -83,14 +83,18 @@ fun load_inputs proof_startup
             List.find (fn p => FileSys.access (p, []))
               (map (fn d => OS.Path.mkAbsolute {path = file, relativeTo = d})
                    (dirs ())))
-      fun source p =
+      fun source startup p =
           let val dep = hm_target.filestr_to_tgt (holpathdb.subst_pathvars p)
           in
             (* Generated theory sources can embed a checkout path. The
                content hash below already uses their theory data. *)
             case hm_target.filepart dep of
-                SML (Theory _) =>
+                SML (Theory thy) =>
                   (emit (OS.Path.file p);
+                   if startup then
+                     inputs := Source (hm_target.setFile (DAT thy) dep) ::
+                               !inputs
+                   else ();
                    if may_replay then
                      let
                        val dat = toFSpath (OS.Path.base (tgt_toString dep) ^
@@ -101,8 +105,8 @@ fun load_inputs proof_startup
               | SIG (Theory _) => emit (OS.Path.file p)
               | _ => inputs := Source dep :: !inputs
           end
-      fun record NONE = emit "absent"
-        | record (SOME path) =
+      fun record startup NONE = emit "absent"
+        | record startup (SOME path) =
           let
             val entries =
                 let val stream = FileSys.openIn path
@@ -114,15 +118,15 @@ fun load_inputs proof_startup
                   raise Unreadable {name = OS.Path.file path, path = path}
           in
             emit "record";
-            List.app entry entries;
+            List.app (entry startup) entries;
             emit "end"
           end
-      and entry path =
+      and entry startup path =
           case OS.Path.ext path of
-              SOME "sig" => source path
-            | SOME "sml" => source path
-            | _ => visit path
-      and visit path =
+              SOME "sig" => source startup path
+            | SOME "sml" => source startup path
+            | _ => visit startup path
+      and visit startup path =
           let
             val path = holpathdb.subst_pathvars path
             val name = OS.Path.file path
@@ -141,20 +145,47 @@ fun load_inputs proof_startup
                     (seen := Binarymap.insert (!seen, key, !next);
                      next := !next + 1;
                      emit "module"; emit name;
-                     record ui; record uo)
+                     record startup ui; record startup uo)
               end
           end
       val _ = emit "heap"
       val _ = emit heap_key
-      val _ = Option.app visit proof_startup
-      val _ = record interface
-      val _ = List.app visit modules
+      val _ = Option.app (visit true) proof_startup
+      val _ = record false interface
+      val _ = List.app (visit false) modules
     in
       rev (!inputs)
     end
 
-fun compute proof_startup g raw_deps heap ordered =
+fun compute is_regular proof_startup g raw_deps heap ordered =
     let
+      fun is_heap d =
+          case heap of
+              NONE => false
+            | SOME h => hm_target.compare (h, d) = EQUAL
+      fun ordinary d =
+          case hm_target.filepart d of Unhandled _ => true | _ => false
+      fun input_name dep =
+          let val path = tgt_toString dep
+              val portable = holpathdb.reverse_lookup {path = path}
+          in
+            if portable <> path then portable
+            else OS.Path.mkRelative {path = path,
+                                     relativeTo = FileSys.getDir ()}
+                 handle OS.Path.Path => path
+          end
+      (* Only direct file prerequisites count here. The transitive ML
+         graph can contain other directories' heaps or build tools. *)
+      val direct_files =
+          List.filter (fn d => ordinary d andalso not (is_heap d)) raw_deps
+      fun unkeyable_file d =
+          (case Option.mapPartial (HM_DepGraph.peeknode g)
+                                  (HM_DepGraph.target_node g d) of
+               SOME nI => #phony nI
+             | NONE => false) orelse
+          (let val path = toFSpath (tgt_toString d)
+           in OS.FileSys.access (path, []) andalso not (is_regular path) end
+           handle OS.SysErr _ => true)
       val deps0 =
           let
             (* Stop walking at theory nodes: a theory's .dat content
@@ -165,7 +196,8 @@ fun compute proof_startup g raw_deps heap ordered =
                Continue only through non-theory deps so the walk can
                cross into a library's source dir to find the theory
                parents that library brings in. *)
-            val depset = ref hm_target.empty_tgtset
+            val depset = ref (Binaryset.addList (hm_target.empty_tgtset,
+                                                direct_files))
             val visited = ref hm_target.empty_tgtset
             fun is_theory_filepart fp =
                 case fp of
@@ -175,10 +207,6 @@ fun compute proof_startup g raw_deps heap ordered =
                   | SIG (Theory _) => true
                   | DAT _ => true
                   | _ => false
-            fun is_heap d =
-                case heap of
-                    NONE => false
-                  | SOME h => hm_target.compare (h, d) = EQUAL
             fun visit d =
                 if is_heap d orelse Binaryset.member (!visited, d) then ()
                 else
@@ -203,7 +231,8 @@ fun compute proof_startup g raw_deps heap ordered =
                         val path = resolve_dat_path dep p
                     in
                       { dep = dep,
-                        name = fromFile (hm_target.filepart dep),
+                        name = if ordinary dep then input_name dep
+                               else fromFile (hm_target.filepart dep),
                         path = path }
                     end)
                 (Binaryset.listItems (!depset))
@@ -271,7 +300,10 @@ fun compute proof_startup g raw_deps heap ordered =
                           not (OS.FileSys.access (path, [OS.FileSys.A_READ])))
                       deps
     in
-      case missing of
+      case List.find unkeyable_file direct_files of
+          SOME d => (Unavailable ("not a file prerequisite: " ^
+                                  tgt_toString d), g)
+        | NONE => case missing of
           _ :: _ =>
             (Missing (map (fn {name,path,...} => {name=name,path=path})
                           missing),
@@ -282,22 +314,29 @@ fun compute proof_startup g raw_deps heap ordered =
                parent (boolTheory.dat, optionTheory.dat, etc.) gets
                hashed once across all targets that reference it
                instead of once per target. *)
-            fun hash_file dep path g =
+            fun hash_file dep name path g =
                 case HM_DepGraph.peek_file_hash g dep of
                     SOME h => (h, g)
                   | NONE =>
                     let val h = SHA1.sha1_file {filename = path}
+                                handle IO.Io _ =>
+                                  raise Unreadable {name = name, path = path}
+                                     | OS.SysErr _ =>
+                                  raise Unreadable {name = name, path = path}
                     in (h, HM_DepGraph.set_file_hash g dep h) end
+            fun field s = Int.toString (size s) ^ ":" ^ s
             fun hash_one ({dep, name, path}, (acc, g)) =
-                let val (h, g') = hash_file dep path g
-                in ((name, h) :: acc, g') end
+                let
+                  val (h, g') = hash_file dep name path g
+                  val payload =
+                      if ordinary dep then ":file:" ^ field name ^ h else h
+                in ((name, payload) :: acc, g') end
             val (hashed_deps_rev, g') = List.foldl hash_one ([], g) deps
             val hashed_deps = List.rev hashed_deps_rev
             val sorted_hashes =
                 Listsort.sort (pair_compare (String.compare, String.compare))
                               hashed_deps
             val dep_hashes = map #2 sorted_hashes
-            fun field s = Int.toString (size s) ^ ":" ^ s
             fun hash_input (Tag s, (acc, g)) = (field ("t" ^ s) :: acc, g)
               | hash_input (Trace path, (acc, g)) =
                 let
@@ -312,11 +351,11 @@ fun compute proof_startup g raw_deps heap ordered =
                 in (field ("r" ^ value ^ name) :: acc, g) end
               | hash_input (Source dep, (acc, g)) =
                 let
-                  val path = toFSpath (tgt_toString dep)
+                  val path = resolve_dat_path dep (tgt_toString dep)
                   val name = fromFile (hm_target.filepart dep)
                   val _ = OS.FileSys.access (path, [OS.FileSys.A_READ]) orelse
                           raise Unreadable {name = name, path = path}
-                  val (h, g') = hash_file dep path g
+                  val (h, g') = hash_file dep name path g
                 in
                   (field ("s" ^ h ^ name) :: acc, g')
                 end
@@ -343,13 +382,14 @@ fun compute proof_startup g raw_deps heap ordered =
           in
             (Key key, g')
           end
-    end
+    end handle Unreadable missing => (Missing [missing], g)
 
-fun compute_for_deps proof_startup g deps =
-    compute proof_startup g deps NONE NONE
+fun compute_for_deps is_regular proof_startup g deps =
+    compute is_regular proof_startup g deps NONE NONE
 
-fun compute_for_loads proof_startup g deps heap loads =
-    compute proof_startup g deps heap (SOME (load_inputs proof_startup loads))
+fun compute_for_loads is_regular proof_startup g deps heap loads =
+    compute is_regular proof_startup g deps heap
+            (SOME (load_inputs proof_startup loads))
     handle Unreadable missing => (Missing [missing], g)
 
 (* --------------------------------------------------------------------

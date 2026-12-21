@@ -310,9 +310,9 @@ val _ = let
     \val _ = let val s = TextIO.openAppend \"mode-runs\"\n\
     \        in TextIO.output (s, \"run\\n\"); TextIO.closeOut s end\n"
   val reader_rule = "readMode.exe: readMode.uo\n\t$(HOLMOSMLC) -o $@ $<\n"
-  val asymmetric_hmf = reader_rule ^ "modeTheory.sml: modeInput.sml\n"
+  val asymmetric_hmf = reader_rule ^ "modeTheory.sml: mode-input.txt\n"
   val mode_hmf = if poly then reader_rule else asymmetric_hmf
-  val _ = if poly then () else write_file "modeInput.sml" "val marker = 1\n"
+  val _ = if poly then () else write_file "mode-input.txt" "initial\n"
   val _ = write_file "Holmakefile" mode_hmf
   val _ = write_file "readMode.sml"
     "val tags = #1 (Tag.dest_tag (Thm.tag modeTheory.result))\n\
@@ -365,8 +365,7 @@ val _ = let
     let
       val args = ["--no-cache", "-j" ^ Int.toString jobs]
       val start = OS.FileSys.fileSize "mode-runs"
-      fun edit n = write_file "modeInput.sml"
-                     ("val marker = " ^ Int.toString n ^ "\n")
+      fun edit n = write_file "mode-input.txt" (Int.toString n ^ "\n")
       fun build target count =
         let
           val built = run_holmake_out (args @ ["--rebuild=cachekey", target])
@@ -439,6 +438,42 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
     in
       List.app check [1, 2];
       OK()
+    end
+
+val _ = if Systeml.ML_SYSNAME <> "poly" then () else
+    let
+      val _ = tprint "A theory loaded by fastbuild changes the script key"
+      val dir = scratch ++ "fast-config"
+      val _ = OS.FileSys.mkDir dir
+      val _ = HOLFileSys.chDir dir
+      val _ = write_file "fastbuild.sml"
+          "val _ = Globals.goal_line := Bool.toString (Term.aconv\n\
+          \  (boolSyntax.lhs (Thm.concl configTheory.value)) boolSyntax.T)\n"
+      val _ = write_file "baseScript.sml"
+          (baseScript_v1 ^
+           "val out = TextIO.openOut \"observed\"\n" ^
+           "val _ = TextIO.output (out, !Globals.goal_line)\n" ^
+           "val _ = TextIO.closeOut out\n")
+      fun build args =
+          if OS.Process.isSuccess (run_holmake_out ("--no-cache" :: args))
+          then () else die "Could not build fast startup fixture"
+      fun check value expected =
+          let
+            val _ = write_file "configScript.sml"
+                ("Theory config[bare]\nAncestors bool\n" ^
+                 "val _ = Theory.save_thm (\"value\", Thm.REFL boolSyntax." ^
+                 value ^ ")\n")
+            val _ = build ["--rebuild=cachekey", "fastbuild.uo"]
+            val _ = build ["--rebuild=cachekey", "--fast", "baseTheory.sml"]
+          in
+            if read_file "observed" = expected then read_stamp "base"
+            else die "Script reused output from the previous startup theory"
+          end
+      val before_key = check "F" "false"
+      val after_key = check "T" "true"
+    in
+      if before_key <> after_key then OK()
+      else die "Startup theory data did not change the script key"
     end
 
 (* --- cleanup -------------------------------------------------------- *)

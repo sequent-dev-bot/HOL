@@ -40,8 +40,13 @@ fun cachekey proof_startup g _ _ thy _ =
       (* All outputs of a script share the same stamp. *)
       val nodes = script_nodes g (hmdir.curdir()) thy
       val deps = map #2 (outside_deps g nodes)
+      fun is_regular path =
+          if Systeml.isUnix then
+            OS.Process.isSuccess (Unix.reap (Unix.execute
+                ("/bin/sh", ["-c", "test -f \"$1\"", "sh", path])))
+          else not (OS.FileSys.isDir path)
     in
-      HM_Cachekey.compute_for_deps proof_startup g deps
+      HM_Cachekey.compute_for_deps is_regular proof_startup g deps
     end
 
 fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
