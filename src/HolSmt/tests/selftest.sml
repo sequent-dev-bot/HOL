@@ -6039,6 +6039,99 @@ val _ = block (fn () =>
       ["seq.map","seq.foldl","seq.mapi","seq.foldli"])
   end)
 
+val _ = block (fn () =>
+  if not (CVC.is_configured ()) then ()
+  else
+    let
+      val finite = ``FINITE (s : int -> bool)``
+      val finite_bag = ``FINITE_BAG (m : int -> num)``
+      val finite_sets = finite ::
+        [``FINITE (t1 : int -> bool)``, ``FINITE (t2 : int -> bool)``,
+         ``FINITE (t3 : int -> bool)``, ``FINITE (t4 : int -> bool)``,
+         ``FINITE (t5 : int -> bool)``, ``FINITE (t6 : int -> bool)``,
+         ``FINITE (t7 : int -> bool)``]
+      fun check (label, asms, goal) =
+        let
+          val _ = testutils.tprint ("CPC opaque image: " ^ label)
+          val th = Tactical.TAC_PROOF ((asms, goal), HolSmtLib.CVC_TAC)
+          val _ = check_oracle_tags label th
+        in
+          if Term.aconv (Thm.concl th) goal andalso
+             HOLset.equal
+               (Thm.hypset th, HOLset.addList (Term.empty_tmset, asms))
+          then testutils.OK () else die "unexpected sequent"
+        end
+      val cases =
+        [("finite set in a float image", [finite],
+          ``!k : int.
+             smtfp_is_nan
+               (smtfp_intro (if FINITE (k INSERT s) then a else b) :
+                (4,3) smtfp)
+             ==>
+             ~smtfp_is_infinite
+               (smtfp_intro (if FINITE (k INSERT s) then a else b) :
+                (4,3) smtfp)``),
+         ("finite set inside and outside a string image", [finite],
+          ``!k : int. FINITE (k INSERT s) /\
+             (smtstr_concat (str_inj (if FINITE (k INSERT s) then a else b))
+               (SmtStr []) = str_inj (if FINITE (k INSERT s) then a else b))``),
+         ("finite bag in a string image", [finite_bag],
+          ``!k j : int.
+             str_inj (if FINITE_BAG (BAG_INSERT k m) then a else b) = z ==>
+             str_inj (if FINITE_BAG (BAG_INSERT j m) then a else b) = z``),
+         ("nested set differences in a string image", finite_sets,
+          ``!k : int.
+             (smtstr_concat
+               (str_inj
+                 (if FINITE (k INSERT (s DIFF t1 DIFF t2 DIFF t3 DIFF
+                                       t4 DIFF t5 DIFF t6 DIFF t7))
+                  then a else b))
+               (SmtStr []) =
+              str_inj
+                (if FINITE (k INSERT (s DIFF t1 DIFF t2 DIFF t3 DIFF
+                                      t4 DIFF t5 DIFF t6 DIFF t7))
+                 then a else b))``),
+         ("finite conditional set in a string image",
+          [finite, ``FINITE (r : int -> bool)``, ``FINITE (t : int -> bool)``,
+           ``FINITE (if FINITE (r : int -> bool)
+                     then (s : int -> bool) else t)``],
+          ``!k : int. smtstr_concat
+             (str_inj (if FINITE (k INSERT
+                                    (if FINITE (r : int -> bool) then s else t))
+                       then a else b))
+             (SmtStr []) =
+             str_inj (if FINITE (k INSERT
+                                    (if FINITE (r : int -> bool) then s else t))
+                      then a else b)``),
+         ("native bag inside an array-set finiteness test",
+          [``FINITE ((f : bool -> int -> bool) (FINITE_BAG (m : int -> num)))``,
+           finite_bag],
+          ``smtstr_concat
+             (str_inj ((h : bool -> string)
+               (FINITE ((f : bool -> int -> bool)
+                 (FINITE_BAG (m : int -> num))))))
+             (SmtStr []) =
+             str_inj (h (FINITE (f (FINITE_BAG m))))``),
+         ("native set inside an array-bag finiteness test",
+          [``FINITE_BAG ((f : bool -> int -> num) (FINITE (s : int -> bool)))``,
+           finite],
+          ``smtstr_concat
+             (str_inj ((h : bool -> string)
+               (FINITE_BAG ((f : bool -> int -> num)
+                 (FINITE (s : int -> bool))))))
+             (SmtStr []) =
+             str_inj (h (FINITE_BAG (f (FINITE s))))``),
+         ("native bag and array-set insertion in one hypothesis", [finite_bag],
+          ``((j : int) INSERT s = u) \/
+            (smtstr_concat (str_inj ((h : bool -> string)
+               (FINITE_BAG (BAG_INSERT (i : int) (m : int -> num)))))
+             (SmtStr []) =
+             str_inj (h (FINITE_BAG (BAG_INSERT i m))))``),
+         ("symbolic string condition", [],
+          ``smtstr_concat (str_inj (if p then a else b)) (SmtStr []) =
+            str_inj (if p then a else b)``)]
+    in List.app (fn test => run_test (fn () => check test)) cases end)
+
 val () =
   case List.rev (!failures) of
     [] => print "\n done, all tests successful.\n"
