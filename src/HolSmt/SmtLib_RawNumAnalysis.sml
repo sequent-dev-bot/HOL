@@ -163,7 +163,7 @@ struct
       (fn term => Redblackset.member (bags,term)) NONE roots
     end
 
-  fun collect_branch operations has_bags is_bag branch =
-    collect_cached operations has_bags is_bag (SOME (Term.type_of branch))
+  fun collect_branch operations is_bag branch =
+    collect_cached operations true is_bag (SOME (Term.type_of branch))
       [branch]
 end

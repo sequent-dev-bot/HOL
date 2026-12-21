@@ -5290,6 +5290,71 @@ val _ = block (fn () =>
           reason, drop, (context, premise))
       in checked "Marked argument through lambda guard dropped"
         drop_proof input context [guard] end)
+    val free_result_context = [guard, ``BAG_IN (x:int) ((h:int -> int -> num) i)``]
+    val result_error = "cvc5 array bag count requires an Int coercion"
+    val _ = List.app (fn (label, premise) => run_test (fn () =>
+      let val input = (free_result_context @ [premise], goal) in
+        reject (label ^ " strict", result_error, raw, input);
+        reject (label ^ " conclusion", result_error, drop,
+          (free_result_context, premise));
+        checked (label ^ " dropped") drop_proof input free_result_context [guard]
+      end))
+      [("Raw count of free bag result in case",
+        ``case (u:int option) of NONE => T
+          | SOME y => (h:int -> int -> num) y x = h y z``),
+       ("Raw count of free bag result outside case",
+        ``(h:int -> int -> num) y x = h y z``)]
+    fun result_query trans input =
+      let
+        val result as (translation, query) = trans input
+        val h = ``h:int -> int -> num``
+        val symbols = #tmdict translation
+      in
+        if Option.isSome (Redblackmap.peek (symbols, (h, 1))) andalso
+           Redblackmap.peek (symbols, (h, 0)) = NONE andalso
+           Redblackmap.peek (#tydict translation, numSyntax.num) = NONE andalso
+           not (Redblackmap.existsi (fn ((tm, _), _) =>
+             Term.same_const tm intSyntax.int_injection) symbols) andalso
+           String.isSubstring "(select " (String.concat query)
+        then result else die "inconsistent marked bag result declarations"
+      end
+    val _ = List.app (fn (label, premise) =>
+      List.app (fn (mode, trans) => run_test (fn () =>
+        let val asms = free_result_context @ [premise] in
+          checked (label ^ mode) (result_query trans) (asms, goal) asms [guard]
+        end)) [(" strict",raw_proof),(" permissive",drop_proof)])
+      [("Membership in marked free bag result in case",
+        ``case (u:int option) of NONE => T
+          | SOME y => BAG_IN (x:int) ((h:int -> int -> num) y)``),
+       ("Integer count of marked free bag result in case",
+        ``case (u:int option) of NONE => T | SOME y =>
+            (&((h:int -> int -> num) y x):int) = &(h y z)``)]
+    val ctor_case = ``case (u:int option) of NONE => T
+      | SOME y => (P:(int -> num) -> bool) (BAG_INSERT y b)``
+    val _ = List.app (fn (backend, context) =>
+      List.app (fn (mode, trans) => run_test (fn () =>
+        let val asms = context @ [ctor_case] in
+          checked (backend ^ " rebuilt case bag constructor" ^ mode)
+            trans (asms, goal) asms [guard]
+        end)) [(" strict",raw_proof),(" permissive",drop_proof)])
+      [("Array",[guard, member]),("Native",native)]
+    val _ = List.app (fn (label, first, second) =>
+      List.app (fn (mode, trans) => run_test (fn () =>
+        let val asms = [guard, first, second, ``(g:int -> num) y = (n:num)``]
+        in checked (label ^ mode) trans (asms, goal) asms [guard] end))
+        [(" strict",raw_proof),(" permissive",drop_proof)])
+      [("Independent LETs with same binder name",
+        ``let a = (b:int -> num) in BAG_IN (x:int) a``,
+        ``let a = (f:int -> num) in a = g``),
+       ("Independent LETs with different binder names",
+        ``let a = (b:int -> num) in BAG_IN (x:int) a``,
+        ``let d = (f:int -> num) in d = g``),
+       ("Independent paired LETs with same binder name",
+        ``let (a,v) = (b:int -> num, 1:num) in BAG_IN (x:int) a``,
+        ``let (a,v) = (f:int -> num, 2:num) in a = g``),
+       ("Independent paired LETs with different binder names",
+        ``let (a,v) = (b:int -> num, 1:num) in BAG_IN (x:int) a``,
+        ``let (d,w) = (f:int -> num, 2:num) in d = g``)]
     val case_context = [guard, member, ``BAG_IN (x:int) (c:int -> num)``]
     val _ = List.app (fn (backend, context, reason) =>
       (List.app (fn (label, premise) => run_test (fn () =>
@@ -5946,21 +6011,19 @@ val _ = block (fn () =>
     fun check (label, premises, fragments) =
       check_query (label, premises, fn query => List.all
         (fn fragment => String.isSubstring fragment query) fragments)
-    val _ = List.app (fn (label, premise) =>
+    val _ = List.app (fn (label, premises) =>
       List.app (fn (mode, permissive) => run_test (fn () =>
         Thread_Data.setmp SmtLib.drop_untranslatable_assumptions
           (SOME permissive) check_query
-          ("Z3 case" ^ label ^ mode, [premise],
-           fn query => not (String.isSubstring "(abs " query))))
+          ("Z3 case" ^ label ^ mode, premises,
+           fn query => String.isSubstring "(abs " query)))
         [(" strict",false),(" permissive",true)])
-      [(" preapplied Num", ``option_CASE (u:int option)
-          ((\k:int -> num. k (-1) = k 1) Num) (\y:int. T)``),
-       (" eta-contracted Num", ``sum_CASE (u:int + int) Num Num =
-                                  sum_CASE u Num Num``),
-       (" dependent Num", ``option_CASE (u:int option) T
-          (\y:int. Num y = Num 1)``),
-       (" coerced Num", ``option_CASE (u:int option) T
-          (\y:int. (&(Num y):int) = &(Num 1))``)]
+      [(" marked bag lambda", [``case (u:int option) of NONE => T
+          | SOME y => BAG_IN (x:int) (\k:int. Num (k + y))``]),
+       (" Num compared with bag count",
+        [``BAG_IN (x:int) (b:int -> num)``,
+         ``case (u:int option) of NONE => T
+             | SOME y => Num y = (b:int -> num) y``])]
     val {assertions,...} = parse_script
       {dict_logic=NONE,solver=SOME "Z3",elaborate_datatypes=false}
       "(set-logic ALL)(declare-const s String)(declare-const t String)\

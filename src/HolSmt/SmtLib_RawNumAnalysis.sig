@@ -34,7 +34,7 @@ sig
 
   (* A lowered datatype-case branch has the result type expected by the case.
      Its bag predicate refers to the actual emitted term view. *)
-  val collect_branch : Term.term operations -> bool -> (Term.term -> bool) ->
+  val collect_branch : Term.term operations -> (Term.term -> bool) ->
     Term.term -> Term.term list
 
   (* Each visit supplies its exact expected type (including NONE), current

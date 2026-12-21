@@ -1677,9 +1677,10 @@ local
       val roots = conclusion :: assumptions
       val has_let = List.exists (Library.contains_const boolSyntax.let_tm) roots
     in
-      if (has_let orelse dialect = Standard27) andalso
-         List.exists (Library.exists_shared_subterm
-           (fn tm => Term.is_abs tm andalso is_parsed_bag_literal tm)) roots
+      if (dialect = Standard27 andalso has_let) orelse
+         ((has_let orelse dialect = Standard27) andalso
+          List.exists (Library.exists_shared_subterm
+            (fn tm => Term.is_abs tm andalso is_parsed_bag_literal tm)) roots)
       then
         let
           val used = ref Term.empty_varset
@@ -1823,10 +1824,13 @@ local
     SmtLib_CollectionMarkers.collect operations
       {propagate_bindings = false, visit_prefix = true}
   (* Native cvc5 bags emit every bag literal as a Bag, wherever it occurs. *)
-  fun is_marked_bag_term tm =
-    Redblackset.member (!(current_bag_terms ()), tm) orelse
+  fun is_marked_bag_term_in marked tm =
+    Redblackset.member (marked, tm) orelse
     (!(current_bag_backend ()) = CVC5NativeBag andalso
      is_parsed_bag_literal tm)
+
+  fun is_marked_bag_term tm =
+    is_marked_bag_term_in (!(current_bag_terms ())) tm
 
   datatype 'term backend_view =
       BackendVariable | BackendConstant
@@ -5125,18 +5129,39 @@ local
         (Thm.concl (Drule.LIST_BETA_CONV application))
         handle Feedback.HOL_ERR _ => application
     in
-      if Term.identical branch casefn then (branch,fn () => ())
+      if !(current_bag_backend ()) = Z3ArrayBag orelse
+         Term.identical branch casefn then (branch,fn () => ())
       else
         let
+          val bags = current_bag_terms ()
+          val saved_bags = !bags
           val raw_numbers = current_raw_num_terms ()
-          val saved = !raw_numbers
-          fun is_bag tm = is_marked_bag_term tm orelse
-            let val (head,args) = boolSyntax.strip_comb tm
-            in is_bag_count_head same_const head (length args) end
-          val keys = SmtLib_RawNumAnalysis.collect_branch raw_num_operations
-            (!(current_bag_backend ()) <> Z3ArrayBag) is_bag branch
-          val _ = raw_numbers := Redblackset.addList (saved,keys)
-        in (branch,fn () => raw_numbers := saved) end
+          val saved_numbers = !raw_numbers
+          (* The lowered applications share the declaration of their
+             source head and rank, even when their arguments changed. *)
+          fun result_key tm =
+            let val (head,args) = boolSyntax.strip_comb tm in
+              if collection_symbol head then SOME (head,length args)
+              else NONE
+            end
+          val marked_results = Redblackset.addList
+            (Redblackset.empty (Lib.pair_compare (Term.compare,Int.compare)),
+             List.mapPartial result_key (Redblackset.listItems saved_bags))
+          fun branch_bag tm =
+            let val (head,args) = boolSyntax.strip_comb tm in
+              is_bag_count_head same_const head (length args) orelse
+              (is_bag_type tm andalso collection_symbol head andalso
+               Redblackset.member (marked_results,(head,length args)))
+            end
+          val extended_bags = Redblackset.addList (saved_bags,
+            List.filter branch_bag (query_subterms [branch]))
+          val keys = SmtLib_RawNumAnalysis.collect_branch
+            raw_num_operations (is_marked_bag_term_in extended_bags) branch
+          val _ = bags := extended_bags
+          val _ = raw_numbers := Redblackset.addList (saved_numbers,keys)
+        in
+          (branch,fn () => (bags := saved_bags; raw_numbers := saved_numbers))
+        end
     end
 
   val term_translation_operations : Term.term term_translation_operations = {
