@@ -2455,24 +2455,6 @@ fun diag_built_graph targets depgraph =
       );
      diag "core" (fn _ => "Dep.graph =\n" ^ HM_DepGraph.toString depgraph))
 
-(* A starred rule can run a theory script as a code generator.
-   Count its .dat even if only the generator output is needed. *)
-fun count_needed_theories depgraph =
-    let
-      fun group_has_needed nI =
-          List.exists
-            (fn n => #status (valOf (HM_DepGraph.peeknode depgraph n))
-                       = Pending {needed=true})
-            (HM_DepGraph.find_nodes_by_command depgraph
-                                               (#dir nI, #command nI))
-    in
-      HM_DepGraph.fold
-        (fn (_, nI) => fn n =>
-            if HM_DepGraph.is_theory_dat_node nI andalso group_has_needed nI
-            then n + 1 else n)
-        depgraph 0
-    end
-
 fun print_dispatch_order depgraph =
     (* Same picker as the real build, over a sequential simulation, so
        this prints what would run and in what order. *)
@@ -2503,7 +2485,7 @@ fun dispatch_built_graph depgraph =
       info (HM_DepGraph.toJSONString depgraph);
       OS.Process.exit OS.Process.success
     ) else
-      (HM_Progress.init info (count_needed_theories depgraph);
+      (HM_Progress.init info depgraph;
        postmortem finish_logging outputfns (build_graph depgraph)
        handle e => die ("Exception: " ^ General.exnMessage e))
 
@@ -2685,7 +2667,7 @@ fun work() =
         if cline_nobuild then
           (print_dispatch_order depgraph; OS.Process.success)
         else
-          (HM_Progress.init info (count_needed_theories depgraph);
+          (HM_Progress.init info depgraph;
            postmortem finish_logging outputfns (build_graph depgraph)
            handle e => die ("Exception: "^General.exnMessage e))
       end

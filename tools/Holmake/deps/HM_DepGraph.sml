@@ -484,7 +484,7 @@ fun rescan_theory_deps {diag, tgtfatal, on_pending} (nI : 'a nodeInfo) g =
     let
       fun note_needed (needed : 'a nodeInfo) =
           case #status needed of
-              Pending _ => on_pending (#dir needed)
+              Pending _ => on_pending needed
             | Failed _ =>
                 (* Only mk_dirneeded can fail an unneeded target that has
                    a command. Postmortem reports absent targets without one. *)

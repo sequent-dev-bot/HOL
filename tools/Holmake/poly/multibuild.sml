@@ -489,9 +489,11 @@ fun graphbuild optinfo g =
                   let
                     val _ = diag ("Setting up for target >" ^ target_s ^
                                   "< with bic " ^ bic_toString bic)
-                    val rescan = HM_DepGraph.rescan_theory_deps
+                    fun rescan g = HM_DepGraph.rescan_theory_deps
                         {diag = diag, tgtfatal = tgtfatal,
-                         on_pending = note_pending} nI
+                         on_pending = fn needed =>
+                             (note_pending (#dir needed);
+                              HM_Progress.note_pending g needed)} nI g
                     fun bresk bres g =
                       case bres of
                         BR_OK =>
@@ -504,9 +506,9 @@ fun graphbuild optinfo g =
                                      (#dir nI, #command nI)
                                val (thys, needed) =
                                    count_theories_needed g nodes
+                               val g = rescan g
                                val _ =
                                    ignore (HM_Progress.note_completion g nodes)
-                               val g = rescan g
                                val g = List.foldl
                                    (fn (n, g) => updnode (n, Succeeded) g)
                                    g nodes

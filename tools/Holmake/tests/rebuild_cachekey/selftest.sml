@@ -512,6 +512,10 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                  ["--no-cache", "-j" ^ Int.toString jobs,
                   "producer/laterTheory.uo"])
             val log = read_file "build.log"
+            val _ =
+                if List.all (fn mark => String.isSubstring mark log)
+                            ["[1/3]", "[2/3]", "[3/3]"]
+                then () else die ("Incorrect theory progress:\n" ^ log)
             val lines = String.tokens (fn c => c = #"\n") log
             fun after_stamp [] = []
               | after_stamp (line::rest) =

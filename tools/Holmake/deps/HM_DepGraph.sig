@@ -85,7 +85,7 @@ sig
      notify the scheduler of newly pending targets. *)
   val rescan_theory_deps :
       {diag : string -> unit, tgtfatal : string -> unit,
-       on_pending : dir -> unit} -> 'a nodeInfo -> 'a t -> 'a t
+       on_pending : 'a nodeInfo -> unit} -> 'a nodeInfo -> 'a t -> 'a t
 
   (* File-hash memo (used by HM_Cachekey to avoid re-hashing shared
      dependencies during a single Holmake invocation). *)

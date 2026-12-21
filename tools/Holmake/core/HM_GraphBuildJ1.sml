@@ -108,18 +108,19 @@ fun 'a graphbuildj1 static_info =
                         val ok = bc ii
                             (BuildScript (thyname, deps, extra))
                             (SML (Script thyname))
-                        val _ = if ok then
-                          Option.app
-                            (fn marker =>
-                                info (marker ^ " " ^ OS.Path.file thyname))
-                            (HM_Progress.note_completion g nodes)
-                          else ()
                         fun update status g =
-                            updall nodes status
-                              (if ok then rescan_theory_deps
-                                   {diag = diagK, tgtfatal = tgtfatal,
-                                    on_pending = ignore} nI g
-                               else g)
+                            if ok then
+                              let
+                                val g = rescan_theory_deps
+                                    {diag = diagK, tgtfatal = tgtfatal,
+                                     on_pending = HM_Progress.note_pending g}
+                                    nI g
+                                val _ = Option.app
+                                    (fn marker => info
+                                      (marker ^ " " ^ OS.Path.file thyname))
+                                    (HM_Progress.note_completion g nodes)
+                              in updall nodes status g end
+                            else updall nodes status g
                       in
                         k update ok
                       end
