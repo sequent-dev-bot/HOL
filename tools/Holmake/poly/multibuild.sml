@@ -414,14 +414,15 @@ fun graphbuild optinfo g =
             val dir = Holmake_tools.hmdir.toAbsPath (#dir nI)
             val updnode = updnode_tgtstatus
             fun k b g =
-                (if needed then tgtcomplete (#dir nI, 1, 0, b, Time.zeroTime)
-                 else ();
-                 release_target_lock nI;
-                 if b orelse keep_going then
-                   genjob sctx
-                          (updnode(n, if b then Succeeded else RealFail) g,
-                           true)
-                 else (release_all_locks(); GiveUpAndDie (g, ok)))
+                let
+                  val g = updnode (n, if b then Succeeded else RealFail) g
+                  val _ = if needed then
+                            tgtcomplete (#dir nI, 1, 0, b, Time.zeroTime)
+                          else ()
+                  val _ = release_target_lock nI
+                in
+                  genjob sctx (g, b orelse keep_going)
+                end
             val deps = map #2 (#dependencies nI)
             val _ = is_pending (#status nI) orelse
                     raise Fail "runnable not pending"
@@ -567,6 +568,8 @@ fun graphbuild optinfo g =
                                      (#dir nI, #command nI)
                                val (thys, needed) =
                                    count_theories_needed nodes
+                               val _ =
+                                   ignore (HM_Progress.note_completion g nodes)
                                val g = pushdir dir rescan_theory_deps g
                                val g = List.foldl
                                    (fn (n, g) => updnode (n, Succeeded) g)
@@ -623,8 +626,11 @@ fun graphbuild optinfo g =
                                           updall Succeeded
                                                  (rescan_theory_deps g)
                                         else updall RealFail g
-                                    val marker = HM_Progress.note_completion
-                                                     g' ok2 (#command nI)
+                                    val marker =
+                                        if ok2 then
+                                          HM_Progress.note_completion
+                                            g' other_nodes
+                                        else NONE
                                     val _ = note_time nI ok2 t
                                     val _ = tgtcomplete(#dir nI, ndi, thyc,
                                                         ok2, t)

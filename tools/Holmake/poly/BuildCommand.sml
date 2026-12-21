@@ -665,8 +665,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
   val strict_outputs = #strict_outputs (#core optv)
   open HM_DepGraph
   fun pr s = s
-  fun interpret_graph (g,ok) =
-      (if ok then OS.Process.success else OS.Process.failure, g)
+  fun interpret_graph (g,exhausted) = (exhausted,g)
   (* Export the layout to a job's process, as the parallel builder
      does, so that a Holmake it starts (from a script, say) keeps it. *)
   fun run_job cl =

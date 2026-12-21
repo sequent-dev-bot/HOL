@@ -37,6 +37,6 @@ sig
                       strict_outputs : bool,
                       system : string -> OS.Process.status,
                       hmenv : Holmake_types.env} ->
-                     'a HM_DepGraph.t -> OS.Process.status * 'a HM_DepGraph.t
+                     'a HM_DepGraph.t -> bool * 'a HM_DepGraph.t
 
 end

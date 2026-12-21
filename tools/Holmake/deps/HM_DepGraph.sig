@@ -76,9 +76,7 @@ sig
        written beside it is called fresh.
 
        Statuses already decided -- placeholders for targets no
-       directory in this build claims -- are left alone.  The
-       theories_built count is reset, since nothing has been built at
-       the point this runs. *)
+       directory in this build claims -- are left alone. *)
   val updnode_tgtstatus : node * target_status -> 'a t -> 'a t
   val updnode_fully : node * 'a nodeInfo -> 'a t -> 'a t
 
@@ -93,11 +91,6 @@ sig
   val peek_file_hash : 'a t -> dep -> string option
   val set_file_hash  : 'a t -> dep -> string -> 'a t
   val clear_file_hashes : 'a t -> 'a t
-
-  val theories_built : 'a t -> int
-    (* Running count of dat-product nodes whose status has transitioned
-       to Succeeded during this Holmake invocation.  Maintained
-       incrementally by updnode_tgtstatus / updnode_fully. *)
 
   val is_theory_dat_node : 'a nodeInfo -> bool
     (* True iff the node builds the dat product of a theory script. *)
@@ -166,9 +159,10 @@ sig
   val toString : 'a t -> string
   val toJSONString : 'a t -> string
 
-  (* first function is passed true iff build has been deemed successful *)
+  (* The boolean indicates dispatch ran to exhaustion. The callback is
+     passed true iff the build succeeded. *)
   val postmortem : (bool -> unit) ->
-                   Holmake_tools.output_functions -> OS.Process.status * 'a t ->
+                   Holmake_tools.output_functions -> bool * 'a t ->
                    OS.Process.status
 
 

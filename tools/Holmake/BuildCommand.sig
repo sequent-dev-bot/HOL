@@ -12,6 +12,6 @@ sig
       HM_Cline.t buildinfo_t ->
       {extra_impl_deps : dep list,
        build_graph : GraphExtra.t HM_DepGraph.t ->
-                     OS.Process.status * GraphExtra.t HM_DepGraph.t}
+                     bool * GraphExtra.t HM_DepGraph.t}
 
 end

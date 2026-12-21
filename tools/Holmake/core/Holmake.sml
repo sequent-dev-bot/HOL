@@ -2455,12 +2455,8 @@ fun diag_built_graph targets depgraph =
       );
      diag "core" (fn _ => "Dep.graph =\n" ^ HM_DepGraph.toString depgraph))
 
-(* A theory_dat sibling group (same dir, same BIC_BuildScript command)
-   is bumped as a unit when its script runs, so count any theory_dat in
-   a group with a needed member -- not just theory_dats mkneeded itself
-   reached.  Otherwise side-effect theory_dats from starred-dep rules
-   that use a `Theory T` script as a code generator (EmitML pattern)
-   bump theories_built past the announced total. *)
+(* A starred rule can run a theory script as a code generator.
+   Count its .dat even if only the generator output is needed. *)
 fun count_needed_theories depgraph =
     let
       fun group_has_needed nI =

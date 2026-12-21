@@ -96,8 +96,7 @@ fun command_compare (NoCmd, NoCmd) = EQUAL
 type 'a t = { nodes : (node, 'a nodeInfo) Map.dict,
               target_map : (dep,node) Map.dict,
               command_map : (dir * command,node list) Map.dict,
-              file_hashes : (dep, string) Map.dict,
-              theories_built : int }
+              file_hashes : (dep, string) Map.dict }
 
 
 fun fold f (g:'a t) A =
@@ -107,15 +106,10 @@ fun empty() : 'a t =
     { nodes = Map.mkDict node_compare,
       target_map = Map.mkDict hm_target.compare,
       command_map = Map.mkDict (pair_compare(hmdir.compare, command_compare)),
-      file_hashes = Map.mkDict hm_target.compare,
-      theories_built = 0 }
-fun fupd_nodes f ({nodes, target_map, command_map, file_hashes,
-                   theories_built}: 'a t) : 'a t =
+      file_hashes = Map.mkDict hm_target.compare }
+fun fupd_nodes f ({nodes, target_map, command_map, file_hashes}: 'a t) : 'a t =
   {nodes = f nodes, target_map = target_map,
-   command_map = command_map, file_hashes = file_hashes,
-   theories_built = theories_built}
-
-fun theories_built (g : 'a t) = #theories_built g
+   command_map = command_map, file_hashes = file_hashes}
 
 fun is_theory_dat_node (nI : 'a nodeInfo) =
     case (#command nI, hm_target.filepart (#target nI)) of
@@ -126,8 +120,7 @@ fun peek_file_hash (g : 'a t) d = Map.peek (#file_hashes g, d)
 fun fupd_file_hashes f (g : 'a t) : 'a t =
     {nodes = #nodes g, target_map = #target_map g,
      command_map = #command_map g,
-     file_hashes = f (#file_hashes g),
-     theories_built = #theories_built g}
+     file_hashes = f (#file_hashes g)}
 
 fun set_file_hash g d h = fupd_file_hashes (fn m => Map.insert (m, d, h)) g
 fun clear_file_hashes g =
@@ -173,8 +166,7 @@ fun add_node (nI : 'a nodeInfo) (g :'a t) =
         ({ nodes = Map.insert(#nodes g,n,nI),
            target_map = Map.insert(#target_map g, #target nI, n),
            command_map = extend_map_list (#command_map g) (#dir nI,copt) n,
-           file_hashes = #file_hashes g,
-           theories_built = #theories_built g },
+           file_hashes = #file_hashes g },
          n)
       end
     val {target=tgt,dir,...} = nI
@@ -188,19 +180,10 @@ fun add_node (nI : 'a nodeInfo) (g :'a t) =
     newNode (#command nI)
   end
 
-fun bump_built_count (old_nI, new_st) g =
-    if #status old_nI <> Succeeded andalso new_st = Succeeded andalso
-       is_theory_dat_node old_nI
-    then {nodes = #nodes g, target_map = #target_map g,
-          command_map = #command_map g, file_hashes = #file_hashes g,
-          theories_built = #theories_built g + 1}
-    else g
-
 fun updnode_tgtstatus (n, st) (g : 'a t) : 'a t =
   case peeknode g n of
       NONE => raise NoSuchNode
-    | SOME nI => bump_built_count (nI, st)
-                   (fupd_nodes (fn m => Map.insert(m, n, setStatus st nI)) g)
+    | SOME nI => fupd_nodes (fn m => Map.insert(m, n, setStatus st nI)) g
 
 (* `command_map' indexes the node records by the (dir, command) they
    carry, so replacing a record has to move the node when that key
@@ -232,16 +215,10 @@ fun updnode_fully (n, nInfo) (g : 'a t) : 'a t =
     case peeknode g n of
         NONE => raise NoSuchNode
       | SOME old_nI =>
-        let
-          val g = {nodes = #nodes g, target_map = #target_map g,
-                   command_map =
-                     reindex_command (n, old_nI, nInfo) (#command_map g),
-                   file_hashes = #file_hashes g,
-                   theories_built = #theories_built g}
-        in
-          bump_built_count (old_nI, #status nInfo)
-            (fupd_nodes (fn m => Map.insert(m, n, nInfo)) g)
-        end
+        {nodes = Map.insert (#nodes g, n, nInfo),
+         target_map = #target_map g,
+         command_map = reindex_command (n, old_nI, nInfo) (#command_map g),
+         file_hashes = #file_hashes g}
 
 fun add_dependency n (dn, dt) (g : 'a t) : 'a t =
     case peeknode g n of
@@ -566,7 +543,8 @@ fun toJSONString g =
       String.concat ss
     end
 
-fun postmortem logfinished (outs : Holmake_tools.output_functions) (status,g) =
+fun postmortem logfinished (outs : Holmake_tools.output_functions)
+               (exhausted,g) =
   let
     val pr = tgt_toString
     val {diag,tgtfatal,...} = outs
@@ -581,22 +559,43 @@ fun postmortem logfinished (outs : Holmake_tools.output_functions) (status,g) =
                                    else pending_or_failed ps fs rest
   in
     case pending_or_failed [] [] (listNodes g) of
-        ([],[]) => (logfinished true; OS.Process.success)
+        ([],[]) => (logfinished exhausted;
+                    if exhausted then OS.Process.success
+                    else OS.Process.failure)
       | (ps, fs) =>
         let
           fun str (n,nI) = node_toString n ^ ": " ^ nodeInfo_toString nI
           fun nocmd (_, nI) = #command nI = NoCmd
           val fs' = List.filter nocmd fs
           fun nI_target (_, nI) = #target nI
+          fun independent_pending () =
+              let
+                fun add ((n, nI), m) =
+                    List.foldl (fn ((d, _), m) => extend_map_list m d n)
+                               m (command_dependencies g nI)
+                val successors =
+                    List.foldl add (Map.mkDict node_compare) ps
+                fun walk [] seen = seen
+                  | walk (n :: rest) seen =
+                    if Binaryset.member (seen, n) then walk rest seen
+                    else walk (getOpt (Map.peek (successors, n), []) @ rest)
+                              (Binaryset.add (seen, n))
+                val affected = walk (map #1 fs) (Binaryset.empty node_compare)
+              in
+                List.filter (fn (n, _) => not (Binaryset.member (affected, n)))
+                            ps
+              end
+          val blocked = if exhausted then independent_pending () else []
         in
           diagK ("Failed nodes: \n" ^ concatWithf str "\n" fs);
           diagK ("True pending: \n" ^ concatWithf str "\n" ps);
           if not (null fs') then
             tgtfatal ("Don't know how to build necessary target(s): " ^
                       concatWithf (tgt_toString o nI_target) ", " fs')
-          else if null fs then
+          else ();
+          if not (null blocked) then
             tgtfatal ("No runnable targets. Blocked targets: " ^
-                      concatWithf (tgt_toString o nI_target) ", " ps)
+                      concatWithf (tgt_toString o nI_target) ", " blocked)
           else ();
           (logfinished false; OS.Process.failure)
         end
@@ -724,17 +723,12 @@ fun assign_statuses decide (g0 : 'a t) =
          `postmortem', which is the silent stale build this whole pass
          exists to prevent, and raising would fail a build over a
          graph shape that is merely unexpected. *)
-      val g = List.foldl (fn (n, g) =>
-                             if undecidedp g n then
-                               decide_group g [n] (outside_deps g [n])
-                             else g)
-                         g order
     in
-      (* Nothing has been built at this point, whatever the walk's
-         placeholder upgrades may have counted along the way. *)
-      {nodes = #nodes g, target_map = #target_map g,
-       command_map = #command_map g, file_hashes = #file_hashes g,
-       theories_built = 0}
+      List.foldl (fn (n, g) =>
+                     if undecidedp g n then
+                       decide_group g [n] (outside_deps g [n])
+                     else g)
+                 g order
     end
 
 fun successor_map g =

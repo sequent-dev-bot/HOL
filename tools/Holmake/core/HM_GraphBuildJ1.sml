@@ -60,9 +60,9 @@ fun 'a graphbuildj1 static_info =
                   HM_BuildLock.acquire
                     {dir = hmdir.toAbsPath (#dir nI), key = key,
                      warn = warn, diag = diagK}
-        fun recurse retval g =
+        fun recurse g =
           case find_runnable g of
-              NONE => (retval, g)
+              NONE => (true, g)
             | SOME (n, nI : 'a nodeInfo) =>
               let
                 val target_d = #target nI
@@ -78,17 +78,9 @@ fun 'a graphbuildj1 static_info =
                   let
                     val _ = HM_BuildLock.release lh
                     val g = upd (b2status res) g
-                    val _ =
-                        case (HM_Progress.note_completion g res (#command nI),
-                              #command nI) of
-                            (SOME knstr,
-                             BuiltInCmd (BIC_BuildScript thyname, _)) =>
-                              info (knstr ^ " " ^ OS.Path.file thyname)
-                          | _ => ()
                   in
-                    if res then recurse retval g
-                    else if keep_going then recurse OS.Process.failure g
-                    else (OS.Process.success, g)
+                    if res orelse keep_going then recurse g
+                    else (false, g)
                   end
                 fun stdprocess () =
                   case #command nI of
@@ -112,12 +104,18 @@ fun 'a graphbuildj1 static_info =
                          | _ => raise Fail ("bad bic tgt = " ^ target_s))
                     | cmd as (BuiltInCmd (BIC_BuildScript thyname, ii)) =>
                       let
-                        val others = find_nodes_by_command g (#dir nI,cmd)
+                        val nodes = find_nodes_by_command g (#dir nI,cmd)
+                        val ok = bc ii
+                            (BuildScript (thyname, deps, extra))
+                            (SML (Script thyname))
+                        val _ = if ok then
+                          Option.app
+                            (fn marker =>
+                                info (marker ^ " " ^ OS.Path.file thyname))
+                            (HM_Progress.note_completion g nodes)
+                          else ()
                       in
-                        k (updall (n::others))
-                          (bc ii
-                              (BuildScript(thyname, deps, #extra nI))
-                              (SML (Script thyname)))
+                        k (updall nodes) ok
                       end
                     | cmd as SomeCmd c =>
                       let
@@ -182,7 +180,7 @@ fun 'a graphbuildj1 static_info =
                   stdprocess()
               end
       in
-        recurse OS.Process.success g
+        recurse g
       end
   in
     build_graph
