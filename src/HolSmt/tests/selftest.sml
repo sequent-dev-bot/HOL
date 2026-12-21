@@ -4595,6 +4595,36 @@ val _ = block (fn () =>
     testutils.OK ()
   end)
 
+(* Replay each polarity even if the installed Z3 selects only one. *)
+val _ = block (fn () =>
+  let
+    open Z3_Proof
+    fun check (label, goal) = run_test (fn () =>
+      let
+        val _ = testutils.tprint label
+        val proof = empty_proof "4.15.3"
+        val root = UNIT_RESOLUTION
+          ([REWRITE goal, ASSERTED (boolSyntax.mk_neg goal)], boolSyntax.F)
+        val steps = Redblackmap.insert (proof_steps proof, 0, root)
+        val th = Thm.CCONTR goal (Z3_ProofReplay.check_proof
+          ([], goal, update_proof_steps proof steps))
+      in
+        if Thm.concl th ~~ goal andalso null (Thm.hyp th) then
+          (check_oracle_tags label th; testutils.OK ())
+        else die (Hol_pp.thm_to_string th)
+      end)
+  in
+    List.app check
+      [("Z3 nth boundary with out-of-range guard",
+        ``smt_seq_nth (xs:int list) i =
+          if i < 0 \/ &LENGTH xs <= i then smt_seq_nth xs i
+          else EL (Num i) xs``),
+       ("Z3 nth boundary with in-range guard",
+        ``smt_seq_nth (xs:int list) i =
+          if 0 <= i /\ ~(&LENGTH xs <= i) then EL (Num i) xs
+          else smt_seq_nth xs i``)]
+  end)
+
 (* Exercise regrouped echoes independently of the installed solver. *)
 val _ = block (fn () =>
   let
@@ -6524,24 +6554,24 @@ in
          ("Z3 selects from a sequence of sets",
           [``(x:int) IN s ==> p``, ``smt_seq_nth [s:int -> bool] 0 x``],
           ``p:bool``, "(select (seq.nth ")] @ string_cases "Z3");
-      run_test (fn () =>
-        let
-          val label = "Z3 emits an indexed function on a recursive list"
-          val translate = Z3.goal_to_SmtLib_translation_for_version
-            (Z3.configured_version ())
-          fun check (_, query) =
-            let
-              val solve = Z3.mk_Z3_fun label (fn _ => ((), query))
-                " -smt2 -file:" (Lib.K Z3.is_sat_file)
-            in
-              case solve recursive_nth of
-                SolverSpec.UNSAT NONE => ()
-              | _ => die "expected unsat Z3 query"
-            end
-        in
-          check_queries translate label recursive_nth
-            ["(Seq (Array List_Smt_tree Int))", "(select (seq.nth "] check
-        end);
+      run_test (fn () => check_replay translate replay_z3_translation
+        "Z3 applies an indexed function to a recursive list" recursive_nth
+        (#1 recursive_nth) ["(Seq (Array List_Smt_tree Int))",
+                            "(select (seq.nth "]);
+      List.app check
+        [("Z3 rewrites an argument of a curried indexed function",
+          [``smt_seq_nth (xs:(int -> int -> int) list) 0 =
+             smt_seq_nth ys 0``],
+          ``smt_seq_nth (xs:(int -> int -> int) list) 0 (x+x) y =
+            smt_seq_nth ys 0 (2*x) y``, "(select (select (seq.nth "),
+         ("Z3 rewrites symbolic list indices",
+          [``smt_seq_nth (xs:int list) i = a``],
+          ``(f:int -> int) (smt_seq_nth (xs:int list) i) = f a``,
+          "(seq.nth "),
+         ("Z3 rewrites concrete list indices",
+          [``smt_seq_nth (xs:int list) 0 = a``],
+          ``(f:int -> int) (smt_seq_nth (xs:int list) 0) = f a``,
+          "(seq.nth ")];
       run_test (fn () =>
         let
           val label = "Z3 refuses a seq.nth residual index of the wrong sort"

@@ -7500,6 +7500,33 @@ local
             Term.type_of right = Type.bool
           end
           handle Feedback.HOL_ERR _ => false
+        fun nth_boundary_application (left as (left_head, _), right) =
+          let
+            val reversed = Term.same_const left_head boolSyntax.conditional
+            val (nth, cond) = if reversed then (right, left) else (left, right)
+          in
+            case (nth, cond) of
+              ((nth_head, seq :: index :: xs), (cond_head, p :: a :: b :: ys)) =>
+                let
+                  val _ = Term.same_const nth_head (Term.prim_mk_const
+                      {Thy = "HolSmt", Name = "smt_seq_nth"}) andalso
+                    Term.same_const cond_head boolSyntax.conditional andalso
+                    not (null xs) andalso length xs = length ys orelse
+                    raise ERR "skeleton_congruence" "skeleton heads differ"
+                  val (state', prefix) = child (state, l, r)
+                    (Term.list_mk_comb (nth_head, [seq, index]),
+                     boolSyntax.mk_cond (p, a, b))
+                  fun apply (x, y, (state, th)) =
+                    let
+                      val (state', argument) = child (state, l, r) (x, y)
+                    in (state', Thm.MK_COMB (th, argument)) end
+                in
+                  if reversed then
+                    ListPair.foldlEq apply (state', Thm.SYM prefix) (ys, xs)
+                  else ListPair.foldlEq apply (state', prefix) (xs, ys)
+                end
+            | _ => raise ERR "skeleton_congruence" "skeleton heads differ"
+          end
         val result =
           if boolSyntax.is_neg l andalso boolSyntax.is_neg r then
             unary boolSyntax.dest_neg (state, l, r)
@@ -7518,16 +7545,21 @@ local
             quantified boolSyntax.dest_exists (state, l, r)
           else if Term.is_comb l andalso Term.is_comb r then
             let
-              val _ = same_head (l, r)
-              val (left_operator, left_operand) = Term.dest_comb l
-              val (right_operator, right_operand) = Term.dest_comb r
-              val (state', operator_theorem) = child (state, l, r)
-                (left_operator, right_operator)
-              val (state'', operand_theorem) = child (state', l, r)
-                (left_operand, right_operand)
+              val left as (left_head, _) = boolSyntax.strip_comb l
+              val right as (right_head, _) = boolSyntax.strip_comb r
             in
-              (state'', Thm.MK_COMB
-                (operator_theorem, operand_theorem))
+              if Term.aconv left_head right_head then
+                let
+                  val (left_operator, left_operand) = Term.dest_comb l
+                  val (right_operator, right_operand) = Term.dest_comb r
+                  val (state', operator_theorem) = child (state, l, r)
+                    (left_operator, right_operator)
+                  val (state'', operand_theorem) = child (state', l, r)
+                    (left_operand, right_operand)
+                in
+                  (state'', Thm.MK_COMB (operator_theorem, operand_theorem))
+                end
+              else nth_boundary_application (left, right)
             end
           else
             raise ERR "skeleton_congruence"
