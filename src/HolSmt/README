@@ -534,6 +534,12 @@ whose element type leads back to the list itself (`tree list` for
 used only for the other lists, since a datatype recursing through Seq is
 nested-recursive, which cvc5 rejects.
 
+For cvc5, a datatype constructor requires the SMT sorts declared from its
+HOL field types. When a collection argument uses a different sort, strict
+translation reports an unsupported field. With
+`drop_untranslatable_assumptions` enabled, translation omits the offending
+assumption. First-order array-encoded set fields have compatible sorts.
+
 The Datatypes row's checked selector replay applies to parser-native selector
 case terms.  It is not, by itself, a claim about HOL destructor constants.
 Before emission, applications of TypeBase-registered destructors to symbolic

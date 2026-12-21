@@ -5960,9 +5960,6 @@ local
       end
     fun translate_constructor_application acc rator rands =
       let
-        val _ = carrier_is_constructor rator
-        val _ = not (List.exists array_collection rands) orelse
-          raise ERR "translate_term" "Array-valued constructor argument"
         val (doms, data_ty) = metadata_strip_fun (carrier_type_of rator)
         val _ = not (metadata_datatype_excluded data_ty) orelse
           raise ERR "translate_term" "excluded datatype constructor"
@@ -5970,6 +5967,21 @@ local
         val _ =
           if List.length rands = arity then ()
           else raise ERR "translate_term" "partial constructor application"
+        (* Field sorts come from the HOL type, independently of markers. *)
+        fun incompatible_field field =
+          (!(current_bag_backend ()) <> Z3ArrayBag andalso
+           carrier_is_marked_bag_term field) orelse
+          ((!(current_set_backend ()) = CVC5NativeSet orelse
+            (regime = HigherOrder Standard27 andalso
+             !(current_set_backend ()) = CVC5ArraySet)) andalso
+           carrier_is_marked_set_term field)
+        val _ =
+          if carrier_is_constructor rator andalso
+             List.exists incompatible_field rands then
+            raise (#commit_error operations)
+              ((#syntax_error operations) "translate_term"
+               "cvc5 collection in datatype field")
+          else ()
         val (((tydict, tmdict), typedecls), _) = ensure_type (acc, data_ty)
         val (_, cname, _) = constructor_info_for tydict data_ty rator
         val tmdict = term_insert (tmdict, (ordinary_key (rator, arity)), cname)

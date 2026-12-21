@@ -4414,6 +4414,62 @@ val _ = block (fn () =>
     proves cvc ([], ``a <= 5 ==> a * b <= 5 * (b:num)``)
   end)
 
+val _ = block (fn () =>
+  if not (CVC.is_configured ()) then () else
+  let
+    val conclusion = ``(i:int) <= j``
+    val order = ``(i:int) < j``
+    val bag = [``FINITE_BAG (b:int -> num)``, ``BAG_IN (x:int) b``]
+    val direct = ``SOME (b:int -> num) = q``
+    val paired = ``(let (k,v) = (b:int -> num, 1:num)
+                    in if k = f then 3:num else 0) = n``
+    val translate = CVC.goal_to_SmtLib_translation
+    val drop = Thread_Data.setmp
+      SmtLib.drop_untranslatable_assumptions (SOME true) translate
+    fun reject (label, premises, unsupported) =
+      let
+        val _ = testutils.tprint ("cvc5 datatype field: " ^ label)
+        val kept = premises @ [order]
+        val goal = (kept @ [unsupported], conclusion)
+        val _ = (ignore (translate goal); die "accepted a collection field")
+          handle Feedback.HOL_ERR e =>
+            if String.isSubstring "cvc5 collection in datatype field"
+                 (Feedback.message_of e)
+            then () else die (Feedback.message_of e)
+        val (translation, _) = drop goal
+        val (sent, target) = SmtLib.sent_goal translation goal
+      in
+        if target ~~ conclusion andalso
+           ListPair.allEq (fn (x,y) => x ~~ y) (sent, kept)
+        then testutils.OK ()
+        else die "sent assumptions differ from the supported premises"
+      end
+    fun control (label, premises) =
+      let
+        val _ = testutils.tprint ("cvc5 datatype field: " ^ label)
+        val assumptions = premises @ [order]
+        val thm = Tactical.TAC_PROOF
+          ((assumptions, conclusion), HolSmtLib.CVC_TAC)
+        val _ = check_oracle_tags label thm
+      in
+        if Thm.concl thm ~~ conclusion andalso
+           HOLset.equal (Thm.hypset thm, HOLset.addList
+             (Term.empty_tmset, assumptions))
+        then testutils.OK ()
+        else die ("unexpected theorem: " ^ Hol_pp.thm_to_string thm)
+      end
+  in
+    List.app reject
+      [("paired LET over an array bag", bag, paired),
+       ("constructor over an array bag",
+        bag @ [``BAG_IN (x:int) (a:int -> num)``], direct),
+       ("constructor over a native bag", bag, direct)];
+    List.app control
+      [("unmarked tuple", [``(f:int -> num, 1:num) = p``]),
+       ("compatible array set",
+        [``(x:int) IN (s:int -> bool)``, ``SOME (s:int -> bool) = q``])]
+  end)
+
 val () =
   case List.rev (!failures) of
     [] => print "\n done, all tests successful.\n"
