@@ -482,13 +482,20 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val dir = scratch ++ ("rescan-j" ^ Int.toString jobs)
             val _ = OS.FileSys.mkDir dir
             val _ = HOLFileSys.chDir dir
-            val _ = List.app (fn f => write_file f (read_file (fixtures ++ f)))
-                             ["addMLdep1Script.sml", "MLdepLib.sml"]
+            val _ = List.app OS.FileSys.mkDir ["producer", "lib"]
+            val _ = write_file "Holmakefile" "INCLUDES = producer\n"
+            val _ = write_file "producer/Holmakefile" "INCLUDES = ../lib\n"
+            val _ = write_file "producer/addMLdep1Script.sml"
+                               (read_file (fixtures ++ "addMLdep1Script.sml"))
+            val _ = write_file "lib/MLdepLib.sml"
+                               (read_file (fixtures ++ "MLdepLib.sml"))
+            val built = run_holmake_out
+                ["--no-cache", "-j" ^ Int.toString jobs,
+                 "producer/addMLdep1Theory.uo"]
+            val _ = HOLFileSys.chDir "producer"
             val _ = write_file "read.sml"
                 "val _ = load \"addMLdep1Theory\";\n\
                 \val _ = if MLdepLib.x = 3 then () else raise Fail \"bad value\"\n"
-            val built = run_holmake_out
-                ["--no-cache", "-j" ^ Int.toString jobs, "addMLdep1Theory.uo"]
           in
             if OS.Process.isSuccess built andalso
                OS.Process.isSuccess (Systeml.systeml_out {outfile = "loaded"}

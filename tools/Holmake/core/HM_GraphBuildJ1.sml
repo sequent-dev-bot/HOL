@@ -116,7 +116,10 @@ fun 'a graphbuildj1 static_info =
                           else ()
                         fun update status g =
                             updall nodes status
-                              (if ok then rescan_theory_deps diagK nI g else g)
+                              (if ok then rescan_theory_deps
+                                   {diag = diagK, tgtfatal = tgtfatal,
+                                    on_pending = ignore} nI g
+                               else g)
                       in
                         k update ok
                       end

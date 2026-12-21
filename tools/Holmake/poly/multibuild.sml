@@ -252,47 +252,48 @@ fun graphbuild optinfo g =
           drain_dirreports (); cmd
         end
 
-    fun tgtcompletion_cb dirmap =
-        if not (is_multidir dirmap) then fn _ => ()
-        else
-          let
-            fun foldthis (d,n,A) =
-                (diag (dirname (hmdir.toAbsPath d) ^ " has " ^
-                       Int.toString n ^
-                       " targets to build");
-                 Map.insert(A, d, {good = ref 0, bad = ref 0, tgt = n,
-                                   goodthys = ref 0, reported = ref false,
-                                   elapsed = ref Time.zeroTime}))
-            val dirprogress_map =
-                Map.foldl foldthis (Map.mkDict hmdir.compare) dirmap
-          in
-            fn (dir, n, nthys, goodp, t) =>
-               let
-                 val {tgt,good,bad,goodthys,reported,elapsed} =
-                     Map.find(dirprogress_map, dir)
-                 val _ = if goodp then (good := !good + n;
-                                        goodthys := !goodthys + nthys)
-                         else bad := !bad + n
-                 val _ = elapsed := Time.+(!elapsed, t)
-               in
-                 (* the counts can be pushed past tgt more than once: a
-                    theory rescan can return an already-Succeeded node to
-                    Pending, so report only the first crossing, on the
-                    figures as they stood then *)
-                 if not (!reported) andalso !good + !bad >= tgt then
-                   let
-                     val thys = !goodthys and fails = !bad
-                     and taken = !elapsed
-                   in
-                     reported := true;
-                     queue_dirreport
-                       (fn () => dircomplete dir (thys,fails) taken)
-                   end
-                 else ()
-               end
-          end
+    val report_initial_dirs = is_multidir dirmap
+    fun dir_progress dir total =
+        (diag (dirname (hmdir.toAbsPath dir) ^ " has " ^
+               Int.toString total ^ " targets to build");
+         {good = ref 0, bad = ref 0, tgt = ref total,
+          goodthys = ref 0, reported = ref false, elapsed = ref Time.zeroTime})
+    val dirprogress_map =
+        ref (Map.foldl
+               (fn (d,n,m) => Map.insert (m, d, dir_progress d n))
+               (Map.mkDict hmdir.compare) dirmap)
+    fun progress_for dir =
+        case Map.peek (!dirprogress_map, dir) of
+            SOME p => p
+          | NONE =>
+              let val p = dir_progress dir 0
+              in dirprogress_map := Map.insert (!dirprogress_map, dir, p); p
+              end
+    fun note_pending dir =
+        let val {tgt, ...} = progress_for dir
+        in tgt := !tgt + 1 end
 
-
+    fun tgtcomplete (dir, n, nthys, goodp, t) =
+        let
+          val {tgt,good,bad,goodthys,reported,elapsed} = progress_for dir
+          val _ = if goodp then (good := !good + n;
+                                 goodthys := !goodthys + nthys)
+                  else bad := !bad + n
+          val _ = elapsed := Time.+(!elapsed, t)
+        in
+          (* A rescan can reopen a target after the first report. *)
+          if not (!reported) andalso !good + !bad >= !tgt andalso
+             (report_initial_dirs orelse Map.numItems (!dirprogress_map) > 1)
+          then
+            let
+              val thys = !goodthys and fails = !bad
+              and taken = !elapsed
+            in
+              reported := true;
+              queue_dirreport (fn () => dircomplete dir (thys,fails) taken)
+            end
+          else ()
+        end
 
     (* Pass the layout to children, replacing inherited root variables. *)
     val (layout_env, inherited_env) =
@@ -311,8 +312,6 @@ fun graphbuild optinfo g =
     fun cline_to_command (s, args) = {executable = s, nm_args = args, env = env}
     fun shell_command s =
       {executable = "/bin/sh", nm_args = ["/bin/sh", "-c", s], env = env}
-
-    val tgtcomplete = tgtcompletion_cb dirmap
 
     val project_root = HMProject.find_root { start = OS.FileSys.getDir() }
 
@@ -515,7 +514,9 @@ fun graphbuild optinfo g =
                   let
                     val _ = diag ("Setting up for target >" ^ target_s ^
                                   "< with bic " ^ bic_toString bic)
-                    val rescan = HM_DepGraph.rescan_theory_deps diag nI
+                    val rescan = HM_DepGraph.rescan_theory_deps
+                        {diag = diag, tgtfatal = tgtfatal,
+                         on_pending = note_pending} nI
                     fun bresk bres g =
                       case bres of
                         BR_OK =>

@@ -80,12 +80,12 @@ sig
   val updnode_tgtstatus : node * target_status -> 'a t -> 'a t
   val updnode_fully : node * 'a nodeInfo -> 'a t -> 'a t
 
+  (* Add edges discovered in a generated theory's source after export.
+     Report newly needed prerequisites that --no_prereqs excluded, and
+     notify the scheduler of newly pending targets. *)
   val rescan_theory_deps :
-      (string -> unit) -> 'a nodeInfo -> 'a t -> 'a t
-    (* Append (dep_node, dep_target) to `node`'s `#dependencies` list.
-       No-op if the edge already exists.  Used by `multibuild` to
-       record deps discovered during dispatch (see the post-BIC_BuildScript
-       rescan of generated `*Theory.sml`). *)
+      {diag : string -> unit, tgtfatal : string -> unit,
+       on_pending : dir -> unit} -> 'a nodeInfo -> 'a t -> 'a t
 
   (* File-hash memo (used by HM_Cachekey to avoid re-hashing shared
      dependencies during a single Holmake invocation). *)

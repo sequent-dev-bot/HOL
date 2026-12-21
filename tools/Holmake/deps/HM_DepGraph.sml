@@ -413,9 +413,11 @@ fun nodeInfo_toJSON (n, nI : 'a nodeInfo) =
       apSING "\n}"
     end
 
-fun mark_needed nodes g =
+fun mark_needed note_needed nodes g =
     let
-      fun setneeded f n g = updnode_tgtstatus(n,f{needed=true}) g
+      fun setneeded status n nI g =
+          (note_needed (setStatus status nI);
+           updnode_tgtstatus (n, status) g)
       fun work visited wlist g =
           case wlist of
               [] => g
@@ -429,17 +431,19 @@ fun mark_needed nodes g =
                     work (Binaryset.add(visited, n))
                          (map #1 (command_dependencies g nI) :: ns :: rest)
                          (case #status nI of
-                              Pending {needed=false} => setneeded Pending n g
-                            | Failed  {needed=false} => setneeded Failed  n g
+                              Pending {needed=false} =>
+                                setneeded (Pending {needed=true}) n nI g
+                            | Failed {needed=false} =>
+                                setneeded (Failed {needed=true}) n nI g
                             | _ => g)
     in
       work (Binaryset.empty node_compare) [nodes] g
     end
 
 fun mkneeded tgts g =
-    mark_needed (List.mapPartial (target_node g) tgts) g
+    mark_needed ignore (List.mapPartial (target_node g) tgts) g
 
-fun add_dependency n (dn, dt) (g : 'a t) : 'a t =
+fun add_dependency note_needed n (dn, dt) (g : 'a t) : 'a t =
     case peeknode g n of
         NONE => raise NoSuchNode
       | SOME nI =>
@@ -456,7 +460,8 @@ fun add_dependency n (dn, dt) (g : 'a t) : 'a t =
                     NONE => raise NoSuchNode
                   | SOME dnI => #status dnI <> Succeeded
             val nI = if dep_unbuilt andalso #status nI = Succeeded then
-                       setStatus (Pending{needed=true}) nI
+                       let val needed = setStatus (Pending {needed=true}) nI
+                       in note_needed needed; needed end
                      else nI
             val g = fupd_nodes
               (fn m =>
@@ -465,14 +470,29 @@ fun add_dependency n (dn, dt) (g : 'a t) : 'a t =
               g
           in
             if dep_unbuilt andalso #status nI = Pending {needed = true}
-            then mark_needed [dn] g
+            then mark_needed note_needed [dn] g
             else g
           end
 
+fun no_prereqs_message target =
+    "Needed target " ^ tgt_toString target ^
+    " is missing, and --no_prereqs stops it being built"
+
 (* Exported theory sources can mention modules (via add_ML_dependency)
    that the scheduler could not see when it first built the graph. *)
-fun rescan_theory_deps diag (nI : 'a nodeInfo) g =
-    case #command nI of
+fun rescan_theory_deps {diag, tgtfatal, on_pending} (nI : 'a nodeInfo) g =
+    let
+      fun note_needed (needed : 'a nodeInfo) =
+          case #status needed of
+              Pending _ => on_pending (#dir needed)
+            | Failed _ =>
+                (* Only mk_dirneeded can fail an unneeded target that has
+                   a command. Postmortem reports absent targets without one. *)
+                if #command needed = NoCmd then ()
+                else tgtfatal (no_prereqs_message (#target needed))
+            | _ => ()
+    in
+      case #command nI of
         BuiltInCmd (BIC_BuildScript thy, {preincludes, includes}) =>
           let
             val dir = #dir nI
@@ -486,7 +506,8 @@ fun rescan_theory_deps diag (nI : 'a nodeInfo) g =
                       let val target = resolve path
                       in case target_node g target of
                              NONE => g
-                           | SOME n => add_dependency uo (n, target) g
+                           | SOME n =>
+                               add_dependency note_needed uo (n, target) g
                       end
                 in
                   List.foldl add g deps
@@ -501,6 +522,7 @@ fun rescan_theory_deps diag (nI : 'a nodeInfo) g =
                         | Holdep.Holdep_Error _ => g)
           end
       | _ => g
+    end
 
 fun mk_dirneeded report d g =
     let
@@ -516,9 +538,8 @@ fun mk_dirneeded report d g =
                 (true, Pending _) => setStatus Succeeded nI
               | (false, Pending {needed}) =>
                 ((if needed then
-                    report ("Needed target " ^ tgt_toString (#target nI) ^
-                            " is missing, and --no_prereqs stops it being\
-                            \ built outside " ^ hmdir.toAbsPath d)
+                    report (no_prereqs_message (#target nI) ^
+                            " outside " ^ hmdir.toAbsPath d)
                   else ());
                  setStatus(Failed{needed=needed})nI)
               | _ => nI
