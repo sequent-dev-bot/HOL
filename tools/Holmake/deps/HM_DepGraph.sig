@@ -129,9 +129,10 @@ sig
   val find_runnable : 'a t -> (node * 'a nodeInfo) option
   val find_runnable_pred :
       ('a nodeInfo -> bool) -> 'a t -> (node * 'a nodeInfo) option
-    (* Scans nodes in id order; returns the first runnable node (i.e.
-       Pending{needed=true} with all deps Succeeded) for which the
-       predicate also holds.  Predicate is expected to be cheap and
+    (* Scans nodes in id order for the first needed pending node whose
+       command prerequisites have succeeded and for which the predicate
+       holds.  A script's command prerequisites span its output group.
+       The predicate is expected to be cheap and
        free of observable side effects -- it may be invoked many
        times across successive scheduler turns and on each
        candidate. *)

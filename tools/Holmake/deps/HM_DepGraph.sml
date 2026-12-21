@@ -270,6 +270,26 @@ fun add_dependency n (dn, dt) (g : 'a t) : 'a t =
               g
           end
 
+(* One command settles the whole group. Its internal edges neither block
+   it nor count as unbuilt prerequisites. *)
+fun outside_deps g ns =
+    let
+      fun inside m = List.exists (fn k => k = m) ns
+      fun deps n =
+          case peeknode g n of
+              NONE => raise NoSuchNode
+            | SOME nI => #dependencies nI
+    in
+      List.concat
+        (map (fn n => List.filter (fn (m, _) => not (inside m)) (deps n)) ns)
+    end
+
+fun command_dependencies g (nI : 'a nodeInfo) =
+    case #command nI of
+        cmd as BuiltInCmd (BIC_BuildScript _, _) =>
+          outside_deps g (find_nodes_by_command g (#dir nI, cmd))
+      | _ => #dependencies nI
+
 (* Three-way probe so `find_runnable_pred`'s scan can terminate on the
    first NoNode without a second peeknode. *)
 datatype 'a probe = NoNode | NotRunnable | Runnable of 'a nodeInfo
@@ -278,8 +298,8 @@ fun probe g P i =
         NONE => NoNode
       | SOME nI =>
         if #status nI = Pending{needed=true} andalso
-           List.all (fn (j,_) => #status (valOf (peeknode g j)) = Succeeded)
-                    (#dependencies nI) andalso
+           List.all (fn (j,_) => nodeStatus g j = Succeeded)
+                    (command_dependencies g nI) andalso
            P nI
         then Runnable nI
         else NotRunnable
@@ -456,7 +476,7 @@ fun mkneeded tgts g =
                     NONE => raise NoSuchNode
                   | SOME nI =>
                     work (Binaryset.add(visited, n))
-                         (map #1 (#dependencies nI) :: ns :: rest)
+                         (map #1 (command_dependencies g nI) :: ns :: rest)
                          (case #status nI of
                               Pending {needed=false} => setneeded Pending n g
                             | Failed  {needed=false} => setneeded Failed  n g
@@ -573,6 +593,9 @@ fun postmortem logfinished (outs : Holmake_tools.output_functions) (status,g) =
           if not (null fs') then
             tgtfatal ("Don't know how to build necessary target(s): " ^
                       concatWithf (tgt_toString o nI_target) ", " fs')
+          else if null fs then
+            tgtfatal ("No runnable targets. Blocked targets: " ^
+                      concatWithf (tgt_toString o nI_target) ", " ps)
           else ();
           (logfinished false; OS.Process.failure)
         end
@@ -611,20 +634,6 @@ fun topo_sort g =
             | SOME n => recurse (visit(n,A))
     in
       recurse (Set.empty node_compare, unmarked, [])
-    end
-
-(* One command settles the whole group. Its internal edges neither block
-   it nor count as unbuilt prerequisites. *)
-fun outside_deps g ns =
-    let
-      fun inside m = List.exists (fn k => k = m) ns
-      fun deps n =
-          case peeknode g n of
-              NONE => raise NoSuchNode
-            | SOME nI => #dependencies nI
-    in
-      List.concat
-        (map (fn n => List.filter (fn (m, _) => not (inside m)) (deps n)) ns)
     end
 
 (* ----------------------------------------------------------------------

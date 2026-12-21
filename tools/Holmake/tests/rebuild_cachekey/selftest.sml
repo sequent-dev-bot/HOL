@@ -397,6 +397,37 @@ in
   OK()
 end
 
+val _ = if Systeml.ML_SYSNAME <> "poly" then () else
+    let
+      val _ = tprint "Script groups build prerequisites of every output"
+      fun check jobs =
+          let
+            val dir = scratch ++ ("group-j" ^ Int.toString jobs)
+            val _ = OS.FileSys.mkDir dir
+            val _ = HOLFileSys.chDir dir
+            val _ = write_file "Holmakefile" "baseTheory.dat: zzzLib.uo\n"
+            val _ = write_file "zzzLib.sml"
+                ("val out = TextIO.openOut \"load-order\"\n" ^
+                 "val _ = TextIO.output (out, \"module\\n\")\n" ^
+                 "val _ = TextIO.closeOut out\n")
+            val _ = write_file "baseScript.sml"
+                (baseScript_v1 ^
+                 "val out = TextIO.openAppend \"load-order\"\n" ^
+                 "val _ = TextIO.output (out, \"script\\n\")\n" ^
+                 "val _ = TextIO.closeOut out\n")
+            val status = run_holmake_out
+                ["--no-cache", "--rebuild=cachekey",
+                 "-j" ^ Int.toString jobs, "baseTheory.sml"]
+          in
+            if OS.Process.isSuccess status andalso
+               read_file "load-order" = "module\nscript\n" then ()
+            else die "Script group ran before its prerequisite"
+          end
+    in
+      List.app check [1, 2];
+      OK()
+    end
+
 (* --- cleanup -------------------------------------------------------- *)
 
 val _ = HOLFileSys.chDir testRoot
