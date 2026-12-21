@@ -442,6 +442,36 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
       OK()
     end
 
+val _ = let
+  val _ = tprint "Local file inputs keep their script-relative names"
+  val project = scratch ++ "local-inputs"
+  val _ = OS.FileSys.mkDir project
+  val _ = write_file (project ++ "holproject.toml")
+      "name = \"LOCAL_INPUTS\"\nholmake = false\n"
+  fun prepare dir other content =
+      let val path = project ++ dir
+          val _ = OS.FileSys.mkDir path
+          val _ = write_file (path ++ "baseScript.sml") baseScript_v1
+          val _ = write_file (path ++ "Holmakefile")
+              ("baseTheory.sml: parameters.txt ../" ^ other ^
+               "/parameters.txt\n")
+      in write_file (path ++ "parameters.txt") content end
+  val _ = prepare "a" "b" "F\n"
+  val _ = prepare "b" "a" "T\n"
+  fun key dir =
+      let
+        val _ = HOLFileSys.chDir (project ++ dir)
+        val status = Systeml.systeml_out {outfile = "key"}
+            ([Holmake] @ holstate_args @ ["--no-cache", "--cachekey",
+                                         "baseTheory"])
+        val _ = if OS.Process.isSuccess status then ()
+                else die "Could not query a local file input key"
+      in read_file "key" end
+in
+  if key "a" <> key "b" then OK()
+  else die "Different local inputs had the same shared key"
+end
+
 val _ = if Systeml.ML_SYSNAME <> "poly" then () else
     let
       val _ = tprint "Generated theory dependencies make progress"

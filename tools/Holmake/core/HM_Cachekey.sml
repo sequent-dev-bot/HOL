@@ -249,13 +249,19 @@ fun compute is_regular proof_startup g raw_deps heap ordered =
       fun ordinary d =
           case hm_target.filepart d of Unhandled _ => true | _ => false
       fun input_name dep =
-          let val path = tgt_toString dep
-              val portable = holpathdb.reverse_lookup {path = path}
+          let
+            val path = tgt_toString dep
+            val relative = OS.Path.mkRelative
+                             {path = path, relativeTo = FileSys.getDir ()}
+                           handle OS.Path.Path => path
+            val {isAbs, arcs, ...} = OS.Path.fromString relative
+            val external = isAbs orelse
+                           (case arcs of ".." :: _ => true | _ => false)
           in
-            if portable <> path then portable
-            else OS.Path.mkRelative {path = path,
-                                     relativeTo = FileSys.getDir ()}
-                 handle OS.Path.Path => path
+            if external then
+              let val portable = holpathdb.reverse_lookup {path = path}
+              in if portable = path then relative else portable end
+            else relative
           end
       (* Only direct file prerequisites count here. The transitive ML
          graph can contain other directories' heaps or build tools. *)
