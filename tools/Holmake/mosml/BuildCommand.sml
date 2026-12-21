@@ -34,7 +34,28 @@ fun unquote_to intp file1 file2 =
 
 val failed_script_cache = ref (Binaryset.empty String.compare)
 
-fun cachekey proof_startup g _ _ thy _ =
+fun script_startup proof_startup g {preincludes, includes} thy =
+    case proof_startup of
+        NONE => (NONE, NONE)
+      | SOME name =>
+          let
+            val file = name ^ ".uo"
+            val selected =
+                List.find (fn p => FileSys.access (p, []))
+                  (file :: map (fn d => Path.concat (d, file))
+                               (preincludes @ includes))
+            val dep = Option.map hm_target.filestr_to_tgt selected
+          in
+            case dep of
+                SOME root =>
+                  if hm_target.tgtexists_readable root andalso
+                     HM_Cachekey.startup_requires_theory g [root] thy
+                  then (NONE, NONE)
+                  else (proof_startup, dep)
+              | NONE => (proof_startup, NONE)
+          end
+
+fun script_cachekey (startup, root) g thy =
     let
       open HM_DepGraph
       (* All outputs of a script share the same stamp. *)
@@ -46,8 +67,11 @@ fun cachekey proof_startup g _ _ thy _ =
                 ("/bin/sh", ["-c", "test -f \"$1\"", "sh", path])))
           else not (OS.FileSys.isDir path)
     in
-      HM_Cachekey.compute_for_deps is_regular proof_startup g deps
+      HM_Cachekey.compute_for_link is_regular startup g deps root
     end
+
+fun cachekey proof_startup g ii _ thy _ =
+    script_cachekey (script_startup proof_startup g ii thy) g thy
 
 fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
   val {optv,actual_overlay,SIGOBJ,outs,hmenv,...} = buildinfo
@@ -134,6 +158,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           val _ = not (Binaryset.member(!failed_script_cache, s)) orelse
                   (print ("Not re-running "^s^"Script; believe it will fail\n");
                    raise CompileFailed)
+          val startup as (mode, _) = script_startup proof_startup g ii s
           val scriptsml_file = SML (Script s)
           val scriptsml = fromFile scriptsml_file
           val script   = s^"Script"
@@ -146,7 +171,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           val _ = print ("Linking "^scriptuo^
                          " to produce theory-builder executable\n")
           val objectfiles0 =
-              (case proof_startup of
+              (case mode of
                    NONE => [scriptuo]
                  | SOME m => [m ^ ".uo", scriptuo])
           val objectfiles =
@@ -187,7 +212,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                          failed_script_cache :=
                            Binaryset.add(!failed_script_cache, s)
                        else
-                         (case #1 (cachekey proof_startup g ii () s deps) of
+                         (case #1 (script_cachekey startup g s) of
                               HM_Cachekey.Key k =>
                                 HM_Cachekey.write_stamp stamp_path k
                             | _ => ())

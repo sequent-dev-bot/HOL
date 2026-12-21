@@ -15,9 +15,10 @@ sig
          | Unavailable of string
 
   (* Both functions memoise per-dependency file hashes on the returned graph. *)
-  val compute_for_deps :
+  val compute_for_link :
       (string -> bool) -> string option ->
       'a HM_DepGraph.t -> Holmake_tools.dep list ->
+      Holmake_tools.dep option ->
       compute_result * 'a HM_DepGraph.t
 
   (* Poly/ML load records carry ordered module and source references. *)
@@ -29,6 +30,13 @@ sig
        load_path : unit -> string list, preloaded : string list,
        heap_key : string, may_replay : bool} ->
       compute_result * 'a HM_DepGraph.t
+
+  (* Check the graph and the actual module/source paths read at startup. *)
+  val startup_requires_theory :
+      'a HM_DepGraph.t -> Holmake_tools.dep list -> string -> bool
+  val startup_loads_theory :
+      'a HM_DepGraph.t -> string -> (unit -> string list) ->
+      string list -> string -> bool
 
   (* Filesystem helpers for cachekey stamp files.  Each theory-target
      .dat file has a sibling .cachekey file recording the cachekey of

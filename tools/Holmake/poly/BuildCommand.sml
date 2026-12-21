@@ -158,27 +158,51 @@ fun has_interface ct deps =
     let val ui = UI (HOLFileSys.map_CodeType OS.Path.file ct)
     in List.exists (fn d => hm_target.filepart d = ui) deps end
 
+fun load_path () =
+    let
+      val cwd = FileSys.getDir ()
+      val paths = ref [SIGOBJ]
+      val _ = ReadHMF.extend_path_with_includes_quietly paths
+      val project_dirs =
+          case HMProject.find_root {start = cwd} of
+              NONE => []
+            | SOME root =>
+                (let val cfg = HMProject.load {root = root}
+                 in (if #holmake cfg then HMProject.discover_dirs cfg
+                     else []) @ #external_includes cfg
+                 end handle Fail _ => [])
+    in
+      cwd :: (project_dirs @ !paths)
+    end
+
+fun custom_heap (extra : GraphExtra.t) =
+    Option.map (HM_HeapKey.is_standard o tgt_toString) (#holheap extra) =
+    SOME false
+
+fun script_startup proof_startup g extra thy =
+    case proof_startup of
+        NONE => NONE
+      | SOME startup =>
+          let
+            (* A custom heap can supply a different search path. Only
+               recognise the startup module in cwd for such a heap. *)
+            val path = if custom_heap extra then fn () => [FileSys.getDir ()]
+                       else load_path
+          in
+            (* A startup prerequisite cannot run the module it builds. *)
+            if HM_Cachekey.startup_loads_theory g startup path
+                                               polyBootstrapModules thy
+            then NONE
+            else proof_startup
+          end
+
 fun script_cachekey proof_startup g (extra : GraphExtra.t) thy deps
                     (compile_deps, modules) =
     let
       val script = thy ^ "Script"
       val interface = if has_interface (Script thy) compile_deps
                       then SOME (script ^ ".ui") else NONE
-      val cwd = FileSys.getDir ()
       val heap_path = Option.map tgt_toString (#holheap extra)
-      fun load_path () =
-          let
-            val paths = ref [SIGOBJ]
-            val _ = ReadHMF.extend_path_with_includes_quietly paths
-            val project_dirs =
-                case HMProject.find_root {start = cwd} of
-                    NONE => []
-                  | SOME root =>
-                      (let val cfg = HMProject.load {root = root}
-                       in (if #holmake cfg then HMProject.discover_dirs cfg
-                           else []) @ #external_includes cfg
-                       end handle Fail _ => [])
-          in cwd :: (project_dirs @ !paths) end
     in
       if not (#keyable extra) then
         (HM_Cachekey.Unavailable "theory startup inputs are not cacheable", g)
@@ -187,8 +211,7 @@ fun script_cachekey proof_startup g (extra : GraphExtra.t) thy deps
           SOME heap =>
             (* A custom heap can restore an unknown load path for the
                named proof startup module. *)
-            if isSome proof_startup andalso
-               Option.map HM_HeapKey.is_standard heap_path = SOME false
+            if isSome proof_startup andalso custom_heap extra
             then
               (HM_Cachekey.Unavailable
                  ("cannot determine the proof startup load path " ^
@@ -235,7 +258,8 @@ fun cachekey proof_startup g {preincludes, includes} extra thy deps =
     let
       val {key_deps, load_deps} = script_deps g (script_nodes g thy) deps
     in
-      script_cachekey proof_startup g extra thy key_deps
+      script_cachekey (script_startup proof_startup g extra thy)
+                      g extra thy key_deps
         (compile_inputs (fn _ => ()) (SML (Script thy))
                         (preincludes @ includes) load_deps [])
     end
@@ -378,7 +402,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
         compile_inputs diag file include_flags deps []
       end
     val compile = poly_compile warn diag true
-    fun setup_script s inputs extras = let
+    fun setup_script proof_startup s inputs extras = let
       val script = s^"Script"
       val scriptuo = script^".uo"
       val scriptui = script^".ui"
@@ -512,6 +536,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
         | BuildScript (s, deps, extra : GraphExtra.t) =>
           let
             val nodes = script_nodes g s
+            val startup = script_startup proof_startup g extra s
             val {key_deps, load_deps} = script_deps g nodes deps
             val inputs = get_compile_inputs (SML (Script s)) load_deps
             val expecteds = map (fn ext => s ^ "Theory." ^ ext)
@@ -534,7 +559,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                    null (HM_DepGraph.missing_outputs g nodes)
                 then HM_Cachekey.read_stamp stamp_path else NONE
             val rechecked =
-                Option.map (fn _ => #1 (script_cachekey proof_startup
+                Option.map (fn _ => #1 (script_cachekey startup
                   (HM_DepGraph.clear_file_hashes g) extra s key_deps inputs))
                   stamp
             val current =
@@ -546,12 +571,12 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
               (diag (fn _ => s ^ ": cachekey matches stamp after locking");
                BR_OK)
             else let
-              val (scriptetc, objectfiles) = setup_script s inputs []
+              val (scriptetc, objectfiles) = setup_script startup s inputs []
               val _ = HM_Cachekey.remove_stamp stamp_path
               val ck = case rechecked of
                            SOME ck => ck
-                         | NONE => #1 (script_cachekey proof_startup
-                                               g extra s key_deps inputs)
+                         | NONE => #1 (script_cachekey startup g extra s
+                                                       key_deps inputs)
               val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
               fun on_success () =
                   (case ck of
@@ -591,7 +616,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                 [filestr_to_tgt fakescript_str]
             val inputs = get_compile_inputs (SML (Script s)) deps
             val ((script,inters),objectfiles) =
-                setup_script s inputs loggingextras
+                setup_script (script_startup proof_startup g extra s0)
+                             s inputs loggingextras
           in
             run_script NONE (HM_Cachekey.Unavailable "article build") g extra
                        (script,fakescript_str :: inters) objectfiles

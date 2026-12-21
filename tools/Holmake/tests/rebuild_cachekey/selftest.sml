@@ -473,40 +473,62 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
 val _ = if Systeml.ML_SYSNAME <> "poly" then () else
     let
       val _ = tprint "A theory loaded by fastbuild changes the script key"
-      val dir = scratch ++ "fast-config"
-      val _ = OS.FileSys.mkDir dir
-      val _ = HOLFileSys.chDir dir
-      val _ = write_file "fastbuild.sml"
-          "val _ = Globals.goal_line := Bool.toString (Term.aconv\n\
-          \  (boolSyntax.lhs (Thm.concl configTheory.value)) boolSyntax.T)\n"
-      val _ = write_file "baseScript.sml"
-          (baseScript_v1 ^
-           "val out = TextIO.openOut \"observed\"\n" ^
-           "val _ = TextIO.output (out, !Globals.goal_line)\n" ^
-           "val _ = TextIO.closeOut out\n")
-      fun build args =
-          if OS.Process.isSuccess (run_holmake_out ("--no-cache" :: args))
-          then () else die "Could not build fast startup fixture"
-      fun check value expected =
+      val hol = Globals.HOLDIR ++ "bin" ++ "hol"
+      fun check jobs =
           let
-            val _ = write_file "configScript.sml"
-                ("Theory config[bare]\nAncestors bool\n" ^
-                 "val _ = Theory.save_thm (\"value\", Thm.REFL boolSyntax." ^
-                 value ^ ")\n")
-            val _ = build ["--rebuild=cachekey", "fastbuild.uo"]
-            val _ = build ["--rebuild=cachekey", "--fast", "baseTheory.sml"]
+            val dir = scratch ++ ("fast-config-j" ^ Int.toString jobs)
+            val _ = OS.FileSys.mkDir dir
+            val _ = HOLFileSys.chDir dir
+            val _ = write_file "fastbuild.sml"
+                "val _ = Globals.goal_line := Bool.toString (Term.aconv\n\
+                \  (boolSyntax.lhs (Thm.concl configTheory.value)) boolSyntax.T)\n"
+            val _ = write_file "baseScript.sml"
+                (baseScript_v1 ^
+                 "val term = if !Globals.goal_line = \"true\" then boolSyntax.T\n" ^
+                 "           else boolSyntax.F\n" ^
+                 "val _ = Theory.save_thm (\"observed\", Thm.REFL term)\n")
+            val _ = write_file "read.sml"
+                "val _ = load \"baseTheory\";\n\
+                \val value = boolSyntax.lhs (Thm.concl baseTheory.observed)\n\
+                \val _ = print (Parse.term_to_string value ^ \"\\n\")\n"
+            fun build args =
+                if OS.Process.isSuccess (run_holmake_out
+                     (["--no-cache", "--rebuild=cachekey", "-j" ^
+                       Int.toString jobs] @ args))
+                then () else die "Could not build fast startup fixture"
+            fun read_expected expected =
+                if OS.Process.isSuccess (Systeml.systeml_out {outfile = "loaded"}
+                     ([hol, "run"] @ holstate_args @ ["read.sml"])) andalso
+                   String.isSuffix (expected ^ "\n") (read_file "loaded")
+                then () else die "Loaded theory did not match the startup value"
+            fun check_value value =
+                let
+                  val _ = write_file "configScript.sml"
+                      ("Theory config[bare]\nAncestors bool\n" ^
+                       "val _ = Theory.save_thm (\"value\", Thm.REFL boolSyntax." ^
+                       value ^ ")\n")
+                  val _ = build ["fastbuild.uo"]
+                  fun verify () =
+                      (build ["--fast", "baseTheory.uo"]; read_expected value)
+                  val _ = verify ()
+                  val before_repeat = read_stamp "base"
+                  val _ = verify ()
+                  val after_repeat = read_stamp "base"
+                  val _ = if before_repeat = after_repeat then ()
+                          else die "Unchanged startup stamp changed"
+                in
+                  after_repeat
+                end
+            val before_key = check_value "F"
+            val after_key = check_value "T"
           in
-            if read_file "observed" = expected then read_stamp "base"
-            else die "Script reused output from the previous startup theory"
+            if before_key <> after_key then ()
+            else die "Startup theory data did not change the script key"
           end
-      val before_key = check "F" "false"
-      val after_key = check "T" "true"
     in
-      if before_key <> after_key then OK()
-      else die "Startup theory data did not change the script key"
+      List.app check [1, 2];
+      OK()
     end
-
-(* --- cleanup -------------------------------------------------------- *)
 
 val _ = HOLFileSys.chDir testRoot
 val _ = rm_rf scratch

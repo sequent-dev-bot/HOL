@@ -63,11 +63,12 @@ exception Unreadable of {name : string, path : string}
 (* The loader visits .ui before .uo, and may skip a module by name.
    Keep each ordered record, including references to modules already
    visited, so the key does not depend on which modules a heap has loaded. *)
-fun load_inputs proof_startup
+fun load_inputs track_startup proof_startup
                 {script, interface, modules, load_path, preloaded,
                  heap_key, may_replay} =
     let
       val inputs = ref []
+      val startup_modules = ref []
       fun emit s = inputs := Tag s :: !inputs
       val seen = ref (Binarymap.mkDict (lex_compare String.compare))
       val next = ref 0
@@ -76,13 +77,22 @@ fun load_inputs proof_startup
           case !search of SOME ds => ds
             | NONE => let val ds = load_path ()
                       in search := SOME ds; ds end
-      val resolve = memoise String.compare (fn file =>
-          if OS.Path.isAbsolute file then
-            if FileSys.access (file, []) then SOME file else NONE
-          else
-            List.find (fn p => FileSys.access (p, []))
-              (map (fn d => OS.Path.mkAbsolute {path = file, relativeTo = d})
-                   (dirs ())))
+      fun absolute file =
+          if OS.Path.isAbsolute file then [file]
+          else map (fn d => OS.Path.mkAbsolute {path = file, relativeTo = d})
+                   (dirs ())
+      val resolve = memoise String.compare
+          (fn file =>
+              List.find (fn p => FileSys.access (p, [])) (absolute file))
+      fun module_dep path ext resolved =
+          case resolved of
+              SOME p => [hm_target.filestr_to_tgt p]
+            | NONE =>
+                (* The referring record identifies an absolute dependency
+                   even when its generated products have been removed. *)
+                if OS.Path.isAbsolute path then
+                  [hm_target.filestr_to_tgt (path ^ ext)]
+                else []
       fun source startup p =
           let val dep = hm_target.filestr_to_tgt (holpathdb.subst_pathvars p)
           in
@@ -137,13 +147,20 @@ fun load_inputs proof_startup
               let
                 val ui = resolve (path ^ ".ui")
                 val uo = resolve (path ^ ".uo")
-                val key = [name, getOpt (ui, ""), getOpt (uo, "")]
+                val track_module = startup andalso track_startup
+                val key = if track_module then [name]
+                          else [name, getOpt (ui, ""), getOpt (uo, "")]
               in
                 case Binarymap.peek (!seen, key) of
                     SOME index => (emit "ref"; emit (Int.toString index))
                   | NONE =>
                     (seen := Binarymap.insert (!seen, key, !next);
                      next := !next + 1;
+                     if track_module then
+                       startup_modules := module_dep path ".ui" ui @
+                                          module_dep path ".uo" uo @
+                                          !startup_modules
+                     else ();
                      emit "module"; emit name;
                      record startup ui; record startup uo)
               end
@@ -151,11 +168,77 @@ fun load_inputs proof_startup
       val _ = emit "heap"
       val _ = emit heap_key
       val _ = Option.app (visit true) proof_startup
+      val startup_deps =
+          case if track_startup then proof_startup else NONE of
+              NONE => []
+            | SOME startup =>
+                if isSome (resolve (holpathdb.subst_pathvars startup ^ ".uo"))
+                then !startup_modules @ List.mapPartial
+                    (fn Source d => SOME d | _ => NONE) (!inputs)
+                else []
       val _ = record false interface
       val _ = List.app (visit false) modules
     in
-      rev (!inputs)
+      (rev (!inputs), startup_deps)
     end
+
+fun physical_target dep =
+    let
+      val path = toFSpath (tgt_toString dep)
+      val real = OS.FileSys.realPath path
+      val logical = getOpt (HFS_NameMunge.FStoHOL real, real)
+    in
+      hm_target.filestr_to_tgt logical
+    end handle OS.SysErr _ => dep
+
+fun startup_requires_theory g roots thy =
+    let
+      open hm_target
+      val target = filestr_to_tgt (fromFile (DAT thy))
+      val physical = physical_target target
+      fun is_theory_product dep =
+          let
+            fun matches s =
+                let val dat = setFile (DAT s) dep
+                in compare (dat, target) = EQUAL orelse
+                   compare (physical_target dat, physical) = EQUAL end
+          in case filepart dep of
+                 UO (Theory s) => matches s
+               | UI (Theory s) => matches s
+               | SML (Theory s) => matches s
+               | SIG (Theory s) => matches s
+               | DAT s => matches s
+               | _ => false
+          end
+      val seen = ref empty_tgtset
+      fun visit dep =
+          if Binaryset.member (!seen, dep) then false
+          else
+            let
+              val _ = seen := Binaryset.add (!seen, dep)
+              val actual = physical_target dep
+              fun graph_dependencies d =
+                  case Option.mapPartial (HM_DepGraph.peeknode g)
+                                         (HM_DepGraph.target_node g d) of
+                      NONE => false
+                    | SOME nI => List.exists (visit o #2) (#dependencies nI)
+            in
+              is_theory_product dep orelse is_theory_product actual orelse
+              graph_dependencies dep orelse
+              (compare (dep, actual) <> EQUAL andalso graph_dependencies actual)
+            end
+    in
+      List.exists visit roots
+    end
+
+fun startup_loads_theory g proof_startup load_path preloaded thy =
+    let
+      val (_, roots) = load_inputs true (SOME proof_startup)
+          {script = "", interface = NONE, modules = [], load_path = load_path,
+           preloaded = preloaded, heap_key = "", may_replay = false}
+    in
+      startup_requires_theory g roots thy
+    end handle Unreadable _ => false
 
 fun compute is_regular proof_startup g raw_deps heap ordered =
     let
@@ -384,12 +467,21 @@ fun compute is_regular proof_startup g raw_deps heap ordered =
           end
     end handle Unreadable missing => (Missing [missing], g)
 
-fun compute_for_deps is_regular proof_startup g deps =
-    compute is_regular proof_startup g deps NONE NONE
+fun compute_for_link is_regular proof_startup g deps root =
+    case root of
+        NONE =>
+          (case proof_startup of
+               NONE => compute is_regular NONE g deps NONE NONE
+             | SOME name =>
+                 let val file = name ^ ".uo"
+                 in (Missing [{name = file, path = file}], g) end)
+      | SOME startup =>
+          compute is_regular proof_startup g (startup :: deps) NONE
+                  (SOME [Tag "mosml-link", Source startup])
 
 fun compute_for_loads is_regular proof_startup g deps heap loads =
     compute is_regular proof_startup g deps heap
-            (SOME (load_inputs proof_startup loads))
+            (SOME (#1 (load_inputs false proof_startup loads)))
     handle Unreadable missing => (Missing [missing], g)
 
 (* --------------------------------------------------------------------
