@@ -4946,6 +4946,16 @@ local
     fun fallback_set_definition acc set args body =
       fallback_array_definition "set" "Bool" (set_element_type set)
         acc set (SOME (fn binder => body binder args))
+    fun signed_bag_read (source_bag,source_element) bag element =
+      let
+        val value = sexpr "select" [bag,element]
+      in
+        case annotate of
+          SOME mark => typed (sort_of value)
+            (mark (Ranges.Count (Term.mk_comb (source_bag,source_element)))
+              (document value))
+        | NONE => value
+      end
     fun native_sequence_builtin (rator, rands) =
       let
         fun translate_args_from start args =
@@ -5049,10 +5059,11 @@ local
            | sequence :: index :: rest =>
                let
                  val (acc, (decls, prefix)) = emit "seq.nth" [sequence, index]
-                 val element_type = sequence_element_type sequence
-                 fun apply (argument, (acc, decls, function, function_type)) =
+                 val source = list_mk_comb (rator, [sequence, index])
+                 fun apply (argument, (acc, decls, function, source)) =
                    let
-                     val (_, result_type) = metadata_dom_rng function_type
+                     val application = Term.mk_comb (source, argument)
+                     val result_type = Term.type_of application
                      val (acc, (arg_decls, arg)) =
                        translate (acc, (bounds, argument))
                      val applied =
@@ -5062,18 +5073,25 @@ local
                             if domain <> sort_of arg then
                               sort_error "incompatible array index sort"
                             else ();
-                            if cvc_array_bags andalso range = int_sort andalso
-                               Type.compare (result_type, numSyntax.num) = EQUAL
-                            then reject_bag_count CVC5ArrayBag else ();
-                            rendered range "select" [function, arg])
+                            let
+                              val count = range = int_sort andalso
+                                Type.compare (result_type, numSyntax.num) = EQUAL
+                            in
+                              if cvc_array_bags andalso count then
+                                reject_bag_count CVC5ArrayBag else ();
+                              if count andalso
+                                 !(current_bag_backend ()) = Z3ArrayBag then
+                                signed_bag_read (source, argument) function arg
+                              else rendered range "select" [function, arg]
+                            end)
                        | Sort ("->", _) =>
                            if regime = HigherOrder Standard27 then
                              explicit_apply function arg
                            else sort_error "application of non-function sort"
                        | _ => sort_error "application of non-function sort"
-                   in (acc, arg_decls :: decls, applied, result_type) end
+                   in (acc, arg_decls :: decls, applied, application) end
                  val (acc, decls, result, _) =
-                   List.foldl apply (acc, [decls], prefix, element_type) rest
+                   List.foldl apply (acc, [decls], prefix, source) rest
                in (acc, (List.concat (List.rev decls), result)) end
            | _ => sort_error "incompatible application arity")
           handle DispatchFailure e => raise NestedTranslation e
@@ -5438,16 +5456,6 @@ local
       end
     val native_bag_count_application = fn head => fn args =>
       expected (fn () => native_bag_count_application head args)
-    fun signed_bag_read (source_bag,source_element) bag element =
-      let
-        val value = sexpr "select" [bag,element]
-      in
-        case annotate of
-          SOME mark => typed (sort_of value)
-            (mark (Ranges.Count (Term.mk_comb (source_bag,source_element)))
-              (document value))
-        | NONE => value
-      end
     fun bag_count_expression sources bag element =
       let
         val count = case !(current_bag_backend ()) of
@@ -6226,6 +6234,10 @@ local
             List.length rands < rank andalso
             has_ranked_semantics rator
           end
+        val z3_bag_constant_read =
+          !(current_bag_backend ()) = Z3ArrayBag andalso
+          Term.is_const rator andalso effective_bag function andalso
+          not (has_ranked_semantics rator)
         val symbol_head =
           (Term.is_const rator orelse Term.is_var rator) andalso
           (semantically_ranked_partial orelse
@@ -6241,7 +6253,7 @@ local
               else
                 ()
           | _ =>
-              if Term.is_const rator andalso
+              if Term.is_const rator andalso not z3_bag_constant_read andalso
                  not (combinSyntax.is_update_comb function) then
                 (case regime of
                    FirstOrder =>
@@ -6987,6 +6999,21 @@ local
           Redblackset.addList (marked_bags, List.filter
             (fn tm => is_bag_type tm andalso literal_result tm) subterms)
         end
+      else if bag_backend = Z3ArrayBag then
+        let
+          fun add_eta_head (bag, bags) =
+            if Term.is_abs bag then
+              let
+                val contracted = boolSyntax.rhs (Thm.concl
+                  (Conv.QCONV (Conv.DEPTH_CONV Drule.ETA_CONV) bag))
+                val (head, _) = boolSyntax.strip_comb contracted
+              in
+                if Term.is_const head andalso collection_symbol head andalso
+                   not (TypeBase.is_constructor head)
+                then Redblackset.add (bags, contracted) else bags
+              end
+            else bags
+        in List.foldl add_eta_head marked_bags bag_terms end
       else marked_bags
     val bound_bag = bound_collection_application true marked_bags
     val _ = reject_bound bound_bag

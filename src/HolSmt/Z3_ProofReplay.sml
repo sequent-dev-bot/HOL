@@ -2333,7 +2333,8 @@ local
      constants or as their unfolded definitions, which translate alike;
      Z3's echo parses back as the constants.  Unfold both. *)
   val assertion_sequence_rewrites =
-    [HolSmtTheory.smt_seq_at_def, HolSmtTheory.smt_seq_extract_def]
+    [HolSmtTheory.smt_seq_at_def, HolSmtTheory.smt_seq_extract_def,
+     HolSmtTheory.smt_seq_nth_unit]
 
   (* Some Z3 releases echo nested implications with a conjunction in
      the antecedent, including under quantifiers. Curry both forms with
@@ -2368,9 +2369,13 @@ local
         [sum_positive, integerTheory.INT_ABS_0LT, integerTheory.INT_LE_ADD,
          integerTheory.INT_ABS_POS, integerTheory.INT_LT_01,
          integerTheory.INT_LE_01, boolTheory.DE_MORGAN_THM]
+      val connectives = simpLib.SIMP_CONV pureSimps.pure_ss
+        [simpLib.AC boolTheory.CONJ_ASSOC boolTheory.CONJ_COMM,
+         simpLib.AC boolTheory.DISJ_ASSOC boolTheory.DISJ_COMM]
     in
-      Conv.THENC (SmtBagProve.count_echo_conv,
-        Conv.THENC (sums, SmtReplayCanon.z3_primary_rewrite_canon_conv))
+      Conv.THENC (SmtReplayCanon.z3_primary_rewrite_canon_conv,
+        Conv.THENC (SmtBagProve.count_echo_conv,
+          Conv.THENC (sums, connectives)))
     end)
 
   fun z3_asserted (state : state, t) =
@@ -2381,6 +2386,9 @@ local
         (asserted_membership_diagnostic ^
          ": proof asserted a term outside {~goal} U assumptions; term=" ^
          Library.term_to_string t)
+    fun index_conjuncts theorem sources =
+      List.foldl (fn (thm, table) => Termtab.default (Thm.concl thm, thm) table)
+        sources (Drule.CONJUNCTS theorem)
     fun assertion_sources () =
       let
         val cache = #assertion_projections state
@@ -2388,9 +2396,7 @@ local
           let
             val encoded = Thm.EQ_MP (assertion_encoding_conv source)
               (Thm.ASSUME source)
-            fun index (theorem, sources) =
-              Termtab.default (Thm.concl theorem, theorem) sources
-          in List.foldl index sources (Drule.CONJUNCTS encoded) end
+          in index_conjuncts encoded sources end
       in
         case !cache of
           SOME sources => sources
@@ -2425,7 +2431,7 @@ local
             val conv = Susp.force signed_count_echo_conv
             fun project (_,thm) table =
               let val thm = Thm.EQ_MP (conv (Thm.concl thm)) thm
-              in Termtab.default (Thm.concl thm,thm) table end
+              in index_conjuncts thm table end
             fun match () =
               let
                 val bag_sources =
@@ -7192,6 +7198,7 @@ local
     val checked_normalization =
       ref (NONE : (thm * term) option)
     val deferred_array = ref false
+    val array_limit = ref NONE
     val pre_bblast_skeleton_attempted = ref false
     val pre_bblast_state = ref (NONE : state option)
     fun retry_slot () =
@@ -7277,8 +7284,11 @@ local
                 in Drule.EQT_ELIM (convert target) end) target
           else raise ERR "z3_rewrite" "no bag array update"
         val thm = rewrite_profile "arrays/set" name (fn target =>
-          SmtResource.or_else (fn () => bag_update target)
+          SmtResource.or_else_preserving_limit (fn () => bag_update target)
             (fn () => SmtArrayProve.array_prove target)) t
+          handle exn as Feedback.HOL_ERR error =>
+            (if SmtResource.is_limit error then array_limit := SOME exn else ();
+             raise exn)
       in
         (state_cache_thm state thm, thm)
       end
@@ -8232,10 +8242,12 @@ local
        Proforma retry can only extend replay when that route also declines. *)
     (let
        val previous_attempts = !attempts
-       fun unsupported () = profile "rewrite(26)(unsupported)"
-         (fn target =>
-           raise unsupported_rewrite (#z3_version state)
-           previous_attempts target) t
+       fun unsupported () =
+         case !array_limit of
+           SOME exn => raise exn
+         | NONE => profile "rewrite(26)(unsupported)"
+             (fn target => raise unsupported_rewrite (#z3_version state)
+               previous_attempts target) t
        fun retry pending finish otherwise =
          case Option.mapPartial (fn slot => !slot) pending of
            NONE => otherwise ()
@@ -8249,7 +8261,8 @@ local
          retry_proforma
      end)))
     handle REWRITE_BOUNDARY error =>
-      (deferred_array_rewrite () handle Feedback.HOL_ERR _ => raise error)
+      (deferred_array_rewrite () handle Feedback.HOL_ERR _ =>
+        raise (Option.getOpt (!array_limit, error)))
   end
 
   val z3_rewrite = z3_rewrite_in_step true false

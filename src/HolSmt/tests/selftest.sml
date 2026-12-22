@@ -2473,6 +2473,7 @@ val _ = new_constant ("eq_num_g", ``:num -> num``)
 val _ = new_constant ("eq_int_f", ``:int -> num``)
 val _ = new_constant ("eq_int_g", ``:int -> num``)
 val _ = new_constant ("eq_int_h", ``:int -> num``)
+val _ = new_constant ("eq_word_bag", ``:word8 -> num``)
 val _ = new_constant ("eq_int_set", ``:int -> bool``)
 val _ = new_constant ("collection_function", Type.alpha)
 val _ = new_constant ("test_raw_count", ``:num -> bool``)
@@ -5663,11 +5664,15 @@ val _ = block (fn () =>
   end)
 
 val _ = block (fn () =>
-  proves cvc ([], ``SUB_BAG eq_int_f (BAG_INSERT (x:int) eq_int_f)``))
+  List.app (fn goal => run_test (fn () => proves cvc goal))
+    [([], ``SUB_BAG eq_int_f (BAG_INSERT (x:int) eq_int_f)``),
+     ([], ``SUB_BAG b (BAG_INSERT (x:int) b)``)])
 
 val _ = block (fn () =>
   List.app (fn goal => run_test (fn () => proves z3 goal))
     [([], ``~BAG_IN (j:word8) (BAG_UNION a b) ==> (a j = b j)``),
+     ([], ``~BAG_IN (j:word8) (BAG_UNION eq_word_bag b) ==>
+       (eq_word_bag j = b j)``),
      ([], ``BAG_IN (x:int) (BAG_INSERT x (\j:int. eq_int_f (j + 1)))``),
      ([], ``BAG_IN (x:int) (BAG_INSERT x (b:int -> num))``),
      ([], ``(0:int) < 1 + &(BAG_INSERT (x:int) (b:int -> num) (j:int))``),
@@ -5729,6 +5734,20 @@ val _ = block (fn () =>
         val () = bounds
           (([], ``BAG_IN (x:int) (collection_function:int -> num)``),
            [local_bound], "< 0 (select")
+        val () =
+          if solver = "Z3" then
+            let
+              val bag = ``smt_seq_nth [BAG_INSERT (k:word8) a] 0``
+              val goal = ``~BAG_IN (j:word8) (BAG_UNION ^bag b) ==>
+                (^bag j = b j)``
+              val (translation,_) = query ([],goal)
+              val expected = ``(0:int) <= &(^bag (j:word8))``
+            in
+              if List.exists (fn th => Thm.concl th ~~ expected)
+                   (#range_facts translation) then proves backend ([],goal)
+              else die "Sequence bag read lacks its count bound"
+            end
+          else ()
         val () = bounds (([captured],opaque), [universal], "(assert (forall")
         val () = bounds (([universal],opaque), [], "(assert (forall")
         val () = bounds (([existing],opaque), [retained], "(assert (<= 0")

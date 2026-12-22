@@ -149,6 +149,10 @@ struct
          Rewrite.REWRITE_TAC [arithmeticTheory.LESS_EQ, arithmeticTheory.ONE])
       val zero_eq_num = Drule.GEN_ALL (Conv.CONV_RULE
         (Conv.BINOP_CONV Conv.SYM_CONV) (Drule.SPEC_ALL integerTheory.NUM_EQ0))
+      (* Orient the update guard like the one in BAG_INSERT. *)
+      val apply_update = Conv.CONV_RULE (Conv.RAND_CONV
+        (Conv.RATOR_CONV (Conv.RATOR_CONV (Conv.RAND_CONV Conv.SYM_CONV))))
+        (Drule.SPEC_ALL combinTheory.APPLY_UPDATE_THM)
       fun conditional_read ty =
         Thm.INST_TYPE [Lib.|-> (Type.beta, ty)] boolTheory.COND_RATOR
       fun lift_count_binop operator =
@@ -165,15 +169,16 @@ struct
         in [left, right] end
       val num_eq = Term.inst [Lib.|-> (Type.alpha, numSyntax.num)]
         boolSyntax.equality
+      val int_eq = Term.inst [Lib.|-> (Type.alpha, intSyntax.int_ty)]
+        boolSyntax.equality
     in
       [bagTheory.BAG_IN, bagTheory.BAG_INN, bagTheory.BAG_INSERT,
        bagTheory.BAG_UNION, bagTheory.BAG_DIFF, bagTheory.BAG_MERGE,
        bagTheory.BAG_INTER, bagTheory.EMPTY_BAG, bagTheory.SUB_BAG_LEQ,
-       combinTheory.APPLY_UPDATE_THM, boolTheory.FUN_EQ_THM, boolTheory.LET_THM,
+       apply_update, boolTheory.FUN_EQ_THM, boolTheory.LET_THM,
        Drule.ISPEC intSyntax.Num_tm boolTheory.COND_RAND,
        Drule.ISPEC boolSyntax.negation boolTheory.COND_RAND,
        conditional_read numSyntax.num, conditional_read intSyntax.int_ty,
-       boolTheory.EQ_SYM_EQ,
        pred_setTheory.SPECIFICATION, pred_setTheory.SUBSET_applied,
        arithmeticTheory.GREATER_EQ, arithmeticTheory.NOT_LESS_EQUAL, positive,
        Thm.SYM (Drule.SPEC_ALL arithmeticTheory.NOT_ZERO_LT_ZERO),
@@ -184,7 +189,7 @@ struct
       (* Unrestricted COND_RAND swaps the guards of nested conditionals. *)
       List.concat (List.map lift_count_binop
         [num_eq, numSyntax.less_tm, numSyntax.leq_tm,
-         intSyntax.plus_tm, intSyntax.less_tm, intSyntax.leq_tm]) @
+         int_eq, intSyntax.plus_tm, intSyntax.less_tm, intSyntax.leq_tm]) @
       SmtLib_NumericStock.bag_count_rewrites @
       List.map (Rewrite.PURE_REWRITE_RULE [pred_setTheory.SPECIFICATION])
         [pred_setTheory.NOT_IN_EMPTY, pred_setTheory.IN_UNIV,

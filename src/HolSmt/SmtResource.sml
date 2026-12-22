@@ -56,6 +56,13 @@ struct
   fun or_else first second =
     first () handle Feedback.HOL_ERR _ => second ()
 
+  (* A successful fallback still wins. Keep a resource error if it fails. *)
+  fun or_else_preserving_limit first second =
+    first () handle original as Feedback.HOL_ERR error =>
+      if is_limit error then
+        (second () handle Feedback.HOL_ERR _ => raise original)
+      else second ()
+
   fun terminal_diagnostic_exception exn =
     case exn of
       Interrupt => true

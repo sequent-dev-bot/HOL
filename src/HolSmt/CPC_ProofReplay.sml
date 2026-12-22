@@ -24171,7 +24171,8 @@ local
             handle Timeout.TIMEOUT _ =>
               SmtResource.raise_limit "prove_array_bag_hyp" "bag echo timeout"
         in
-          if bag_arrays then SmtResource.or_else prove_bag prove_set
+          if bag_arrays then
+            SmtResource.or_else_preserving_limit prove_bag prove_set
           else prove_set ()
         end
       fun prove_from_context hyp =
@@ -24191,7 +24192,7 @@ local
           (fn () =>
             profile "CPC(remove_extra_hyps:finite_image)" prove_finite_image hyp)
           (fn () =>
-        SmtResource.or_else
+        SmtResource.or_else_preserving_limit
           (fn () => prove_array_hyp hyp)
           (fn () =>
         SmtResource.or_else
