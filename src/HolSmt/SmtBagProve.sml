@@ -183,7 +183,8 @@ struct
        integerTheory.NUM_OF_INT, integerTheory.NUM_EQ0, zero_eq_num] @
       (* Unrestricted COND_RAND swaps the guards of nested conditionals. *)
       List.concat (List.map lift_count_binop
-        [num_eq, intSyntax.plus_tm, intSyntax.less_tm, intSyntax.leq_tm]) @
+        [num_eq, numSyntax.less_tm, numSyntax.leq_tm,
+         intSyntax.plus_tm, intSyntax.less_tm, intSyntax.leq_tm]) @
       SmtLib_NumericStock.bag_count_rewrites @
       List.map (Rewrite.PURE_REWRITE_RULE [pred_setTheory.SPECIFICATION])
         [pred_setTheory.NOT_IN_EMPTY, pred_setTheory.IN_UNIV,

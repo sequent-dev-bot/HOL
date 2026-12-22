@@ -5663,6 +5663,9 @@ val _ = block (fn () =>
   end)
 
 val _ = block (fn () =>
+  proves cvc ([], ``SUB_BAG eq_int_f (BAG_INSERT (x:int) eq_int_f)``))
+
+val _ = block (fn () =>
   List.app (fn goal => run_test (fn () => proves z3 goal))
     [([], ``~BAG_IN (j:word8) (BAG_UNION a b) ==> (a j = b j)``),
      ([], ``BAG_IN (x:int) (BAG_INSERT x (\j:int. eq_int_f (j + 1)))``),
