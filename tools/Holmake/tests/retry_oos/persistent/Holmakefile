@@ -6,7 +6,15 @@ endif
 
 all: t1
 
+INCLUDES = ../otherfail
+
 t1:
 	../oos.sh 5 oos
+
+needed spare:
+	../oos.sh 5 oos
+
+blocked: ../otherfail/t1
+	touch $@
 
 EXTRA_CLEANS = .oos.count

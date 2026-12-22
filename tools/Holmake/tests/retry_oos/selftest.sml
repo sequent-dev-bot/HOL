@@ -81,3 +81,22 @@ val _ = check "retries are bounded by the count given"
 val _ = check "a failure without the message is not retried"
               {dir = "otherfail", args = ["-j2", "--retry-oos=2"],
                succeeds = false, tries = 1, wants = []}
+
+val _ = let
+  val _ = tprint "Retry leaves a blocked directory unfinished"
+  val dir = testdir ++ "persistent"
+  val _ = reset dir
+  val _ = reset (testdir ++ "otherfail")
+  val (status, output) = run_in dir
+      ["-j2", "-k", "--retry-oos=1", "needed", "blocked"]
+  val tries = attempts dir
+  val _ = reset dir
+  val _ = reset (testdir ++ "otherfail")
+  fun finished line =
+      String.isPrefix "Finished " line andalso
+      String.isSubstring "persistent" line
+in
+  if not (OS.Process.isSuccess status) andalso tries = 2 andalso
+     not (List.exists finished (String.fields (fn c => c = #"\n") output))
+  then OK() else die output
+end

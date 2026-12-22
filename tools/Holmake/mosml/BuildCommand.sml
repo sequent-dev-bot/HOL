@@ -241,6 +241,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       case #command nI of
           HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript _, _) =>
             #rebuild (#core optv) = HM_Cachekey_dtype.Mtime
+        | HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_Compile, _) =>
+            not (compilation_deps_newer forces_update_of (#target nI))
         | _ => true
   val build_graph = graphbuildj1 { build_command = build_command,
                                    recheck_mtime = recheck_mtime,

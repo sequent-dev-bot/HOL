@@ -798,11 +798,13 @@ fun assign_statuses decide (g0 : 'a t) =
          exists to prevent, and raising would fail a build over a
          graph shape that is merely unexpected. *)
     in
-      List.foldl (fn (n, g) =>
-                     if undecidedp g n then
-                       decide_group g [n] (outside_deps g [n])
-                     else g)
-                 g order
+      (* Dispatch can rebuild files that status assignment hashed. *)
+      clear_file_hashes
+        (List.foldl (fn (n, g) =>
+                        if undecidedp g n then
+                          decide_group g [n] (outside_deps g [n])
+                        else g)
+                    g order)
     end
 
 fun successor_map g =

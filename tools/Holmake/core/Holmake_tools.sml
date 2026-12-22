@@ -1248,7 +1248,7 @@ in
 end
 
 exception HolDepFailed
-fun runholdep {ofs, assumed_files, includes, arg, destination, header} = let
+fun runholdep {ofs, assumed_files, includes, arg} = let
   val {chatty, diag, warn, ...} : output_functions = ofs
   val _ = chatty ("Analysing "^fromFile arg)
   val _ = diag "holdep" (fn _ =>
@@ -1265,17 +1265,22 @@ fun runholdep {ofs, assumed_files, includes, arg, destination, header} = let
          | e => (warn ("Holdep exception on "^fromFile arg^": "^
                        General.exnMessage e);
                  raise HolDepFailed)
-  val _ = createDirIfNecessary (OS.Path.dir (normPath destination))
-  val outstr = openOut (normPath destination)
-  val contents = header ^ Holdep.encode_for_HOLMKfile holdep_result
+in
+  Holdep.encode_for_HOLMKfile holdep_result
+end
+
+fun save_depfile destination contents mtime = let
+  val path = normPath destination
+  val _ = createDirIfNecessary (OS.Path.dir path)
+  val outstr = openOut path
 in
   output(outstr, contents);
   closeOut outstr;
+  Option.app (fn t => HOLFileSys.setTime (path, SOME t)) mtime;
   (* the depfile now exists; record its mtime so a subsequent staleness
      check sees the modtime of the freshly-written file instead of a
      memoised absence *)
-  record_modTime destination;
-  contents
+  record_modTime destination
 end
 
 (* pull out a list of files that target depends on from depfile.  *)
@@ -1302,6 +1307,25 @@ fun holdep_arg (UO c) = SOME (SML c)
   | holdep_arg _ = NONE
 
 fun mk_depfile_name depdir s = fullPath [depdir, s^".d"]
+
+fun compilation_depfile t =
+    let
+      fun depfile src =
+          let val dir = hmdir.toAbsPath (hm_target.dirpart t)
+              val depdir = HFS_NameMunge.depdir_for dir
+          in SOME (mk_depfile_name depdir (fromFile src))
+          end
+    in
+      case holdep_arg (hm_target.filepart t) of
+          SOME (src as SML (Other _)) => depfile src
+        | SOME (src as SIG (Other _)) => depfile src
+        | _ => NONE
+    end
+
+fun compilation_deps_newer newer t =
+    case compilation_depfile t of
+        SOME path => newer (path, tgt_toString t)
+      | NONE => false
 
 
 fun read_depfile path = let
@@ -1368,21 +1392,35 @@ in
     val argname = fromFile arg
     val depfile = mk_depfile_name depdir argname
     val allincs = preincludes @ includes
-    fun analyse () =
-        runholdep {ofs = output_functions, assumed_files = assumed_files,
-                   includes = allincs, arg = arg, destination = depfile,
-                   header = header}
-    val contents =
-        if argname cached_forces_update_of depfile then analyse ()
-        else let
-          val saved = if exists_readable depfile then read_depfile depfile
-                      else ""
+    val parse = dependencies_from_text (hmdir.curdir())
+    fun analyse old =
+        let
+          val contents = header ^
+              runholdep {ofs = output_functions, assumed_files = assumed_files,
+                         includes = allincs, arg = arg}
+          val deps = parse contents
+          (* A rule edit can refresh the header without changing imports. *)
+          val mtime = case old of
+                          SOME saved =>
+                            if parse saved = deps then cached_modTime depfile
+                            else NONE
+                        | NONE => NONE
         in
-          if String.isPrefix header saved then saved
-          else if isSome (cached_modTime argname) then analyse ()
-          else ""
+          save_depfile depfile contents mtime;
+          deps
         end
-    val phase1 = dependencies_from_text (hmdir.curdir()) contents
+    val phase1 =
+        if argname cached_forces_update_of depfile then analyse NONE
+        else
+          case if exists_readable depfile then SOME (read_depfile depfile)
+               else NONE of
+              SOME saved =>
+                if String.isPrefix header saved then parse saved
+                else if isSome (cached_modTime argname)
+                then analyse (SOME saved)
+                else []
+            | NONE => if isSome (cached_modTime argname) then analyse NONE
+                      else []
     fun sigcheck x =
         mapFind (fn tgt => cached_tgtexists tgt andalso
                            List.all (fn tgt' => tgt' <> tgt) phase1)

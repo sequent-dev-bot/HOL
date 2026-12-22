@@ -124,8 +124,13 @@ fun finish_compilation warn depMods0 filename tgt =
                               " though I just compiled it??");
                          Time.zeroTime)
               | SOME t => t
+        val resolved_time =
+            case compilation_depfile (hm_target.filestr_to_tgt tgt) of
+                SOME path => combine path startTime
+              | NONE => startTime
+        val compiled_time = List.foldl foldthis resolved_time depMods
       in
-        FileSys.setTime (tgt, SOME (List.foldl foldthis startTime depMods));
+        FileSys.setTime (tgt, SOME compiled_time);
         OS.Process.success
       end
     | SOME s =>
@@ -559,9 +564,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                    null (HM_DepGraph.missing_outputs g nodes)
                 then HM_Cachekey.read_stamp stamp_path else NONE
             val rechecked =
-                Option.map (fn _ => #1 (script_cachekey startup
-                  (HM_DepGraph.clear_file_hashes g) extra s key_deps inputs))
-                  stamp
+                Option.map (fn _ => #1 (script_cachekey startup g extra s
+                                                       key_deps inputs)) stamp
             val current =
                 case (stamp, rechecked) of
                     (SOME old, SOME (HM_Cachekey.Key now)) => old = now
@@ -687,6 +691,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       case #command nI of
           HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript _, _) =>
             #rebuild (#core optv) = HM_Cachekey_dtype.Mtime
+        | HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_Compile, _) =>
+            not (compilation_deps_newer forces_update_of (#target nI))
         | _ => true
   val strict_outputs = #strict_outputs (#core optv)
   open HM_DepGraph

@@ -310,7 +310,8 @@ fun new {info,warn,genLogFile,time_limit,multidir,multitree,keep_going} =
            id, id, id, id, id, "")
     (* the dimmed directory column's contents, empty when everything is
        being built in the one directory *)
-    fun coldir dir = if multidir then prettydir multitree dir else ""
+    fun dirname dir = prettydir (multitree ()) dir
+    fun coldir dir = if multidir () then dirname dir else ""
     fun stdhandle jkey f =
       case Binarymap.peek (!monitor_map, jkey) of
           NONE => (warn ("Lost monitor info for "^jobkey_toString jkey); NONE)
@@ -326,7 +327,7 @@ fun new {info,warn,genLogFile,time_limit,multidir,multitree,keep_going} =
              than dumping the whole path into the name. *)
           val {dir = tagdir, file = tagfile} = OS.Path.splitDirFile tag
           val tagstr = delsml_sfx tagfile
-          val dirstr = if tagdir <> "" then prettydir multitree tagdir
+          val dirstr = if tagdir <> "" then dirname tagdir
                        else dirstr
           val tagsz = size tagstr
           val verdict_w = 7
@@ -546,7 +547,8 @@ fun new {info,warn,genLogFile,time_limit,multidir,multitree,keep_going} =
                          name the tree whether or not the build spans
                          more than one *)
                       val dirpfx =
-                          if multidir then " in " ^ prettydir true dir else ""
+                          if multidir () then " in " ^ prettydir true dir
+                          else ""
                     in
                       info (red "*** " ^ bold (delsml_sfx tag) ^ dirpfx ^
                             " (status " ^ status ^ ")");
@@ -565,7 +567,7 @@ fun new {info,warn,genLogFile,time_limit,multidir,multitree,keep_going} =
                                   if fancy then s2 ^ " " ^ CLR_EOL
                                   else s2))),
       red = red, green = green, bold = bold,
-      dirname = prettydir multitree,
+      dirname = dirname,
       final_report = final_report})
   end
 

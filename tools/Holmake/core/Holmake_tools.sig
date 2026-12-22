@@ -292,6 +292,8 @@ sig
   exception HolDepFailed
 
   val mk_depfile_name : string -> string -> string
+  val compilation_depfile : dep -> string option
+  val compilation_deps_newer : (string * string -> bool) -> dep -> bool
 
   (* Parse a depfile (typically produced by holdep) and return its RHS
      entries.  Same-directory unqualified names are resolved against

@@ -203,13 +203,15 @@ fun graphbuild optinfo g =
                          \ running out of store")
     val retrying_result = {marker = NONE, retrying = true}
 
+    val multidir = ref (is_multidir dirmap)
+    val multitree = ref (is_multitree dirmap)
     val (monitor, {bold,green,red,coloured_info = info,dirname,
                     final_report}) =
         MB_Monitor.new {info = info, warn = warn, genLogFile = genLF,
                         time_limit = time_limit,
                         keep_going = keep_going,
-                        multidir = is_multidir dirmap,
-                        multitree = is_multitree dirmap}
+                        multidir = fn () => !multidir,
+                        multitree = fn () => !multitree}
 
     fun dircomplete dir (good, bad) t =
         let
@@ -242,8 +244,14 @@ fun graphbuild optinfo g =
         case Map.peek (!dirprogress_map, dir) of
             SOME p => p
           | NONE =>
-              let val p = dir_progress dir 0
-              in dirprogress_map := Map.insert (!dirprogress_map, dir, p); p
+              let
+                val p = dir_progress dir 0
+                val dirs = Map.insert (!dirprogress_map, dir, p)
+              in
+                dirprogress_map := dirs;
+                multidir := is_multidir dirs;
+                multitree := is_multitree dirs;
+                p
               end
     fun note_pending dir =
         let val {tgt, ...} = progress_for dir
@@ -262,7 +270,7 @@ fun graphbuild optinfo g =
     (* A later script can discover more work in any directory. Summarize
        completed directories after all target completion lines. *)
     fun report_dirs () =
-        if is_multidir (!dirprogress_map) then
+        if !multidir then
           Map.app
             (fn (dir, {tgt,good,bad,goodthys,elapsed}) =>
                 if !good + !bad >= !tgt then
@@ -341,6 +349,10 @@ fun graphbuild optinfo g =
 
     fun really_needed nI = #status nI = Pending{needed=true}
     fun b2n true = 1 | b2n false = 0
+    fun restore_on_retry g nodes =
+        let val statuses = map (fn n => (n, nodeStatus g n)) nodes
+        in fn g => List.foldl (fn (ns, g) => updnode_tgtstatus ns g) g statuses
+        end
     fun count_theories_needed g nodes =
         let
           fun count (n, A as (thys,nd)) =
@@ -453,6 +465,7 @@ fun graphbuild optinfo g =
                                        others
                           val (thycount,neededi) =
                               count_theories_needed g others
+                          val retry = restore_on_retry g others
                           fun update ((g,ok), b, t) =
                               let
                                 val status = error_chk g (n::others) b
@@ -461,8 +474,7 @@ fun graphbuild optinfo g =
                                    oos_retry {node = n, tag = tag, dir = dir}
                                 then
                                   (release_target_lock nI;
-                                   ((updall (g, Pending{needed=true}), ok),
-                                    retrying_result))
+                                   ((retry g, ok), retrying_result))
                                 else
                                   let
                                     val g' = updall (g, status)
@@ -529,6 +541,7 @@ fun graphbuild optinfo g =
                                   | _ => other_nodes
                             val (thyc,ndi) =
                                 count_theories_needed g other_nodes
+                            val retry = restore_on_retry g other_nodes
                             fun updall s g =
                               List.foldl (fn (n,g) => updnode(n,s) g)
                                          g
@@ -557,8 +570,7 @@ fun graphbuild optinfo g =
                                 if not ok2 andalso
                                    oos_retry {node = n, tag = tag, dir = dir}
                                 then
-                                  ((updall (Pending{needed=true}) g, ok),
-                                   retrying_result)
+                                  ((retry g, ok), retrying_result)
                                 else
                                   let
                                     val g' =

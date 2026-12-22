@@ -1714,8 +1714,10 @@ let
              a cross-directory dependency may still be a placeholder
              judged on nothing but its own existence.  See
              `decide_status' and HM_DepGraph.assign_statuses. *)
-          val forced = set_exists (fn d => d cached_depforces_update_of tgt)
-                                  (set_add pdep secondaries)
+          val forced =
+              compilation_deps_newer cached_forces_update_of tgt orelse
+              set_exists (fn d => d cached_depforces_update_of tgt)
+                         (set_add pdep secondaries)
         in
           ({target = tgt, seqnum = 0, phony = false,
             status = Undecided {forced = forced},
@@ -1854,13 +1856,15 @@ let
                 case starred_dep of
                     NONE =>
                     let
-                      (* A source may be written by a prerequisite's recipe.
-                         Its compile must wait for that recipe. *)
+                      (* A prerequisite's recipe may write this target. *)
+                      val file_rule =
+                          case target of
+                              SML (Other _) => true
+                            | _ => not is_phony
                       val status =
-                          case (target, dependencies) of
-                              (SML (Other _), _ :: _) =>
-                                Undecided {forced = false}
-                            | _ => Succeeded
+                          if null dependencies orelse not file_rule
+                          then Succeeded
+                          else Undecided {forced = false}
                     in
                       ({target = tgt, seqnum = 0, phony = is_phony,
                         status = status, command = NoCmd, extra = extra,
@@ -1970,11 +1974,12 @@ fun extend_graph_in_dir incinfo warn dir graph =
       open HM_DepGraph
       val _ = diag "builddepgraph" (fn _ =>
                        "Extending graph in directory " ^ hmdir.pretty_dir dir)
-      val (dir_targets, files) = get_targets dir
+      val actual_dir = hmdir.curdir()
+      val (dir_targets, files) = get_targets actual_dir
     in
       Binaryset.foldl
         (fn (t,g) => #1 (build_depgraph empty_cdset incinfo t g))
-        (set_assumed_files dir files graph)
+        (set_assumed_files actual_dir files graph)
         dir_targets
     end
 

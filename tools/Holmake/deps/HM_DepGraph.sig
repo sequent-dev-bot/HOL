@@ -95,7 +95,6 @@ sig
      dependencies during a single Holmake invocation). *)
   val peek_file_hash : 'a t -> dep -> string option
   val set_file_hash  : 'a t -> dep -> string -> 'a t
-  val clear_file_hashes : 'a t -> 'a t
 
   val is_theory_dat_node : 'a nodeInfo -> bool
     (* True iff the node builds the dat product of a theory script. *)

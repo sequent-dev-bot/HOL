@@ -488,7 +488,11 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val _ = OS.FileSys.mkDir dir
             val _ = HOLFileSys.chDir dir
             val _ = List.app OS.FileSys.mkDir ["producer", "lib"]
-            val _ = write_file "Holmakefile" "INCLUDES = producer\n"
+            val _ = write_file "producer/holproject.toml"
+                "name = \"RESCAN_PRODUCER\"\n\
+                \[projects.lib]\npath = \"../lib\"\n"
+            val _ = write_file "lib/holproject.toml"
+                "name = \"RESCAN_LIB\"\n"
             val _ = write_file "producer/Holmakefile"
                 "INCLUDES = ../lib\nGeneratedDep.sml: generated.stamp\n\
                 \generated.stamp: template\n\
@@ -513,10 +517,11 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                 \val _ = add_ML_dependency \"LaterLib\"\n\
                 \val _ = add_ML_dependency \"GeneratedDep\"\n\
                 \Theorem value = addMLdep1Theory.thm\n"
+            val _ = HOLFileSys.chDir "producer"
             val built = Systeml.systeml_out {outfile = "build.log"}
                 ([Holmake] @ holstate_args @
                  ["--no-cache", "-j" ^ Int.toString jobs,
-                  "producer/laterTheory.uo"])
+                  "laterTheory.uo"])
             val log = read_file "build.log"
             val _ =
                 if List.all (fn mark => String.isSubstring mark log)
@@ -528,14 +533,12 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                 if String.isPrefix "late-stamp " line then rest
                 else after_stamp rest
             fun lib_report line =
-                String.isPrefix "Finished " line andalso
-                String.isSubstring "lib [#theories: 1]" line
+                String.isPrefix "Finished $(RESCAN_LIB) [#theories: 1]" line
             val _ =
                 if jobs = 1 orelse
                    (length (List.filter lib_report lines) = 1 andalso
                     List.exists lib_report (after_stamp lines))
                 then () else die ("Incorrect library directory progress:\n" ^ log)
-            val _ = HOLFileSys.chDir "producer"
             val _ = write_file "read.sml"
                 "val _ = load \"laterTheory\";\n\
                 \val _ = if MLdepLib.x = 3 andalso LaterLib.x = 4 andalso\n\
@@ -614,6 +617,61 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
           end
     in
       List.app (fn jobs => List.app (check jobs) cases) [1, 2];
+      OK()
+    end
+
+val _ = if Systeml.ML_SYSNAME <> "poly" then () else
+    let
+      val _ = tprint "Compiled units follow a changed library resolution"
+      val hol = Globals.HOLDIR ++ "bin" ++ "hol"
+      fun check jobs =
+          let
+            val dir = scratch ++ ("resolution-j" ^ Int.toString jobs)
+            val _ = OS.FileSys.mkDir dir
+            val _ = HOLFileSys.chDir dir
+            val _ = List.app OS.FileSys.mkDir ["src", "lib"]
+            val _ = if OS.Process.isSuccess
+                         (Systeml.systeml ["ln", "-s", "src", "alias"])
+                    then () else die "Could not create source alias"
+            fun build args =
+                if OS.Process.isSuccess (run_holmake_out
+                     (["--no-cache", "-j" ^ Int.toString jobs] @ args))
+                then () else die "Could not build library resolution fixture"
+            val _ = write_file "Holmakefile" "INCLUDES = alias\n"
+            val _ = write_file "src/Holmakefile"
+                "INCLUDES = ../lib\nMLdepLib.sml: template\n\tcp $< $@\n"
+            val _ = write_file "src/template"
+                "structure MLdepLib = struct val x = 3 end\n"
+            val _ = write_file "lib/MLdepLib.sml"
+                "structure MLdepLib = struct val x = 7 end\n"
+            val _ = write_file "src/Uses.sml"
+                "structure Uses = struct val x = MLdepLib.x end\n"
+            fun load_value expected =
+                let
+                  val _ = HOLFileSys.chDir "src"
+                  val _ = write_file "read.sml"
+                      ("val _ = load \"Uses\";\n" ^
+                       "val _ = if Uses.x = " ^ Int.toString expected ^
+                       " then () else raise Fail \"Unexpected value\"\n")
+                  val status = Systeml.systeml_out {outfile = "loaded"}
+                      ([hol, "run"] @ holstate_args @ ["read.sml"])
+                  val _ = if OS.Process.isSuccess status then ()
+                          else die (read_file "loaded")
+                in HOLFileSys.chDir dir end
+            val _ = build ["lib/MLdepLib.uo"]
+            val _ = build ["Uses.uo"]
+            val _ = load_value 3
+            val _ = List.app HOLFileSys.remove
+                ["src/MLdepLib.sml", "src/MLdepLib.ui", "src/MLdepLib.uo"]
+            val _ = sleep_for_mtime ()
+            val _ = write_file "src/Holmakefile"
+                "INCLUDES = ../lib\nMLdepLib.sml: $(GEN)\n"
+            val _ = build ["Uses.uo"]
+          in
+            load_value 7
+          end
+    in
+      List.app check [1, 2];
       OK()
     end
 
