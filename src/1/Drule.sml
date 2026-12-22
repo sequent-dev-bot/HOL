@@ -1723,21 +1723,27 @@ fun BETA_VAR v tm =
            (_, []) => failwith "BETA_VAR: UNCHANGED"
          | (oper, args) =>
               if aconv oper v then BETA_CONVS (length args)
-              else let
-                      val (Rator, Rand) = dest_comb tm
-                   in
-                      let
-                         val lconv = BETA_VAR v Rator
-                      in
-                         let
-                            val rconv = BETA_VAR v Rand
-                         in
-                            COMB_CONV2 lconv rconv
-                         end
-                         handle HOL_ERR _ => RATOR_CONV lconv
-                      end
-                      handle HOL_ERR _ => RAND_CONV (BETA_VAR v Rand)
-                   end
+              else BETA_VAR_ARGS v tm
+(* tm's head is not v, so only its arguments, and a head that is an
+   abstraction, are searched *)
+and BETA_VAR_ARGS v tm =
+   if is_comb tm
+      then let
+              val (Rator, Rand) = dest_comb tm
+           in
+              let
+                 val lconv = BETA_VAR_ARGS v Rator
+              in
+                 let
+                    val rconv = BETA_VAR v Rand
+                 in
+                    COMB_CONV2 lconv rconv
+                 end
+                 handle HOL_ERR _ => RATOR_CONV lconv
+              end
+              handle HOL_ERR _ => RAND_CONV (BETA_VAR v Rand)
+           end
+   else BETA_VAR v tm
 
 
 (* count from zero to indicate last argument, up to #args - 1 to indicate
