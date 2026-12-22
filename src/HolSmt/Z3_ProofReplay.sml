@@ -2353,9 +2353,15 @@ local
 
   val signed_count_echo_conv = Susp.delay (fn () =>
     let
+      val a = Term.mk_var ("a", intSyntax.int_ty)
+      val b = Term.mk_var ("b", intSyntax.int_ty)
+      fun nonnegative t = intSyntax.mk_leq (intSyntax.zero_tm, t)
+      fun positive t = intSyntax.mk_less (intSyntax.zero_tm, t)
       val sum_positive = intLib.ARITH_PROVE
-        ``!a b:int. 0 <= a /\ 0 <= b ==>
-          ((0 < a + b) <=> (0 < a \/ 0 < b))``
+        (boolSyntax.list_mk_forall ([a, b], boolSyntax.mk_imp
+          (boolSyntax.mk_conj (nonnegative a, nonnegative b),
+           boolSyntax.mk_eq (positive (intSyntax.mk_plus (a, b)),
+             boolSyntax.mk_disj (positive a, positive b)))))
       val sums = simpLib.SIMP_CONV boolSimps.bool_ss
         [sum_positive, integerTheory.INT_ABS_0LT, integerTheory.INT_LE_ADD,
          integerTheory.INT_ABS_POS, integerTheory.INT_LT_01,
