@@ -17,11 +17,6 @@ sig
      application recipes. Discovery may call existing binder primitives;
      this operation is not whole-packet early resource admission. *)
   val record_opened_view : graph -> scope -> int -> node -> source
-  (* Canonical closure frames captured only at genuine NEW construction.
-     Old abstraction has no actual body-frame argument and gets no record.
-     Known rehomes retain original creation frames, never a raw origin. *)
-  val recorded_abstraction : graph -> scope -> int ->
-    {binder : node,body : node,body_frame : scope} -> node
   val cached_opened_view : graph -> scope -> node -> source
   (* First admitted exact source occurrence and its checked origin bridge. *)
   val source_anchor : graph -> node -> source option
@@ -71,6 +66,7 @@ sig
   val plan_import : graph -> scope -> int -> Term.term -> import_plan
   val execute_import : import_plan -> source
   val import : graph -> scope -> int -> Term.term -> source
+  val import_uncapped : graph -> scope -> Term.term -> source
   (* Retain an actual uninterpreted operand without opening its syntax.
      New leaves intern only the public result Type, with UNKNOWN size/FV.
      Existing imports may retain their precise metadata. The exact native
@@ -99,25 +95,8 @@ sig
   (* Identity/ownership-preserving version; NONE is an unknown opaque view. *)
   val free_variable_nodes : graph -> node -> node list option
 
-  (* Reserve admitted frame/schema variables before allocating placeholders.
-     Known source variables and solver names are reserved automatically.
-     An opaque source object's uninspected free names need not be reserved:
-     closed simultaneous realization inserts it without recursive subst. *)
-  val reserve_names : graph -> Term.term list -> unit
   (* Exact graph-owned placeholder/node pairs are already reserved.
      Other schema holes retain ordinary name-collision checks. No allocation. *)
   val reserve_schema_holes : graph -> (Term.term * node) list -> unit
   val placeholder : graph -> node -> Term.term
-
-  (* Explicit optional import ceiling; same exposed application-DAG
-     metric as old import, abstractions opaque. *)
-  type policy_import_plan
-  val plan_imports_with_policy : graph -> scope ->
-    SmtReplayResourcePolicy.limit -> Term.term list -> policy_import_plan list
-  val plan_import_with_policy : graph -> scope ->
-    SmtReplayResourcePolicy.limit -> Term.term -> policy_import_plan
-  val execute_import_with_policy : policy_import_plan -> source
-  val import_with_policy : graph -> scope ->
-    SmtReplayResourcePolicy.limit -> Term.term -> source
-
 end

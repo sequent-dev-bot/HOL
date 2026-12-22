@@ -23,7 +23,7 @@ struct
     {remaining : IntInf.int ref, count : int,
      slots : (IntInf.int -> int option) option ref}
   datatype legacy_template = FixedTemplate
-    | ScopedTemplate of SmtReplayResourcePolicy.limit
+    | ScopedTemplate of SmtResource.step_budget
   datatype block = Block of
     {graph : G.graph, scope : G.scope,
      nodes : (int,G.node * Term.term) Redblackmap.dict,
@@ -176,7 +176,7 @@ struct
       val _ = if template_limit >= 1 then () else
         raise ERR "freeze" "invalid compact template bound"
       val bounded = case budget of
-          ScopedTemplate SmtReplayResourcePolicy.Uncapped => false
+          ScopedTemplate SmtResource.Unbudgeted => false
         | _ => true
       val witness_count = List.length conversions
       val _ = if bounded andalso witness_count > template_limit then
@@ -255,13 +255,9 @@ struct
       {scope = scope,roots = roots,sources = sources,
        template_limit = template_limit}
   val freeze_with_conversions = freeze_conversions FixedTemplate
-  fun freeze_with_steering_conversions graph
-      (args as {template_limit,...}) =
-    let val limit = case SmtResource.current_budget () of
-          SmtResource.Budgeted =>
-            SmtReplayResourcePolicy.from_int template_limit
-        | SmtResource.Unbudgeted => SmtReplayResourcePolicy.Uncapped
-    in freeze_conversions (ScopedTemplate limit) graph args end
+  fun freeze_with_steering_conversions graph args =
+    freeze_conversions (ScopedTemplate (SmtResource.current_budget ()))
+      graph args
 
   fun prepare_needed_sources_with_conversions graph
       {scope,roots,sources,conversions,template_limit} =
@@ -398,7 +394,7 @@ struct
 
   fun guard (Block {names,context,template_limit,...}) terms =
     case names of
-        (members,ScopedTemplate SmtReplayResourcePolicy.Uncapped) =>
+        (members,ScopedTemplate SmtResource.Unbudgeted) =>
           guard_uncapped members context terms
       | (members,budget) =>
           guard_legacy members context budget template_limit terms

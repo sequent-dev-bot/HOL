@@ -5,23 +5,9 @@ structure SmtClause :> SmtClause =
 struct
   val ERR = Feedback.mk_HOL_ERR "SmtClause"
   val bucket_count = 4093
-  fun same left right = Portable.pointer_eq (left, right) orelse
-    Term.aconv left right
-  fun string_hash text = CharVector.foldl
-    (fn (character, hash) =>
-      (hash * 33 + Char.ord character) mod bucket_count) 17 text
-  fun hash 0 tm =
-        if Term.is_const tm then
-          let val {Thy, Name, ...} = Term.dest_thy_const tm
-          in (string_hash Thy * 37 + string_hash Name) mod bucket_count end
-        else if Term.is_var tm then string_hash (#1 (Term.dest_var tm))
-        else if Term.is_abs tm then 5 else 7
-    | hash depth tm =
-        if Term.is_comb tm then
-          (hash (depth - 1) (Term.rator tm) * 41 +
-           hash (depth - 1) (Term.rand tm) * 67 + 11) mod bucket_count
-        else if Term.is_abs tm then 5
-        else hash 0 tm
+  val same = Library.same_term
+  val hash = Library.term_hash bucket_count
+
   type occurrence = {literal : Term.term, negative : bool, atom : Term.term}
   datatype clause = Clause of
     {literals : Term.term list, thm : Thm.thm,
@@ -341,10 +327,8 @@ struct
           in SOME (from_literals literals result) end
     end
 
-  fun new_normalizer_using {reuse, capacity, conversion} =
+  fun new_normalizer conversion =
     let
-      val _ = capacity >= 0 orelse raise ERR "new_normalizer_using"
-        "negative normalization cache capacity"
       val saved = ref (Redblackmap.mkDict Int.compare)
       val size = ref 0
       fun literal_bridge literal =
@@ -367,18 +351,11 @@ struct
                     "literal normalization has invalid endpoints/hypotheses"
                 val _ = Library.check_oracle_tags
                   "SmtClause" "literal normalization" bridge
-                val _ = if not reuse orelse capacity = 0 then ()
-                  else
-                    let
-                      val _ = if !size < capacity then () else
-                        (saved := Redblackmap.mkDict Int.compare; size := 0)
-                      val bucket = Option.getOpt
-                        (Redblackmap.peek (!saved, key), [])
-                    in
-                      saved := Redblackmap.insert (!saved, key,
-                        (literal, bridge) :: bucket);
-                      size := !size + 1
-                    end
+                val bucket = if !size < bucket_count then bucket else
+                  (saved := Redblackmap.mkDict Int.compare; size := 0; [])
+                val _ = saved := Redblackmap.insert (!saved, key,
+                  (literal, bridge) :: bucket)
+                val _ = size := !size + 1
               in bridge end
         end
       val disjunction = Term.rator (Term.rator
@@ -398,6 +375,5 @@ struct
                   tail_bridge)
             in (boolSyntax.rhs (Thm.concl bridge) :: tail, whole) end
     in normalize end
-  fun new_normalizer conversion = new_normalizer_using
-    {reuse = true, capacity = bucket_count, conversion = conversion}
+
 end

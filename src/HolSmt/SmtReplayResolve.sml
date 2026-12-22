@@ -8,13 +8,12 @@ struct
     | NeedsBinderAdmission | ChangedPreservedRoot
   datatype resolution = Resolution of
     {graph : G.graph,nodes : (int,G.node) Redblackmap.dict,
-     roots : G.node list, assignments : G.node list,
+     roots : G.node list,
      assignment_ids : int Redblackset.set,
      assigned_variables : int Redblackset.set}
   datatype outcome = Resolved of resolution | Refused of failure
   exception Refusal of failure
   fun roots (Resolution {roots,...}) = roots
-  fun assignment_sources (Resolution {assignments,...}) = assignments
   fun node (Resolution {nodes,...}) original =
     case Redblackmap.peek (nodes,G.node_id original) of
         SOME result => result
@@ -23,41 +22,35 @@ struct
     Redblackset.member (assignment_ids,G.node_id original)
 
   fun record_assignment_sources
-      (resolution as Resolution {graph,nodes,roots,assignments,
+      (resolution as Resolution {graph,nodes,roots,
                                  assignment_ids,assigned_variables}) sources =
     let
       fun assigned node =
         case G.view graph node of G.Variable (G.SolverFlexible,_) =>
             Redblackset.member (assigned_variables,G.node_id node)
           | _ => false
-      fun endpoints source = case G.view graph source of
-          G.Application (operator,right) =>
-            (case G.view graph operator of G.Application (head,left) =>
-               (case G.view graph head of G.Constant _ =>
-                  if Term.same_const (G.representative graph head)
-                      boolSyntax.equality then (left,right) else
-                    raise ERR "record_assignment_sources"
-                      "stored source is not an equality"
-                | _ => raise ERR "record_assignment_sources"
-                    "stored source is not an equality")
-             | _ => raise ERR "record_assignment_sources"
-                 "stored source is not an equality")
+      fun operands node = case G.view graph node of
+          G.Application pair => pair
         | _ => raise ERR "record_assignment_sources"
             "stored source is not an equality"
-      fun record (source,(recorded,ids)) =
+      fun record (source,ids) =
         let
-          val (left,right) = endpoints source
+          val (operator,right) = operands source
+          val (head,left) = operands operator
+          val _ = (case G.view graph head of
+              G.Constant _ => Term.same_const (G.representative graph head)
+                boolSyntax.equality
+            | _ => false) orelse raise ERR "record_assignment_sources"
+              "stored source is not an equality"
           val _ = if assigned left orelse assigned right then () else
             raise ERR "record_assignment_sources"
               "stored source has no assigned solver endpoint"
           val _ = if node resolution left = node resolution right then () else
             raise ERR "record_assignment_sources"
               "stored definition does not resolve to reflexivity"
-        in if Redblackset.member (ids,G.node_id source) then (recorded,ids)
-          else (source :: recorded,Redblackset.add (ids,G.node_id source)) end
-      val (recorded,ids) = List.foldl record ([],assignment_ids) sources
+        in Redblackset.add (ids,G.node_id source) end
     in Resolution {graph = graph,nodes = nodes,roots = roots,
-      assignments = assignments @ List.rev recorded,assignment_ids = ids,
+      assignment_ids = List.foldl record assignment_ids sources,
       assigned_variables = assigned_variables} end
 
   fun prepare_using graph scope binder
@@ -187,7 +180,7 @@ struct
             Redblackmap.insert (table,G.node_id node,node)) (!memo) resolved
         in Resolved (Resolution
           {graph = graph,nodes = nodes,
-           roots = originals @ resolved,assignments = assignment_sources,
+           roots = originals @ resolved,
            assignment_ids = Redblackset.addList
              (Redblackset.empty Int.compare,
               List.map G.node_id assignment_sources),

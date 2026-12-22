@@ -1,14 +1,5 @@
 signature SmtWordGraph =
 sig
-  type metrics =
-    {visited_nodes : int,
-     normalized_nodes : int,
-     projection_states : int,
-     type_nodes : int,
-     type_tree_work : int,
-     operator_calls : int,
-     memo_hits : int}
-
   val normalize : Conv.conv
   val prove : Term.term -> Thm.thm
   (* Refuted means a checked SAT model of the target's exact circuit.
@@ -43,31 +34,24 @@ sig
      with the caller's original admissions. *)
   val prove_discovered_in : context -> SmtReplayGraph.graph ->
     SmtReplayGraph.scope -> SmtReplayCanonGraph.graph_conversion -> Thm.thm
-  val prove_discovered_outcome_in : context -> SmtReplayGraph.graph ->
-    SmtReplayGraph.scope -> SmtReplayCanonGraph.graph_conversion -> outcome
   val graph_normalize_in : context -> SmtReplayGraph.graph ->
     SmtReplayGraph.scope -> SmtReplayGraph.node ->
-    SmtReplayCanonGraph.graph_conversion * metrics
-  val graph_normalize_using_with_metrics :
+    SmtReplayCanonGraph.graph_conversion
+  val graph_normalize_using :
     {word_conversion : Conv.conv, bit_conversion : Conv.conv,
      node_conversion : Conv.conv} -> SmtReplayGraph.graph ->
     SmtReplayGraph.scope -> SmtReplayGraph.node ->
-    SmtReplayCanonGraph.graph_conversion * metrics
-  val normalize_with_metrics : Term.term -> Thm.thm * metrics
+    SmtReplayCanonGraph.graph_conversion
   (* Term-facing FP local-binder compatibility adapter. Graph producers
-     use graph_normalize_using_with_metrics and retain their recipe. *)
+     use graph_normalize_using and retain their recipe. *)
   val normalize_with_node_conversion : Conv.conv -> Conv.conv
-  val normalize_with_node_conversion_and_metrics :
-    Conv.conv -> Term.term -> Thm.thm * metrics
   (* Opt-in term adapter: exact source pointers are uninterpreted data.
      The original input DAG is still walked and measured before any stop.
      Neither callbacks nor normalization/binder descent visit these leaves.
      Existing adapters have no stops. *)
   val normalize_with_node_conversion_stopping :
     Term.term list -> Conv.conv -> Conv.conv
-  val normalize_with_node_conversion_stopping_and_metrics :
-    Term.term list -> Conv.conv -> Term.term -> Thm.thm * metrics
-  (* Same retained-source admission as graph_normalize_using_with_metrics;
+  (* Same retained-source admission as graph_normalize_using;
      complete discovery precedes checked local-law realization. Bounded
      closed operator frontiers may be reused within this invocation. *)
   (* For an owning budget rung. The initial import records only its own

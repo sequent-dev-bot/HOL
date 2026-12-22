@@ -15,7 +15,7 @@ sig
   (* One actual checked schema step. Operand holes retain their exact IDs;
      ancestor applications are not recursively rebuilt in a child Scope. *)
   val graph_schema_leaf : SmtReplayGraph.graph -> SmtReplayGraph.scope ->
-    {schema:graph_schema,observe:unit -> unit} -> graph_conversion
+    graph_schema -> graph_conversion
 
   (* A root-only Boolean schema is already a closed compact proof. Realize
      it with one INST, without unused operand-interior definitions. NONE
@@ -38,23 +38,21 @@ sig
      All successful leaves and their dependencies survive until freeze. *)
   val graph_conversion_with_schema_leaves : SmtReplayGraph.graph ->
     SmtReplayGraph.scope ->
-    {revisit : bool, template_limit : int,
-     propose : SmtReplayGraph.node -> graph_schema option,
+    {propose : SmtReplayGraph.node -> graph_schema option,
      pre_propose : SmtReplayGraph.node -> graph_schema option,
      local_conversion : SmtReplayGraph.node ->
-       SmtReplayProof.closed_conversion option,
-     observe : unit -> unit} -> SmtReplayGraph.node -> graph_conversion
+       SmtReplayProof.closed_conversion option} ->
+    SmtReplayGraph.node -> graph_conversion
   val graph_conversions : graph_conversion ->
     SmtReplayProof.closed_conversion list
   (* Opaque checked recipe composition: no expanded parent theorem. *)
   val graph_identity : SmtReplayGraph.graph -> SmtReplayGraph.scope ->
-    {observe : unit -> unit} -> SmtReplayGraph.node -> graph_conversion
+    SmtReplayGraph.node -> graph_conversion
   val graph_application : SmtReplayGraph.graph -> SmtReplayGraph.scope ->
     {source : SmtReplayGraph.node,left : graph_conversion,
-     right : graph_conversion,observe : unit -> unit} -> graph_conversion
+     right : graph_conversion} -> graph_conversion
   val graph_sequence : SmtReplayGraph.graph -> SmtReplayGraph.scope ->
-    {first : graph_conversion,second : graph_conversion,
-     observe : unit -> unit} -> graph_conversion
+    {first : graph_conversion,second : graph_conversion} -> graph_conversion
   val graph_source : graph_conversion -> SmtReplayGraph.node
   val graph_result : graph_conversion -> SmtReplayGraph.node
   val graph_equality : graph_conversion -> SmtReplayGraph.node

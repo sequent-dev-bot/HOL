@@ -82,10 +82,4 @@ structure HolSmtLib :> HolSmtLib = struct
 
   val include_theorems = SmtLib.include_theorems
 
-  (* Solver availability is checked when a solver is used (and by the
-     selftests), rather than by running every configured solver at library
-     load time.  Besides making [load "HolSmtLib"] cheaper, this keeps external
-     solver diagnostics out of an otherwise side-effect-free import. *)
-  val _ = ()
-
 end

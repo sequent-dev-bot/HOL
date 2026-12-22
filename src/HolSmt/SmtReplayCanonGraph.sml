@@ -188,13 +188,23 @@ struct
   fun graph_schema_source (GraphSchema {left,...}) = template_node left
   fun graph_schema_result (GraphSchema {right,...}) = template_node right
 
+  fun equality_node graph scope source target =
+    let
+      val _ = if G.type_id graph source = G.type_id graph target then () else
+        raise ERR "recipe" "different typed endpoints"
+      val marker = Term.genvar (G.type_of graph source)
+      val head = Term.rator (Term.rator (boolSyntax.mk_eq (marker,marker)))
+      val partial = G.application graph scope
+        (G.constant graph scope head,source)
+    in G.application graph scope (partial,target) end
+
   fun graph_conversion_internal graph scope revisit propose
-      propose_conversion observe pre_propose source =
+      propose_conversion pre_propose source =
     let
       val steps = ref (Redblackmap.mkDict Int.compare)
       val active = ref (Redblackset.empty Int.compare)
       fun normalize node =
-        (observe ();case Redblackmap.peek (!steps,G.node_id node) of
+        case Redblackmap.peek (!steps,G.node_id node) of
           SOME (GraphStep {result,...}) => result
         | NONE =>
           let
@@ -207,8 +217,8 @@ struct
                 G.Application (operator,operand) =>
                   let val left = normalize operator
                       val right = normalize operand
-                  in (observe (); (G.application graph scope (left,right),
-                      SOME (operator,operand))) end
+                  in (G.application graph scope (left,right),
+                      SOME (operator,operand)) end
               | _ => (node,NONE)
             val conversion = if Option.isSome early then NONE
               else propose_conversion current
@@ -235,43 +245,27 @@ struct
               continuation = continuation}
             val _ = steps := Redblackmap.insert (!steps,G.node_id node,step)
             val _ = active := Redblackset.delete (!active,G.node_id node)
-          in result end)
+          in result end
       val result = normalize source
-      (* Discover the Boolean endpoint needed by the single realization too.
-         Only small typed operator syntax enters the graph here. *)
-      val marker = Term.genvar (G.type_of graph source)
-      val equality_operator = Term.rator (Term.rator
-        (boolSyntax.mk_eq (marker,marker)))
-      val _ = observe ()
-      val operator = G.constant graph scope equality_operator
-      val _ = observe ()
-      val partial = G.application graph scope (operator,source)
-      val _ = observe ()
-      val equality = G.application graph scope (partial,result)
+      val equality = equality_node graph scope source result
     in GraphConversion
       {source = source,result = result,equality = equality,steps = !steps}
     end
 
   fun graph_conversion graph scope revisit propose source =
     graph_conversion_internal graph scope revisit propose
-      (fn _ => NONE) (fn () => ()) (fn _ => NONE) source
+      (fn _ => NONE) (fn _ => NONE) source
 
   fun graph_conversion_with_schema_leaves graph scope
-      {revisit,template_limit,propose,pre_propose,local_conversion,observe} =
-    if template_limit <= 0 then
-      raise ERR "graph_conversion" "nonpositive original template cap"
-    else graph_conversion_internal graph scope revisit propose
-      local_conversion observe pre_propose
+      {propose,pre_propose,local_conversion} =
+    graph_conversion_internal graph scope true propose
+      local_conversion pre_propose
 
-  (* The ordinary step-map conversion behind every legacy operation. *)
-  fun legacy_fields _ (GraphConversion fields) = fields
-    | legacy_fields rule _ = raise ERR rule "legacy graph conversion required"
-
-  fun legacy_graph_conversions conversion =
+  fun step_conversions steps =
     Redblackmap.foldl
       (fn (_,GraphStep {conversion,...},rest) => case conversion of
           NONE => rest | SOME plan => plan :: rest) []
-      (#steps (legacy_fields "legacy_graph_conversions" conversion))
+      steps
 
   fun graph_source (GraphConversion {source,...}) = source
     | graph_source (SequenceGraphConversion {source,...}) = source
@@ -282,10 +276,7 @@ struct
   fun graph_equality (GraphConversion {equality,...}) = equality
     | graph_equality (SequenceGraphConversion {equality,...}) = equality
     | graph_equality (ApplicationGraphConversion {equality,...}) = equality
-  fun legacy_graph_roots conversion =
-    let val {source,result,equality,steps,...} =
-          legacy_fields "legacy_graph_roots" conversion
-    in
+  fun step_roots {source,result,equality,steps} =
       equality :: source :: result :: Redblackmap.foldl
         (fn (_,GraphStep {current,schema,conversion,...},roots) =>
           current :: (case conversion of NONE => [] | SOME plan =>
@@ -293,7 +284,6 @@ struct
           (case schema of NONE => roots
             | SOME schema => graph_schema_source schema ::
                 graph_schema_result schema :: roots)) [] steps
-    end
 
   (* Identity memoization concerns proof recipes; every call builds its own
      cache and legacy projection order is intact. *)
@@ -311,12 +301,12 @@ struct
     in visit conversion end
   fun graph_conversions conversion =
     List.concat (List.map
-      (fn current as GraphConversion _ => legacy_graph_conversions current
+      (fn GraphConversion {steps,...} => step_conversions steps
         | _ => []) (recipe_nodes conversion))
 
   fun graph_roots conversion =
     List.concat (List.map
-      (fn current as GraphConversion _ => legacy_graph_roots current
+      (fn GraphConversion fields => step_roots fields
         | current => [graph_equality current,graph_source current,
                       graph_result current])
       (recipe_nodes conversion))
@@ -479,25 +469,13 @@ struct
     | assemble_finite_named _ _ _ =
         raise ERR "graph_assemble_named" "not a finite named conversion"
 
-  fun equality_node graph scope observe source target =
-    let val _ = observe ()
-        val _ = if G.type_id graph source = G.type_id graph target then () else
-          raise ERR "recipe" "different typed endpoints"
-        val marker = Term.genvar (G.type_of graph source)
-        val head = Term.rator (Term.rator (boolSyntax.mk_eq (marker,marker)))
-        val _ = observe () val operator = G.constant graph scope head
-        val _ = observe () val partial = G.application graph scope
-          (operator,source)
-        val _ = observe ()
-    in G.application graph scope (partial,target) end
   fun graph_schema_leaf graph scope
-      {schema=schema as GraphSchema {left,right,...},observe} =
+      (schema as GraphSchema {left,right,...}) =
     let
       val source = template_node left val target = template_node right
-      val equality = equality_node graph scope observe source target
+      val equality = equality_node graph scope source target
       (* Exact checked schema metadata; no ordinary child normalization.
          The existing assembler still prepares/executes its named INST. *)
-      val _ = observe ()
       val item = GraphStep {source=source,current=source,result=target,
         children=NONE,schema=SOME schema,conversion=NONE,
         continuation=NONE}
@@ -505,28 +483,27 @@ struct
       steps=Redblackmap.insert
         (Redblackmap.mkDict Int.compare,G.node_id source,item)} end
 
-  fun graph_identity graph scope {observe} node =
-    graph_conversion_internal graph scope false (fn _ => NONE)
-      (fn _ => NONE) observe (fn _ => NONE) node
-  fun graph_application graph scope {source,left,right,observe} =
-    let val _ = observe ()
+  fun graph_identity graph scope =
+    graph_conversion graph scope false (Lib.K NONE)
+
+  fun graph_application graph scope {source,left,right} =
+    let
         val (f,x) = case G.view graph source of G.Application pair => pair
           | _ => raise ERR "graph_application" "source is not application"
         val _ = if graph_source left = f andalso graph_source right = x
           then () else raise ERR "graph_application" "wrong child recipes"
-        val _ = observe ()
         val target = G.application graph scope
           (graph_result left,graph_result right)
-        val equality = equality_node graph scope observe source target
+        val equality = equality_node graph scope source target
     in ApplicationGraphConversion {source = source,result = target,
       equality = equality,left = left,right = right} end
 
-  fun graph_sequence graph scope {first,second,observe} =
-    let val _ = observe ()
+  fun graph_sequence graph scope {first,second} =
+    let
         val _ = if graph_result first = graph_source second then () else
           raise ERR "graph_sequence" "nonmatching recipe endpoints"
         val source = graph_source first val target = graph_result second
-        val equality = equality_node graph scope observe source target
+        val equality = equality_node graph scope source target
     in SequenceGraphConversion {source = source,result = target,
       equality = equality,first = first,second = second} end
 

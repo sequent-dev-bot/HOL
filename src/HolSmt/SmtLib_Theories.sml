@@ -1211,23 +1211,31 @@ in
       if is_z3_string_nth x then smtstring_app "smtstr_char" [x]
       else listSyntax.mk_cons (x, listSyntax.mk_nil (Term.type_of x))
 
-    fun string_or_seq string_name seq_fun args =
-      if is_string (List.hd args) then smtstring_app string_name args
-      else seq_fun args
-
     fun string_or_seq_one string_name seq_fun sequence =
       if is_string sequence then smtstring_app string_name [sequence]
       else seq_fun sequence
 
-    fun string_or_seq_two string_name seq_fun (left, right) =
-      string_or_seq string_name (fn [x, y] => seq_fun (x, y)
-                                  | _ => raise Fail "wrong arity")
-        [left, right]
+    fun string_or_seq_two string_name seq_fun (args as (left, right)) =
+      if is_string left then smtstring_app string_name [left, right]
+      else seq_fun args
 
-    fun string_or_seq_three string_name seq_fun (first, second, third) =
-      string_or_seq string_name (fn [x, y, z] => seq_fun (x, y, z)
-                                  | _ => raise Fail "wrong arity")
-        [first, second, third]
+    fun string_or_seq_three string_name seq_fun (args as (s, t, u)) =
+      if is_string s then smtstring_app string_name [s, t, u]
+      else seq_fun args
+
+    val concat = string_or_seq_two "smtstr_concat" listSyntax.mk_append
+    val len = string_or_seq_one "smtstr_len" mk_seq_len
+    val extract = string_or_seq_three "smtstr_substr" mk_seq_extract
+    val at_index = string_or_seq_two "smtstr_at" mk_seq_at
+    val contains = string_or_seq_two "smtstr_contains"
+      (fn (s, t) => rich_list_app "IS_SUBLIST" [s, t])
+    val indexof = string_or_seq_three "smtstr_indexof"
+      (fn (s, t, i) => holsmt_app "smt_seq_indexof" [s, t, i])
+    val replace = string_or_seq_three "smtstr_replace"
+      (fn (s, t, u) => holsmt_app "smt_seq_replace" [s, t, u])
+    val prefixof = string_or_seq_two "smtstr_prefixof" listSyntax.mk_isprefix
+    val suffixof = string_or_seq_two "smtstr_suffixof"
+      (fn (suffix, sequence) => rich_list_app "IS_SUFFIX" [sequence, suffix])
 
     val tyentries = [
       extension_entry "shared" "Seq" (parametric_attributes ["Element"])
@@ -1237,28 +1245,18 @@ in
     val tmentries = [
       shared_term "seq.++" left_assoc_attributes
         ["(seq.++ (Seq A) (Seq A) (Seq A) :left-assoc)"]
-        (leftassoc
-          (string_or_seq_two "smtstr_concat" listSyntax.mk_append)),
+        (leftassoc concat),
       shared_term "seq.len" no_attributes ["(seq.len (Seq A) Int)"]
-        (K_zero_one
-          (string_or_seq_one "smtstr_len" mk_seq_len)),
+        (K_zero_one len),
       shared_term "seq.unit" no_attributes ["(seq.unit A (Seq A))"]
         (K_zero_one mk_seq_unit),
       shared_term "seq.empty" no_attributes ["(seq.empty (Seq A))"]
         (K_zero_zero (listSyntax.mk_nil Type.bool)),
       shared_term "seq.extract" no_attributes
         ["(seq.extract (Seq A) Int Int (Seq A))"]
-        (K_zero_three
-          (fn (s, i, n) =>
-            string_or_seq "smtstr_substr"
-              (fn [s, i, n] => mk_seq_extract (s, i, n)
-                | _ => raise Fail "wrong arity") [s, i, n])),
+        (K_zero_three extract),
       shared_term "seq.at" no_attributes ["(seq.at (Seq A) Int (Seq A))"]
-        (K_zero_two
-          (fn (s, i) =>
-            string_or_seq "smtstr_at"
-              (fn [s, i] => mk_seq_at (s, i)
-                | _ => raise Fail "wrong arity") [s, i])),
+        (K_zero_two at_index),
       shared_term "seq.nth" no_attributes ["(seq.nth (Seq A) Int A)"]
         (K_zero_two
           (fn (s, i) =>
@@ -1267,31 +1265,19 @@ in
             else holsmt_app "smt_seq_nth" [s, i])),
       shared_term "seq.contains" no_attributes
         ["(seq.contains (Seq A) (Seq A) Bool)"]
-        (K_zero_two
-          (string_or_seq_two "smtstr_contains"
-            (fn (s, t) => rich_list_app "IS_SUBLIST" [s, t]))),
+        (K_zero_two contains),
       shared_term "seq.indexof" no_attributes
         ["(seq.indexof (Seq A) (Seq A) Int Int)"]
-        (K_zero_three (fn (s, t, i) =>
-          string_or_seq "smtstr_indexof"
-            (fn [s, t, i] => holsmt_app "smt_seq_indexof" [s, t, i]
-              | _ => raise Fail "wrong arity") [s, t, i])),
+        (K_zero_three indexof),
       shared_term "seq.replace" no_attributes
         ["(seq.replace (Seq A) (Seq A) (Seq A) (Seq A))"]
-        (K_zero_three (fn (s, t, u) =>
-          string_or_seq "smtstr_replace"
-            (fn [s, t, u] => holsmt_app "smt_seq_replace" [s, t, u]
-              | _ => raise Fail "wrong arity") [s, t, u])),
+        (K_zero_three replace),
       shared_term "seq.prefixof" no_attributes
         ["(seq.prefixof (Seq A) (Seq A) Bool)"]
-        (K_zero_two
-          (string_or_seq_two "smtstr_prefixof" listSyntax.mk_isprefix)),
+        (K_zero_two prefixof),
       shared_term "seq.suffixof" no_attributes
         ["(seq.suffixof (Seq A) (Seq A) Bool)"]
-        (K_zero_two
-          (string_or_seq_two "smtstr_suffixof"
-            (fn (suffix, sequence) =>
-              rich_list_app "IS_SUFFIX" [sequence, suffix])))
+        (K_zero_two suffixof)
     ]
 
     val tydict = dictionary_of_entries tyentries
@@ -1321,9 +1307,7 @@ in
     fun cvc_term name attrs decl parse =
       extension_entry "cvc5" name attrs decl parse
 
-    fun holsmt_app name args =
-      apply_native_const
-        (Term.prim_mk_const {Thy = "HolSmt", Name = name}) args
+    val holsmt_app = Seq_Extensions.holsmt_app
 
     val tmentries = [
       cvc_term "seq.update" no_attributes

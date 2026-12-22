@@ -14,10 +14,9 @@ structure CVC = struct
       NONE => SolverSpec.UNKNOWN first_error
     | SOME line =>
         let
-          val trimmed = Substring.string
-            (Substring.dropl Char.isSpace (Substring.full line))
+          val trimmed = Substring.dropl Char.isSpace (Substring.full line)
         in
-          if String.isPrefix "(error" trimmed then
+          if Substring.isPrefix "(error" trimmed then
             is_sat_stream_with_error
               (case first_error of NONE => SOME line | _ => first_error)
               instream
@@ -33,23 +32,13 @@ structure CVC = struct
   fun is_sat_file path =
     SolverSpec.with_input_file path is_sat_stream
 
-  fun configured_executable () =
-    case OS.Process.getEnv "HOL4_CVC_EXECUTABLE" of
-      SOME "" => NONE
-    | SOME file => SOME file
-    | NONE =>
-        (case SolverSpec.get_nonempty_env "CVC5" of
-          SOME file => SOME file
-        | NONE =>
-            if SolverSpec.solver_command_available "cvc5" then SOME "cvc5"
-            else NONE)
+  val configured_executable = SolverSpec.configured_executable
+    {override = "HOL4_CVC_EXECUTABLE", fallback = "CVC5", command = "cvc5"}
 
   fun is_configured () = Option.isSome (configured_executable ());
 
   fun executable_string () =
-    case configured_executable () of
-      SOME file => file
-    | NONE => "<unconfigured>"
+    Option.getOpt (configured_executable (), "<unconfigured>")
 
   val error_msg =
     "CVC not configured: install cvc5 on PATH or set the " ^
@@ -91,17 +80,7 @@ structure CVC = struct
   val CVCversion =
     case configured_executable () of
       NONE => CPC_Proof.unknown_cvc_version
-    | SOME executable =>
-        let
-          val outfile = OS.FileSys.tmpName ()
-          fun work () =
-            let val _ = SatProcess.system (SolverSpec.with_wall_timeout
-                  (executable ^ " --version > " ^ outfile))
-            in parse_cvc_version outfile end
-          fun finish () = OS.FileSys.remove outfile handle SysErr _ => ()
-        in
-          SolverSpec.complete_owned finish work ()
-        end
+    | SOME file => SolverSpec.probe_version file "--version" parse_cvc_version
 
   fun version_string () = CVCversion
 
@@ -118,7 +97,8 @@ structure CVC = struct
   fun mk_CVC_fun name pre command_stem post goal =
     case configured_executable () of
       SOME file =>
-        SolverSpec.make_solver_with_capture_and_command NONE pre
+        SolverSpec.invoke
+          {capture = NONE, validate = SOME SolverSpec.validate_goal} pre
           (fn data => file ^ with_timeout_option (command_stem data)) post
           goal
     | NONE =>
@@ -173,11 +153,7 @@ structure CVC = struct
              "command=", cmd_stem, "<input-file>\n"]
         in () end
 
-  fun hol_err_string holerr =
-    Feedback.top_structure_of holerr ^ "." ^
-    Feedback.top_function_of holerr ^ ": " ^
-    Feedback.message_of holerr
-    handle Feedback.HOL_ERR _ => Feedback.message_of holerr
+  val hol_err_string = SolverSpec.hol_err_string
 
   fun raise_with_context function phase cmd_stem holerr =
     raise Feedback.mk_HOL_ERR "CVC" function
@@ -239,14 +215,12 @@ structure CVC = struct
 
   fun proof_pre goal =
     let
-      val original_goal = goal
       (* CVC_SIMP_TAC removes these transfer assumptions before translation,
          but CPC's symbolic cardinality rules need them during reconstruction.
          They remain assumptions of the original goal, so retain them only as
          replay context. *)
-      val finite_hyps = List.mapPartial (fn hyp =>
-        if Lib.can pred_setSyntax.dest_finite hyp then SOME hyp else NONE)
-        (Lib.fst original_goal)
+      val finite_hyps =
+        List.filter (Lib.can pred_setSyntax.dest_finite) (Lib.fst goal)
       val (goal, validation) = SolverSpec.simplify (SmtLib.CVC_SIMP_TAC true) goal
       val (translation, strings) =
         cvc_translation (SmtLib.solver_query true) true goal
@@ -269,17 +243,12 @@ structure CVC = struct
     SmtSharedFlag.with_setting grobner_quiet
       (HOLFlags.with_flags [(metisTools.metis_trace, 0)] replay) input
 
-  fun quiet f =
-    HOLFlags.with_flags [(metisTools.metis_trace, 0)]
-      (fn () =>
-        SmtSharedFlag.with_setting SmtSharedFlag.quiet_messages
-          (SmtSharedFlag.with_setting SmtSharedFlag.quiet_warnings f) ()) ()
+  fun quiet f = SolverSpec.quiet f ()
 
   fun mk_CVC_CPC_fun name pre command_stem post goal =
     case configured_executable () of
       SOME file =>
-        SolverSpec.make_solver_with_capture_command_using false NONE
-          (SOME cpc_capture) pre
+        SolverSpec.invoke {capture = SOME cpc_capture, validate = NONE} pre
           (fn data => file ^ with_timeout_option (command_stem data)) post goal
     | NONE =>
       raise Feedback.mk_HOL_ERR "CVC" name error_msg
@@ -328,12 +297,10 @@ structure CVC = struct
             handle Feedback.HOL_ERR holerr =>
               raise_with_context proof_name "proof replay"
                 (command_stem data) holerr
-          val thm = quiet (fn () =>
-            let val replayed = SmtLib.discharge_generated_facts translation thm
-                val theorem = validation [Thm.CCONTR g replayed]
-                val _ = Library.check_oracle_tags "HolSmtLib" proof_name theorem
-            in theorem end)
-        in SolverSpec.UNSAT (SOME thm) end
+        in
+          SolverSpec.finish_refutation proof_name validation g
+            (SmtLib.discharge_generated_facts translation thm)
+        end
       | NONE => result
     end
 

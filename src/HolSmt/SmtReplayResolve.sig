@@ -36,6 +36,5 @@ sig
      ordinary hypotheses. All source nodes must already belong to roots. *)
   val record_assignment_sources : resolution -> SmtReplayGraph.node list ->
     resolution
-  val assignment_sources : resolution -> SmtReplayGraph.node list
   val is_assignment_source : resolution -> SmtReplayGraph.node -> bool
 end

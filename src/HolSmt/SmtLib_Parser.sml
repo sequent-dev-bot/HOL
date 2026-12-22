@@ -5081,14 +5081,15 @@ local
             else type_error "typecheck_term" context (loc_of term_ast)
               NONE (SOME expected)
               "const result must have an Array or Set sort"
-          val (domains, range) =
+          val (rev_domains, range) =
             Portable.funpow (case array of SOME (rank, _) => rank | NONE => 1)
               (fn (domains, ty) =>
                 let val (domain, range) = Type.dom_rng ty
-                in (domains @ [domain], range) end) ([], expected)
+                in (domain :: domains, range) end) ([], expected)
             handle Feedback.HOL_ERR _ =>
               type_error "typecheck_term" context (loc_of term_ast)
                 NONE (SOME expected) "Z3 const result must have Array or Set sort"
+          val domains = List.rev rev_domains
           val surface_matches =
             case array of
               SOME (_, element) =>

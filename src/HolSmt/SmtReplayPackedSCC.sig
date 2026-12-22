@@ -15,10 +15,6 @@ sig
     | RequiresWitness of SmtReplayDefinitionEnvironment.selection
     | UnificationRefused of SmtReplayUnify.failure
     | ResolutionRefused of SmtReplayResolve.failure
-  (* A check only, never a theorem or source-authority grant. Before inserting
-     an actual word, a closed bounded template must have no residual binder,
-     GENLIST or w2v occurrence. Public for the exact boundary regression. *)
-  val check_instantiation_template : int -> Thm.thm -> unit
   (* Only the caller's actual compact needed Hyp may select this route.
      Original ordered Sources, including duplicates, remain unchanged DATA.
      An eligible packed family needs a real independent anchor outside its

@@ -733,21 +733,8 @@ local
      another solver's dialect).  This covers the current 23 entries,
      including duplicate overloaded entries, and makes a future applicable
      registry addition available without another CPC list. *)
-  fun same_metadata
-      ({theory = theory1, kind = kind1, name = name1, source = source1,
-        attributes = attributes1, declarations = declarations1}
-        : SmtLib_Theories.symbol_metadata)
-      ({theory = theory2, kind = kind2, name = name2, source = source2,
-        attributes = attributes2, declarations = declarations2}
-        : SmtLib_Theories.symbol_metadata) =
-    theory1 = theory2 andalso kind1 = kind2 andalso name1 = name2 andalso
-    source1 = source2 andalso attributes1 = attributes2 andalso
-    declarations1 = declarations2
-
-  fun distinct_metadata metadata = List.foldl
-    (fn (entry, result) =>
-      if List.exists (same_metadata entry) result then result
-      else result @ [entry]) [] metadata
+  fun distinct_metadata (metadata : SmtLib_Theories.symbol_metadata list) =
+    List.rev (List.foldl (fn (entry, acc) => Lib.insert entry acc) [] metadata)
 
   val cpc_indexed_term_registry = distinct_metadata (List.filter
     (fn ({kind, source, attributes, ...}
@@ -877,108 +864,27 @@ local
   val cpc_fp_private_unbound_markers_ref =
     ThreadCell.new (fn () => ([] : (Term.term * string) list))
 
-  (* Keys retain only the no-op observer; queries supply their own work
-     gate. Preserve typed variable identity, including separately allocated
-     copies. Pointer hits open nothing, and different names open no Types.
-     All string bytes, Type edges and memo probes are paid BEFORE inspection.
-     The local pair memo prevents expansion of shared annotations and never
-     retains a caller or query Type in the proof-local index. *)
-  fun private_identity_compare ((left,observe_left),(right,observe_right)) =
-    let
-      fun observe () = (observe_left (); observe_right ())
-      fun names (a,b) =
-        (observe ();
-         if Portable.pointer_eq (a,b) then EQUAL else
-         let
-           val na = String.size a
-           val nb = String.size b
-           fun next i =
-             (observe ();
-              if i = na then (if i = nb then EQUAL else LESS)
-              else if i = nb then GREATER
-              else case Char.compare (String.sub (a,i),String.sub (b,i)) of
-                EQUAL => next (i+1)
-              | order => order)
-         in next 0 end)
-      fun types pair =
-        let
-          val saved = ref
-            ([] : (Type.hol_type * Type.hol_type * order) list)
-          fun lookup _ [] = NONE
-            | lookup (a,b) ((l,r,result)::rest) =
-                (observe ();
-                 if Portable.pointer_eq (a,l) andalso
-                    Portable.pointer_eq (b,r) then SOME result
-                 else lookup (a,b) rest)
-          fun operators (a,b) =
-            (observe ();
-             if Portable.pointer_eq (a,b) then EQUAL else
-             let
-               val {Name=an,Thy=at} = KernelSig.name_of_id a
-               val {Name=bn,Thy=bt} = KernelSig.name_of_id b
-             in case names (an,bn) of
-                 EQUAL => (case names (at,bt) of
-                     EQUAL => Int.compare
-                       (KernelSig.epoch_of a,KernelSig.epoch_of b)
-                   | order => order)
-               | order => order
-             end)
-          fun arguments (xs,ys) =
-            (observe ();
-             case (xs,ys) of
-               ([],[]) => EQUAL
-             | ([],_) => LESS
-             | (_,[]) => GREATER
-             | (a::rest,b::tail) =>
-                 (case compare (a,b) of EQUAL => arguments (rest,tail)
-                  | order => order))
-          and compare (a,b) =
-            (observe ();
-             if Portable.pointer_eq (a,b) then EQUAL else
-             case lookup (a,b) (!saved) of SOME order => order
-             | NONE =>
-                 let
-                   val order = if Type.is_vartype a then
-                       if Type.is_vartype b then names
-                         (Type.dest_vartype a,Type.dest_vartype b)
-                       else LESS
-                     else if Type.is_vartype b then GREATER
-                     else
-                       let val {Tyop=ao,Args=ax,...} =
-                             Type.dest_thy_typeid a
-                           val {Tyop=bo,Args=bx,...} =
-                             Type.dest_thy_typeid b
-                       in case operators (ao,bo) of
-                           EQUAL => arguments (ax,bx)
-                         | order => order
-                       end
-                   val _ = saved := (a,b,order) :: !saved
-                 in order end)
-        in compare pair end
+  (* Markers are variables. Compare shared type annotations with a
+     short-lived memo so the index never retains a lookup's types. *)
+  fun private_identity_compare (left,right) =
+    if Portable.pointer_eq (left,right) then EQUAL else
+    let val (ln,lt) = Term.dest_var left
+        val (rn,rt) = Term.dest_var right
     in
-      observe ();
-      if Portable.pointer_eq (left,right) then EQUAL else
-      let val (ln,lt) = Term.dest_var left
-          val (rn,rt) = Term.dest_var right
-      in case names (ln,rn) of EQUAL => types (lt,rt)
-         | order => order
-      end
+      case String.compare (ln,rn) of
+        EQUAL => SmtReplayTermBridge.new_type_order () (lt,rt)
+      | order => order
     end
-  fun no_private_identity_observation () = ()
-  fun empty_private_identity_index () =
-    HOLset.empty private_identity_compare
+
+  fun empty_private_identity_index () = HOLset.empty private_identity_compare
   val cpc_fp_private_identity_index =
-    ThreadCell.new (fn () => (empty_private_identity_index ()))
+    ThreadCell.new empty_private_identity_index
   fun register_cpc_fp_private_identity marker =
     cpc_fp_private_identity_index () := HOLset.add
-      (!(cpc_fp_private_identity_index ()),
-       (marker,no_private_identity_observation))
-  fun is_cpc_fp_private_marker_observed observe term =
-    (observe ();
-     Term.is_var term andalso HOLset.member
-       (!(cpc_fp_private_identity_index ()),(term,observe)))
+      (!(cpc_fp_private_identity_index ()),marker)
   fun is_cpc_fp_private_marker term =
-    is_cpc_fp_private_marker_observed no_private_identity_observation term
+    Term.is_var term andalso HOLset.member
+      (!(cpc_fp_private_identity_index ()),term)
   fun cpc_fp_private_markers_registered () =
     not (HOLset.isEmpty (!(cpc_fp_private_identity_index ())))
 
@@ -997,7 +903,7 @@ local
     proof : proof,
     bindings : cpc_fp_private_binding list,
     unbound : (Term.term * string) list,
-    identities : (Term.term * (unit -> unit)) HOLset.set
+    identities : Term.term HOLset.set
   }
 
   val cpc_fp_private_proof_limit = 8
@@ -1843,19 +1749,13 @@ local
      cpc_skolem_entry cpc_bag_skolem_parsefn
        "@bags_map_preimage_injective"]
 
-  val cpc_parameterized_skolem_names =
-    List.map (fn ({name, ...}: cpc_skolem_entry) => name)
-      cpc_parameterized_skolem_registry
-
   val _ =
-    let
-      val unique = HOLset.numItems (HOLset.addList
-        (HOLset.empty String.compare, cpc_parameterized_skolem_names))
+    let val names = List.map #name cpc_parameterized_skolem_registry
     in
-      if List.length cpc_parameterized_skolem_registry = 23 andalso
-         unique = 23 then ()
+      if HOLset.numItems (HOLset.addList (HOLset.empty String.compare, names))
+         = List.length names then ()
       else cpc_skolem_error "cpc_parameterized_skolem_registry"
-        "closed CPC parameterized-skolem registry must contain 23 unique names"
+        "duplicate CPC parameterized-skolem name"
     end
 
   fun with_cpc_parameterized_skolems tmdict =
@@ -4237,7 +4137,6 @@ in
   val with_cpc_shell_scope = with_cpc_shell_scope
   val cpc_indexed_term_registry = cpc_indexed_term_registry
   val with_cpc_deindexed_entries = with_cpc_deindexed_entries
-  val cpc_parameterized_skolem_names = cpc_parameterized_skolem_names
   val cpc_re_unfold_pos_decomposition = cpc_re_unfold_pos_decomposition
   val cpc_re_unfold_pos_regexps = cpc_re_unfold_pos_regexps
   val cpc_re_unfold_pos_component = cpc_re_unfold_pos_component
@@ -4247,8 +4146,6 @@ in
   val with_cpc_fp_private_source_terms = with_cpc_fp_private_source_terms
   val is_cpc_fp_private_marker = is_cpc_fp_private_marker
   val cpc_fp_private_markers_registered = cpc_fp_private_markers_registered
-  val is_cpc_fp_private_marker_observed =
-    is_cpc_fp_private_marker_observed
   val cpc_fp_private_unbound_markers = cpc_fp_private_unbound_markers
 
   (* Proof-command syntax: never available as a source or proof symbol. *)

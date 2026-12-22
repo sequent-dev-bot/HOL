@@ -21,34 +21,12 @@ val _ = SmtLib_Datatypes.empty_name_map
 val _ = SmtLib_Driver.ensure_theory ()
 
 fun cvc_cpc_goal queries =
-  let
-    val check_sat =
-      case queries of
-        SmtLib_Parser.QueryCheckSat query :: [] => query
-      | SmtLib_Parser.QueryCheckSat query :: [SmtLib_Parser.QueryGetProof] =>
-          query
-      | _ => raise Feedback.mk_HOL_ERR "CVC_CPC_TAC_Driver" "cvc_cpc_goal"
-        "only check-sat followed optionally by get-proof is supported"
-  in
-    case check_sat of
-      {assumptions = [], assertions, local_definitions, transfer_hypotheses} =>
-      (transfer_hypotheses, boolSyntax.mk_neg
-        (SmtLib_Driver.conjunction (local_definitions @ assertions)))
-    | {assertions, assumptions, local_definitions, transfer_hypotheses, ...} =>
-      (transfer_hypotheses @ local_definitions @ assertions @ assumptions,
-       boolSyntax.F)
-  end
-  (*** Removed obsolete direct query matching. ***)
-  (***
-    [SmtLib_Parser.QueryCheckSat
-       {assumptions = [], assertions, local_definitions}] =>
-      ([], boolSyntax.mk_neg
-        (cvc_cpc_conjunction (local_definitions @ assertions)))
-  | [SmtLib_Parser.QueryCheckSat {assertions, assumptions, local_definitions}] =>
-      (local_definitions @ assertions @ assumptions, boolSyntax.F)
+  case queries of
+    [SmtLib_Parser.QueryCheckSat _] => SmtLib_Driver.query_goal queries
+  | [SmtLib_Parser.QueryCheckSat _, SmtLib_Parser.QueryGetProof] =>
+      SmtLib_Driver.query_goal queries
   | _ => raise Feedback.mk_HOL_ERR "CVC_CPC_TAC_Driver" "cvc_cpc_goal"
-    "only a single check-sat command is supported by the CPC matrix driver"
-  ***)
+      "only check-sat followed optionally by get-proof is supported"
 
 fun cvc_cpc_run path expected_logic =
   let

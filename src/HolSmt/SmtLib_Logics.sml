@@ -14,7 +14,11 @@ local
     | union_dicts [] =
     raise ERR "union_dicts" "empty list"
 
-  fun union_metadata xs = List.concat xs
+  fun extend_dicts (types, terms) (extra_types, extra_terms) =
+    (Library.union_dict types extra_types,
+     Library.union_dict terms extra_terms)
+
+  val union_metadata = List.concat
 
   (* because int-to-real conversions may be combined with :chainable
      and :{left,right}-assoc functions, 'one_int_to_real' converts *at
@@ -192,12 +196,7 @@ in
       ArraysEx.metadata]
   end
 
-  structure AUFNIRA =
-  struct
-    val tydict = AUFLIRA.tydict
-    val tmdict = AUFLIRA.tmdict
-    val metadata = AUFLIRA.metadata
-  end
+  structure AUFNIRA = AUFLIRA
 
   structure LRA =
   struct
@@ -216,19 +215,8 @@ in
       Fixed_Size_BitVectors.metadata, ArraysEx.metadata, BV_extension_metadata]
   end
 
-  structure QF_AUFBV =
-  struct
-    val tydict = QF_ABV.tydict
-    val tmdict = QF_ABV.tmdict
-    val metadata = QF_ABV.metadata
-  end
-
-  structure QF_AUFLIA =
-  struct
-    val tydict = AUFLIA.tydict
-    val tmdict = AUFLIA.tmdict
-    val metadata = AUFLIA.metadata
-  end
+  structure QF_AUFBV = QF_ABV
+  structure QF_AUFLIA = AUFLIA
 
   structure QF_AX =
   struct
@@ -254,40 +242,11 @@ in
     val metadata = union_metadata [Core.metadata, Ints.metadata]
   end
 
-  structure QF_LIA =
-  struct
-    val tydict = QF_IDL.tydict
-    val tmdict = QF_IDL.tmdict
-    val metadata = QF_IDL.metadata
-  end
-
-  structure QF_LRA =
-  struct
-    val tydict = LRA.tydict
-    val tmdict = LRA.tmdict
-    val metadata = LRA.metadata
-  end
-
-  structure QF_NIA =
-  struct
-    val tydict = QF_IDL.tydict
-    val tmdict = QF_IDL.tmdict
-    val metadata = QF_IDL.metadata
-  end
-
-  structure QF_NRA =
-  struct
-    val tydict = LRA.tydict
-    val tmdict = LRA.tmdict
-    val metadata = LRA.metadata
-  end
-
-  structure QF_RDL =
-  struct
-    val tydict = LRA.tydict
-    val tmdict = LRA.tmdict
-    val metadata = LRA.metadata
-  end
+  structure QF_LIA = QF_IDL
+  structure QF_LRA = LRA
+  structure QF_NIA = QF_IDL
+  structure QF_NRA = LRA
+  structure QF_RDL = LRA
 
   structure QF_UF =
   struct
@@ -296,54 +255,13 @@ in
     val metadata = Core.metadata
   end
 
-  structure QF_UFBV =
-  struct
-    val tydict = QF_BV.tydict
-    val tmdict = QF_BV.tmdict
-    val metadata = QF_BV.metadata
-  end
-
-  structure QF_UFIDL =
-  struct
-    val tydict = QF_IDL.tydict
-    val tmdict = QF_IDL.tmdict
-    val metadata = QF_IDL.metadata
-  end
-
-  structure QF_UFLIA =
-  struct
-    val tydict = QF_IDL.tydict
-    val tmdict = QF_IDL.tmdict
-    val metadata = QF_IDL.metadata
-  end
-
-  structure QF_UFLRA =
-  struct
-    val tydict = LRA.tydict
-    val tmdict = LRA.tmdict
-    val metadata = LRA.metadata
-  end
-
-  structure QF_UFNRA =
-  struct
-    val tydict = LRA.tydict
-    val tmdict = LRA.tmdict
-    val metadata = LRA.metadata
-  end
-
-  structure UFLRA =
-  struct
-    val tydict = LRA.tydict
-    val tmdict = LRA.tmdict
-    val metadata = LRA.metadata
-  end
-
-  structure UFNIA =
-  struct
-    val tydict = QF_IDL.tydict
-    val tmdict = QF_IDL.tmdict
-    val metadata = QF_IDL.metadata
-  end
+  structure QF_UFBV = QF_BV
+  structure QF_UFIDL = QF_IDL
+  structure QF_UFLIA = QF_IDL
+  structure QF_UFLRA = LRA
+  structure QF_UFNRA = LRA
+  structure UFLRA = LRA
+  structure UFNIA = QF_IDL
 
   structure QF_S = Strings_Ints
   structure QF_SLIA = Strings_Ints
@@ -403,7 +321,6 @@ in
   structure QF_NIRA = QF_LIRA
   structure QF_UFLIRA = QF_LIRA
   structure QF_UFNIRA = QF_LIRA
-
   structure QF_DT = QF_UF
   structure QF_UFDT = QF_UF
   structure QF_UFDTLIA = QF_UFLIA
@@ -565,68 +482,127 @@ in
     else
       NO_ARITH
 
-  fun logic_fragment_of_logic "ALL" = {
-      quantifiers = true, uninterpreted = true, arrays = true,
-      arith = NONLINEAR, ints = true, reals = true, bitvectors = true,
-      strings = true, floatingpoint = true, datatypes = true,
-      higher_order = true
-    }
-    | logic_fragment_of_logic logic =
-    if String.isPrefix "HO_" logic andalso
-       not (String.isPrefix "HO_" (String.extract (logic, 3, NONE))) then
+  local
+    (* Names with the same theory symbols share both dictionaries and
+       metadata. Their fragment restrictions are checked separately. *)
+    fun parsedicts_of_logic (logic : string) =
+      case logic of
+        "ALL" => SOME (ALL.tydict, ALL.tmdict, ALL.metadata)
+      | "QF_S" | "S" | "QF_SLIA" | "SLIA" | "QF_SNIA" | "SNIA" =>
+          SOME (QF_S.tydict, QF_S.tmdict, QF_S.metadata)
+      | "FP" | "FPLRA" | "BVFP" | "BVFPLRA" | "UFFP" | "UFBVFP"
+      | "QF_FP" | "QF_FPLRA" | "QF_FPBV" | "QF_BVFP" | "QF_BVFPLRA"
+      | "QF_UFFP" | "QF_UFBVFP" =>
+          SOME (FP.tydict, FP.tmdict, FP.metadata)
+      | "ABVFP" | "ABVFPLRA" | "AUFBVFP"
+      | "QF_ABVFP" | "QF_ABVFPLRA" | "QF_AUFBVFP" =>
+          SOME (ABVFP.tydict, ABVFP.tmdict, ABVFP.metadata)
+      | "ALIA" | "ANIA" | "AUFLIA" | "AUFDTLIA"
+      | "QF_ALIA" | "QF_ANIA" | "QF_AUFLIA" | "QF_AUFNIA" =>
+          SOME (AUFLIA.tydict, AUFLIA.tmdict, AUFLIA.metadata)
+      | "ALIRA" | "ANIRA" | "AUFLIRA" | "AUFNIRA" | "AUFDTLIRA" | "AUFDTNIRA"
+      | "QF_ALRA" | "QF_ANRA" | "QF_AUFLIRA" | "QF_AUFNIRA" =>
+          SOME (AUFLIRA.tydict, AUFLIRA.tmdict, AUFLIRA.metadata)
+      | "AUFBVDT" | "AUFBVDTLIA" | "AUFBVDTNIA" | "QF_ABV" | "QF_AUFBV" =>
+          SOME (QF_ABV.tydict, QF_ABV.tmdict, QF_ABV.metadata)
+      | "AUFBVDTNIRA" =>
+          SOME (AUFBVDTNIRA.tydict, AUFBVDTNIRA.tmdict, AUFBVDTNIRA.metadata)
+      | "BV" | "UFBV" | "UFBVDT" | "QF_BV" | "QF_UFBV" =>
+          SOME (QF_BV.tydict, QF_BV.tmdict, QF_BV.metadata)
+      | "LIA" | "NIA" | "UFIDL" | "UFDTLIA" | "UFDTNIA" | "UFLIA" | "UFNIA"
+      | "QF_IDL" | "QF_LIA" | "QF_NIA" | "QF_UFDTLIA" | "QF_UFDTNIA"
+      | "QF_UFIDL" | "QF_UFLIA" =>
+          SOME (QF_IDL.tydict, QF_IDL.tmdict, QF_IDL.metadata)
+      | "LRA" | "NRA" | "UFLRA" | "UFNRA"
+      | "QF_LRA" | "QF_NRA" | "QF_RDL" | "QF_UFLRA" | "QF_UFNRA" =>
+          SOME (LRA.tydict, LRA.tmdict, LRA.metadata)
+      | "UF" | "UFDT" | "QF_DT" | "QF_UF" | "QF_UFDT" =>
+          SOME (QF_UF.tydict, QF_UF.tmdict, QF_UF.metadata)
+      | "UFDTLIRA" | "UFDTNIRA" | "QF_LIRA" | "QF_NIRA" | "QF_UFDTLIRA"
+      | "QF_UFLIRA" | "QF_UFNIRA" =>
+          SOME (QF_LIRA.tydict, QF_LIRA.tmdict, QF_LIRA.metadata)
+      | "QF_AX" => SOME (QF_AX.tydict, QF_AX.tmdict, QF_AX.metadata)
+      | _ => NONE
+
+    (* cvc5's HO_ prefix adds HO-Core to the underlying logic. *)
+    fun split_ho_prefix logic =
+      if String.isPrefix "HO_" logic andalso
+         not (String.isPrefix "HO_HO_" logic) then
+        (true, String.extract (logic, 3, NONE))
+      else (false, logic)
+
+    fun lookup origin logic =
       let
-        val {quantifiers, uninterpreted, arrays, arith, ints, reals,
-          bitvectors, strings, floatingpoint, datatypes, ...} =
-          logic_fragment_of_logic (String.extract (logic, 3, NONE))
-      in {
-        quantifiers = quantifiers,
-        uninterpreted = uninterpreted,
-        arrays = arrays,
-        arith = arith,
-        ints = ints,
-        reals = reals,
-        bitvectors = bitvectors,
-        strings = strings,
-        floatingpoint = floatingpoint,
-        datatypes = datatypes,
-        higher_order = true
-      } end
-    else
-      let
-        val stem = logic_stem logic
-        val arith = arith_fragment_of_stem stem
-        val strings = String.isSubstring "S" stem
-        val floatingpoint = String.isSubstring "FP" stem
-        val datatypes = String.isSubstring "DT" stem
-        val bitvectors = String.isSubstring "BV" stem orelse floatingpoint
-        val ints =
-          strings orelse floatingpoint orelse
-          bitvectors orelse
-          String.isSuffix "IDL" stem orelse
-          String.isSuffix "LIA" stem orelse
-          String.isSuffix "NIA" stem orelse
-          String.isSuffix "LIRA" stem orelse
-          String.isSuffix "NIRA" stem
-        val reals =
-          floatingpoint orelse
-          String.isSuffix "RDL" stem orelse
-          String.isSuffix "LRA" stem orelse
-          String.isSuffix "NRA" stem orelse
-          String.isSuffix "LIRA" stem orelse
-          String.isSuffix "NIRA" stem
-      in {
-        quantifiers = not (String.isPrefix "QF_" logic),
-        uninterpreted = String.isSubstring "UF" stem,
-        arrays = String.isPrefix "A" stem,
-        arith = arith,
-        ints = ints,
-        reals = reals,
-        bitvectors = bitvectors,
-        strings = strings,
-        floatingpoint = floatingpoint,
-        datatypes = datatypes,
-        higher_order = false
-      } end
+        val (higher_order, name) = split_ho_prefix logic
+        fun find base =
+          case parsedicts_of_logic base of
+            SOME packet => (higher_order, packet)
+          | NONE =>
+              case strip_finite_set_suffix base of
+                SOME shorter => find shorter
+              | NONE =>
+                  raise ERR origin
+                    ("unknown logic '" ^
+                     (if higher_order then logic else base) ^ "'")
+      in
+        find name
+      end
+    fun fragment (_, "ALL") = {
+          quantifiers = true, uninterpreted = true, arrays = true,
+          arith = NONLINEAR, ints = true, reals = true, bitvectors = true,
+          strings = true, floatingpoint = true, datatypes = true,
+          higher_order = true
+        }
+      | fragment (higher_order, logic) =
+        let
+          val stem = logic_stem logic
+          val arith = arith_fragment_of_stem stem
+          val strings = String.isSubstring "S" stem
+          val floatingpoint = String.isSubstring "FP" stem
+          val datatypes = String.isSubstring "DT" stem
+          val bitvectors = String.isSubstring "BV" stem orelse floatingpoint
+          val ints =
+            strings orelse bitvectors orelse
+            String.isSuffix "IDL" stem orelse
+            String.isSuffix "LIA" stem orelse
+            String.isSuffix "NIA" stem orelse
+            String.isSuffix "LIRA" stem orelse
+            String.isSuffix "NIRA" stem
+          val reals =
+            floatingpoint orelse
+            String.isSuffix "RDL" stem orelse
+            String.isSuffix "LRA" stem orelse
+            String.isSuffix "NRA" stem orelse
+            String.isSuffix "LIRA" stem orelse
+            String.isSuffix "NIRA" stem
+        in {
+          quantifiers = not (String.isPrefix "QF_" logic),
+          uninterpreted = String.isSubstring "UF" stem,
+          arrays = String.isPrefix "A" stem,
+          arith = arith,
+          ints = ints,
+          reals = reals,
+          bitvectors = bitvectors,
+          strings = strings,
+          floatingpoint = floatingpoint,
+          datatypes = datatypes,
+          higher_order = higher_order
+        } end
+  in
+    fun logic_fragment_of_logic logic = fragment (split_ho_prefix logic)
+
+    fun parsedicts_of_logic logic =
+      case lookup "parsedicts_of_logic" logic of
+        (true, (types, terms, _)) =>
+          extend_dicts (types, terms) (HO_Core.tydict, HO_Core.tmdict)
+      | (false, (types, terms, _)) => (types, terms)
+
+    (* returns the symbol metadata used to build the parse dictionaries *)
+    fun metadata_of_logic logic =
+      case lookup "metadata_of_logic" logic of
+        (true, (_, _, metadata)) => union_metadata [metadata, HO_Core.metadata]
+      | (false, (_, _, metadata)) => metadata
+  end
 
   fun is_linear_arith_logic logic =
     case #arith (logic_fragment_of_logic logic) of
@@ -963,208 +939,6 @@ in
         NONE
     end
 
-  (* returns a type dictionary and a term dictionary that can be used
-     to parse types/terms of the given SMT-LIB 2 logic *)
-  (* SMT-LIB defines no official higher-order logic names.  cvc5's
-     non-official `HO_` prefix adds the official HO-Core theory to the
-     corresponding base packet (ALL already includes HO-Core, so the union
-     is idempotent there). *)
-  fun parsedicts_of_logic (logic : string) =
-    if String.isPrefix "HO_" logic andalso
-       not (String.isPrefix "HO_" (String.extract (logic, 3, NONE))) then
-      let
-        val (tydict, tmdict) =
-          parsedicts_of_logic (String.extract (logic, 3, NONE))
-          handle Feedback.HOL_ERR _ =>
-            raise ERR "parsedicts_of_logic" ("unknown logic '" ^ logic ^ "'")
-      in
-        (union_dicts [tydict, HO_Core.tydict],
-         union_dicts [tmdict, HO_Core.tmdict])
-      end
-    else
-    case logic of
-      "ALL" =>
-      (ALL.tydict, ALL.tmdict)
-    | "QF_S" | "S" =>
-      (QF_S.tydict, QF_S.tmdict)
-    | "QF_SLIA" | "SLIA" =>
-      (QF_SLIA.tydict, QF_SLIA.tmdict)
-    | "QF_SNIA" | "SNIA" =>
-      (QF_SNIA.tydict, QF_SNIA.tmdict)
-    | "FP" =>
-      (FP.tydict, FP.tmdict)
-    | "FPLRA" =>
-      (FPLRA.tydict, FPLRA.tmdict)
-    | "BVFP" =>
-      (BVFP.tydict, BVFP.tmdict)
-    | "BVFPLRA" =>
-      (BVFPLRA.tydict, BVFPLRA.tmdict)
-    | "UFFP" =>
-      (UFFP.tydict, UFFP.tmdict)
-    | "UFBVFP" =>
-      (UFBVFP.tydict, UFBVFP.tmdict)
-    | "ABVFP" =>
-      (ABVFP.tydict, ABVFP.tmdict)
-    | "ABVFPLRA" =>
-      (ABVFPLRA.tydict, ABVFPLRA.tmdict)
-    | "AUFBVFP" =>
-      (AUFBVFP.tydict, AUFBVFP.tmdict)
-    | "QF_FP" =>
-      (QF_FP.tydict, QF_FP.tmdict)
-    | "QF_FPLRA" =>
-      (QF_FPLRA.tydict, QF_FPLRA.tmdict)
-    | "QF_FPBV" =>
-      (QF_FPBV.tydict, QF_FPBV.tmdict)
-    | "QF_BVFP" =>
-      (QF_BVFP.tydict, QF_BVFP.tmdict)
-    | "QF_BVFPLRA" =>
-      (QF_BVFPLRA.tydict, QF_BVFPLRA.tmdict)
-    | "QF_UFFP" =>
-      (QF_UFFP.tydict, QF_UFFP.tmdict)
-    | "QF_UFBVFP" =>
-      (QF_UFBVFP.tydict, QF_UFBVFP.tmdict)
-    | "QF_ABVFP" =>
-      (QF_ABVFP.tydict, QF_ABVFP.tmdict)
-    | "QF_ABVFPLRA" =>
-      (QF_ABVFPLRA.tydict, QF_ABVFPLRA.tmdict)
-    | "QF_AUFBVFP" =>
-      (QF_AUFBVFP.tydict, QF_AUFBVFP.tmdict)
-    | "ALIA" =>
-      (ALIA.tydict, ALIA.tmdict)
-    | "ALIRA" =>
-      (ALIRA.tydict, ALIRA.tmdict)
-    | "ANIA" =>
-      (ANIA.tydict, ANIA.tmdict)
-    | "ANIRA" =>
-      (ANIRA.tydict, ANIRA.tmdict)
-    | "AUFLIA" =>
-      (AUFLIA.tydict, AUFLIA.tmdict)
-    | "AUFLIRA" =>
-      (AUFLIRA.tydict, AUFLIRA.tmdict)
-    | "AUFNIRA" =>
-      (AUFNIRA.tydict, AUFNIRA.tmdict)
-    | "AUFDTLIA" =>
-      (AUFDTLIA.tydict, AUFDTLIA.tmdict)
-    | "AUFDTLIRA" =>
-      (AUFDTLIRA.tydict, AUFDTLIRA.tmdict)
-    | "AUFDTNIRA" =>
-      (AUFDTNIRA.tydict, AUFDTNIRA.tmdict)
-    | "AUFBVDT" =>
-      (AUFBVDT.tydict, AUFBVDT.tmdict)
-    | "AUFBVDTLIA" =>
-      (AUFBVDTLIA.tydict, AUFBVDTLIA.tmdict)
-    | "AUFBVDTNIA" =>
-      (AUFBVDTNIA.tydict, AUFBVDTNIA.tmdict)
-    | "AUFBVDTNIRA" =>
-      (AUFBVDTNIRA.tydict, AUFBVDTNIRA.tmdict)
-    | "BV" =>
-      (BV.tydict, BV.tmdict)
-    | "LIA" =>
-      (LIA.tydict, LIA.tmdict)
-    | "LRA" =>
-      (LRA.tydict, LRA.tmdict)
-    | "NIA" =>
-      (NIA.tydict, NIA.tmdict)
-    | "NRA" =>
-      (NRA.tydict, NRA.tmdict)
-    | "UF" =>
-      (UF.tydict, UF.tmdict)
-    | "UFBV" =>
-      (UFBV.tydict, UFBV.tmdict)
-    | "UFBVDT" =>
-      (UFBVDT.tydict, UFBVDT.tmdict)
-    | "UFIDL" =>
-      (UFIDL.tydict, UFIDL.tmdict)
-    | "UFDT" =>
-      (UFDT.tydict, UFDT.tmdict)
-    | "UFDTLIA" =>
-      (UFDTLIA.tydict, UFDTLIA.tmdict)
-    | "UFDTLIRA" =>
-      (UFDTLIRA.tydict, UFDTLIRA.tmdict)
-    | "UFDTNIA" =>
-      (UFDTNIA.tydict, UFDTNIA.tmdict)
-    | "UFDTNIRA" =>
-      (UFDTNIRA.tydict, UFDTNIRA.tmdict)
-    | "UFLIA" =>
-      (UFLIA.tydict, UFLIA.tmdict)
-    | "QF_ABV" =>
-      (QF_ABV.tydict, QF_ABV.tmdict)
-    | "QF_ALIA" =>
-      (QF_ALIA.tydict, QF_ALIA.tmdict)
-    | "QF_ALRA" =>
-      (QF_ALRA.tydict, QF_ALRA.tmdict)
-    | "QF_ANIA" =>
-      (QF_ANIA.tydict, QF_ANIA.tmdict)
-    | "QF_ANRA" =>
-      (QF_ANRA.tydict, QF_ANRA.tmdict)
-    | "QF_AUFBV" =>
-      (QF_AUFBV.tydict, QF_AUFBV.tmdict)
-    | "QF_AUFLIA" =>
-      (QF_AUFLIA.tydict, QF_AUFLIA.tmdict)
-    | "QF_AUFLIRA" =>
-      (QF_AUFLIRA.tydict, QF_AUFLIRA.tmdict)
-    | "QF_AUFNIA" =>
-      (QF_AUFNIA.tydict, QF_AUFNIA.tmdict)
-    | "QF_AUFNIRA" =>
-      (QF_AUFNIRA.tydict, QF_AUFNIRA.tmdict)
-    | "QF_AX" =>
-      (QF_AX.tydict, QF_AX.tmdict)
-    | "QF_BV" =>
-      (QF_BV.tydict, QF_BV.tmdict)
-    | "QF_DT" =>
-      (QF_DT.tydict, QF_DT.tmdict)
-    | "QF_IDL" =>
-      (QF_IDL.tydict, QF_IDL.tmdict)
-    | "QF_LIA" =>
-      (QF_LIA.tydict, QF_LIA.tmdict)
-    | "QF_LIRA" =>
-      (QF_LIRA.tydict, QF_LIRA.tmdict)
-    | "QF_LRA" =>
-      (QF_LRA.tydict, QF_LRA.tmdict)
-    | "QF_NIA" =>
-      (QF_NIA.tydict, QF_NIA.tmdict)
-    | "QF_NIRA" =>
-      (QF_NIRA.tydict, QF_NIRA.tmdict)
-    | "QF_NRA" =>
-      (QF_NRA.tydict, QF_NRA.tmdict)
-    | "QF_RDL" =>
-      (QF_RDL.tydict, QF_RDL.tmdict)
-    | "QF_UF" =>
-      (QF_UF.tydict, QF_UF.tmdict)
-    | "QF_UFBV" =>
-      (QF_UFBV.tydict, QF_UFBV.tmdict)
-    | "QF_UFDT" =>
-      (QF_UFDT.tydict, QF_UFDT.tmdict)
-    | "QF_UFDTLIA" =>
-      (QF_UFDTLIA.tydict, QF_UFDTLIA.tmdict)
-    | "QF_UFDTLIRA" =>
-      (QF_UFDTLIRA.tydict, QF_UFDTLIRA.tmdict)
-    | "QF_UFDTNIA" =>
-      (QF_UFDTNIA.tydict, QF_UFDTNIA.tmdict)
-    | "QF_UFIDL" =>
-      (QF_UFIDL.tydict, QF_UFIDL.tmdict)
-    | "QF_UFLIA" =>
-      (QF_UFLIA.tydict, QF_UFLIA.tmdict)
-    | "QF_UFLIRA" =>
-      (QF_UFLIRA.tydict, QF_UFLIRA.tmdict)
-    | "QF_UFLRA" =>
-      (QF_UFLRA.tydict, QF_UFLRA.tmdict)
-    | "QF_UFNIRA" =>
-      (QF_UFNIRA.tydict, QF_UFNIRA.tmdict)
-    | "QF_UFNRA" =>
-      (QF_UFNRA.tydict, QF_UFNRA.tmdict)
-    | "UFLRA" =>
-      (UFLRA.tydict, UFLRA.tmdict)
-    | "UFNIA" =>
-      (UFNIA.tydict, UFNIA.tmdict)
-    | "UFNRA" =>
-      (UFNRA.tydict, UFNRA.tmdict)
-    | _ =>
-      case strip_finite_set_suffix logic of
-        SOME base => parsedicts_of_logic base
-      | NONE =>
-        raise ERR "parsedicts_of_logic" ("unknown logic '" ^ logic ^ "'")
-
   (* Extends the standard logic packet with entries for exactly one solver
      dialect.  Multiple registrations compose, so the theory tasks can add
      solver-neutral Seq, cvc5 Set/Bag, and Z3 Set entries independently. *)
@@ -1185,23 +959,18 @@ in
             ("logic '" ^ logic ^ "' is a cvc5-only HO_* logic; use its " ^
              "base logic or ALL for Z3")
         else ()
-      val (base_tydict, base_tmdict) = parsedicts_of_logic logic
-      val registrations = List.filter
-        (fn ({solver = registered_solver, logic = registered_logic, ...}
-             : dialect_dictionary_registration) =>
-          solver = registered_solver andalso logic = registered_logic)
-        (!dialect_dictionary_registrations)
-      fun add ({dictionaries = (tydict, tmdict), ...}
-               : dialect_dictionary_registration) (tys, tms) =
-        (union_dicts [tys, tydict], union_dicts [tms, tmdict])
-      val dictionaries = List.foldl
-        (fn (registration, dictionaries) => add registration dictionaries)
-        (base_tydict, base_tmdict) registrations
+      val base = parsedicts_of_logic logic
+      fun add ({solver = target, logic = name, dictionaries}, current) =
+        if solver = target andalso logic = name then
+          extend_dicts current dictionaries
+        else current
+      val dictionaries =
+        List.foldl add base (!dialect_dictionary_registrations)
     in
       if solver = "cvc5" andalso
          Option.isSome (strip_finite_set_suffix logic) then
-        (union_dicts [Lib.fst dictionaries, CVC5_Set.tydict],
-         union_dicts [Lib.snd dictionaries, CVC5_Set.first_order_tmdict])
+        extend_dicts dictionaries
+          (CVC5_Set.tydict, CVC5_Set.first_order_tmdict)
       else
         dictionaries
     end
@@ -1227,14 +996,8 @@ in
           (* HO_* is cvc5-only. *)
           parsedicts_of_solver_logic "cvc5" logic
         else
-          let
-            val (z3_tys, z3_terms) = parsedicts_of_solver_logic "Z3" logic
-            val (cvc5_tys, cvc5_terms) =
-              parsedicts_of_solver_logic "cvc5" logic
-          in
-            (union_dicts [z3_tys, cvc5_tys],
-             union_dicts [z3_terms, cvc5_terms])
-          end
+          extend_dicts (parsedicts_of_solver_logic "Z3" logic)
+            (parsedicts_of_solver_logic "cvc5" logic)
       fun add_alias ((alias, canonical), dict) =
         case Redblackmap.peek (terms, canonical) of
           SOME parsers => Redblackmap.insert (dict, alias, parsers)
@@ -1249,32 +1012,19 @@ in
      "HO_ALL", "HO_QF_S", "HO_S", "HO_QF_SLIA", "HO_SLIA",
      "HO_QF_SNIA", "HO_SNIA"]
 
-  val _ = List.app (fn logic =>
-    register_dialect_dictionary {
-      solver = "Z3", logic = logic,
-      dictionaries = (Z3_Set.tydict, Z3_Set.tmdict)}) set_dialect_logics
-
-  val _ = List.app (fn logic =>
-    register_dialect_dictionary {
-      solver = "Z3", logic = logic,
-      dictionaries = (Seq_Extensions.tydict, Seq_Extensions.tmdict)})
-    seq_dialect_logics
-
-  val _ = List.app (fn logic =>
-    register_dialect_dictionary {
-      solver = "Z3", logic = logic,
-      dictionaries = (Z3_Seq.tydict, Z3_Seq.tmdict)}) seq_dialect_logics
-
-  val _ = List.app (fn logic =>
-    register_dialect_dictionary {
-      solver = "cvc5", logic = logic,
-      dictionaries = (Seq_Extensions.tydict, Seq_Extensions.tmdict)})
-    seq_dialect_logics
-
-  val _ = List.app (fn logic =>
-    register_dialect_dictionary {
-      solver = "cvc5", logic = logic,
-      dictionaries = (CVC5_Seq.tydict, CVC5_Seq.tmdict)}) seq_dialect_logics
+  local
+    fun register solver logics dictionaries =
+      List.app (fn logic => register_dialect_dictionary
+        {solver = solver, logic = logic, dictionaries = dictionaries}) logics
+    val sequences = (Seq_Extensions.tydict, Seq_Extensions.tmdict)
+  in
+    val _ = register "Z3" set_dialect_logics (Z3_Set.tydict, Z3_Set.tmdict)
+    val _ = register "Z3" seq_dialect_logics sequences
+    val _ = register "Z3" seq_dialect_logics (Z3_Seq.tydict, Z3_Seq.tmdict)
+    val _ = register "cvc5" seq_dialect_logics sequences
+    val _ = register "cvc5" seq_dialect_logics
+      (CVC5_Seq.tydict, CVC5_Seq.tmdict)
+  end
 
   (* cvc5 accepts higher-order Set and Bag operations only under HO_ALL. *)
   val _ = List.app (fn (logic, set_terms, bag_terms) =>
@@ -1289,115 +1039,6 @@ in
 
   val _ = default_dialect_dictionary_registrations :=
     !dialect_dictionary_registrations
-
-  (* returns the symbol metadata used to build the parse dictionaries of
-     the given SMT-LIB 2 logic *)
-  fun metadata_of_logic (logic : string) =
-    if String.isPrefix "HO_" logic andalso
-       not (String.isPrefix "HO_" (String.extract (logic, 3, NONE))) then
-      let
-        val metadata =
-          metadata_of_logic (String.extract (logic, 3, NONE))
-          handle Feedback.HOL_ERR _ =>
-            raise ERR "metadata_of_logic" ("unknown logic '" ^ logic ^ "'")
-      in
-        union_metadata [metadata, HO_Core.metadata]
-      end
-    else
-    case logic of
-      "ALL" => ALL.metadata
-    | "QF_S" | "S" => QF_S.metadata
-    | "QF_SLIA" | "SLIA" => QF_SLIA.metadata
-    | "QF_SNIA" | "SNIA" => QF_SNIA.metadata
-    | "FP" => FP.metadata
-    | "FPLRA" => FPLRA.metadata
-    | "BVFP" => BVFP.metadata
-    | "BVFPLRA" => BVFPLRA.metadata
-    | "UFFP" => UFFP.metadata
-    | "UFBVFP" => UFBVFP.metadata
-    | "ABVFP" => ABVFP.metadata
-    | "ABVFPLRA" => ABVFPLRA.metadata
-    | "AUFBVFP" => AUFBVFP.metadata
-    | "QF_FP" => QF_FP.metadata
-    | "QF_FPLRA" => QF_FPLRA.metadata
-    | "QF_FPBV" => QF_FPBV.metadata
-    | "QF_BVFP" => QF_BVFP.metadata
-    | "QF_BVFPLRA" => QF_BVFPLRA.metadata
-    | "QF_UFFP" => QF_UFFP.metadata
-    | "QF_UFBVFP" => QF_UFBVFP.metadata
-    | "QF_ABVFP" => QF_ABVFP.metadata
-    | "QF_ABVFPLRA" => QF_ABVFPLRA.metadata
-    | "QF_AUFBVFP" => QF_AUFBVFP.metadata
-    | "ALIA" => ALIA.metadata
-    | "ALIRA" => ALIRA.metadata
-    | "ANIA" => ANIA.metadata
-    | "ANIRA" => ANIRA.metadata
-    | "AUFLIA" => AUFLIA.metadata
-    | "AUFLIRA" => AUFLIRA.metadata
-    | "AUFNIRA" => AUFNIRA.metadata
-    | "AUFDTLIA" => AUFDTLIA.metadata
-    | "AUFDTLIRA" => AUFDTLIRA.metadata
-    | "AUFDTNIRA" => AUFDTNIRA.metadata
-    | "AUFBVDT" => AUFBVDT.metadata
-    | "AUFBVDTLIA" => AUFBVDTLIA.metadata
-    | "AUFBVDTNIA" => AUFBVDTNIA.metadata
-    | "AUFBVDTNIRA" => AUFBVDTNIRA.metadata
-    | "BV" => BV.metadata
-    | "LIA" => LIA.metadata
-    | "LRA" => LRA.metadata
-    | "NIA" => NIA.metadata
-    | "NRA" => NRA.metadata
-    | "UF" => UF.metadata
-    | "UFBV" => UFBV.metadata
-    | "UFBVDT" => UFBVDT.metadata
-    | "UFIDL" => UFIDL.metadata
-    | "UFDT" => UFDT.metadata
-    | "UFDTLIA" => UFDTLIA.metadata
-    | "UFDTLIRA" => UFDTLIRA.metadata
-    | "UFDTNIA" => UFDTNIA.metadata
-    | "UFDTNIRA" => UFDTNIRA.metadata
-    | "UFLIA" => UFLIA.metadata
-    | "QF_ABV" => QF_ABV.metadata
-    | "QF_ALIA" => QF_ALIA.metadata
-    | "QF_ALRA" => QF_ALRA.metadata
-    | "QF_ANIA" => QF_ANIA.metadata
-    | "QF_ANRA" => QF_ANRA.metadata
-    | "QF_AUFBV" => QF_AUFBV.metadata
-    | "QF_AUFLIA" => QF_AUFLIA.metadata
-    | "QF_AUFLIRA" => QF_AUFLIRA.metadata
-    | "QF_AUFNIA" => QF_AUFNIA.metadata
-    | "QF_AUFNIRA" => QF_AUFNIRA.metadata
-    | "QF_AX" => QF_AX.metadata
-    | "QF_BV" => QF_BV.metadata
-    | "QF_DT" => QF_DT.metadata
-    | "QF_IDL" => QF_IDL.metadata
-    | "QF_LIA" => QF_LIA.metadata
-    | "QF_LIRA" => QF_LIRA.metadata
-    | "QF_LRA" => QF_LRA.metadata
-    | "QF_NIA" => QF_NIA.metadata
-    | "QF_NIRA" => QF_NIRA.metadata
-    | "QF_NRA" => QF_NRA.metadata
-    | "QF_RDL" => QF_RDL.metadata
-    | "QF_UF" => QF_UF.metadata
-    | "QF_UFBV" => QF_UFBV.metadata
-    | "QF_UFDT" => QF_UFDT.metadata
-    | "QF_UFDTLIA" => QF_UFDTLIA.metadata
-    | "QF_UFDTLIRA" => QF_UFDTLIRA.metadata
-    | "QF_UFDTNIA" => QF_UFDTNIA.metadata
-    | "QF_UFIDL" => QF_UFIDL.metadata
-    | "QF_UFLIA" => QF_UFLIA.metadata
-    | "QF_UFLIRA" => QF_UFLIRA.metadata
-    | "QF_UFLRA" => QF_UFLRA.metadata
-    | "QF_UFNIRA" => QF_UFNIRA.metadata
-    | "QF_UFNRA" => QF_UFNRA.metadata
-    | "UFLRA" => UFLRA.metadata
-    | "UFNIA" => UFNIA.metadata
-    | "UFNRA" => UFNRA.metadata
-    | _ =>
-      case strip_finite_set_suffix logic of
-        SOME base => metadata_of_logic base
-      | NONE =>
-        raise ERR "metadata_of_logic" ("unknown logic '" ^ logic ^ "'")
 
 end  (* local *)
 

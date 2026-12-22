@@ -1271,8 +1271,7 @@ local
       val schema = C.checked_graph_schema graph scope
         {theorem=Drule.EQT_INTRO theorem,holes=List.map #1 pairs,
          operands=List.map #2 pairs,template_limit=maximum}
-      val plan = C.graph_schema_leaf graph scope
-        {schema=schema,observe=fn () => ()}
+      val plan = C.graph_schema_leaf graph scope schema
     in case C.realize_typed_root_schema graph maximum plan of
         NONE => NONE
       | SOME theorem => SOME (SmtSkeletonProve.exact_conclusion
@@ -8650,7 +8649,7 @@ local
             val source= #node (phase "import"
               (SmtReplayGraph.import graph scope
                 SmtResource.max_skeleton_replay_dag_nodes) target)
-            val (plan,_) = phase "discover"
+            val plan = phase "discover"
               (SmtWordGraph.graph_normalize_in (#word_context state)
                 graph scope) source
             val theorem=phase "prove"

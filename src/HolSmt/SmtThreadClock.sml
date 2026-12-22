@@ -73,8 +73,9 @@ type clock = {started : Time.time, process : Timer.cpu_timer,
    truncates utime and stime to ticks separately, so their sum lags the
    thread's CPU time by up to two ticks, and a reading at 100 ticks a
    second is then never more than two ticks ahead. *)
-fun start_reading file =
+fun start () =
   let
+    val file = stat_file ()
     val started = Time.now ()
     val process = Timer.startCPUTimer ()
     val source =
@@ -84,8 +85,6 @@ fun start_reading file =
   in
     {started = started, process = process, source = ref source}
   end
-
-fun start () = start_reading (stat_file ())
 
 fun seconds ({started, process, source} : clock) =
   let

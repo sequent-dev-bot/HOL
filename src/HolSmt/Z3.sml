@@ -11,10 +11,9 @@ structure Z3 = struct
       NONE => SolverSpec.UNKNOWN NONE
     | SOME line =>
         let
-          val trimmed = Substring.string
-            (Substring.dropl Char.isSpace (Substring.full line))
+          val trimmed = Substring.dropl Char.isSpace (Substring.full line)
         in
-          if String.isPrefix "(error" trimmed then
+          if Substring.isPrefix "(error" trimmed then
             SolverSpec.UNKNOWN (SOME line)
           else
             case String.tokens Char.isSpace line of
@@ -27,16 +26,8 @@ structure Z3 = struct
   fun is_sat_file path =
     SolverSpec.with_input_file path is_sat_stream
 
-  fun configured_executable () =
-    case OS.Process.getEnv "HOL4_Z3_EXECUTABLE" of
-      SOME "" => NONE
-    | SOME file => SOME file
-    | NONE =>
-        (case SolverSpec.get_nonempty_env "Z3" of
-          SOME file => SOME file
-        | NONE =>
-            if SolverSpec.solver_command_available "z3" then SOME "z3"
-            else NONE)
+  val configured_executable = SolverSpec.configured_executable
+    {override = "HOL4_Z3_EXECUTABLE", fallback = "Z3", command = "z3"}
 
   fun is_configured () = Option.isSome (configured_executable ());
 
@@ -45,9 +36,7 @@ structure Z3 = struct
     "HOL4_Z3_EXECUTABLE environment variable to point to the Z3 executable.";
 
   fun executable_string () =
-    case configured_executable () of
-      SOME file => file
-    | NONE => "<unconfigured>"
+    Option.getOpt (configured_executable (), "<unconfigured>")
 
   fun timeout_option () =
     " -t:" ^ Int.toString (SolverSpec.configured_timeout_milliseconds ())
@@ -123,8 +112,7 @@ structure Z3 = struct
             else if OS.FileSys.access (target, []) then
               raise Fail "capture target already exists"
             else ()
-          fun remove_partial () =
-            OS.FileSys.remove target handle SysErr _ => ()
+          fun remove_partial () = SolverSpec.remove_temp target
           val _ =
             (Timeout.apply max_capture_time
                (fn () => copy_file_bounded_memory source target) ()
@@ -153,15 +141,14 @@ structure Z3 = struct
     end
 
   fun z3_capture_for_invocation () =
-    case SolverSpec.get_nonempty_env "HOL4_Z3_PROOF_CAPTURE_DIR" of
-      NONE => NONE
-    | SOME directory => SOME (z3_capture_for_directory directory)
+    Option.map z3_capture_for_directory
+      (SolverSpec.get_nonempty_env "HOL4_Z3_PROOF_CAPTURE_DIR")
 
   fun mk_Z3_fun name pre cmd_stem post goal =
     case configured_executable () of
       SOME file =>
-        SolverSpec.make_solver_with_capture_command_using false NONE
-          (z3_capture_for_invocation ()) pre
+        SolverSpec.invoke
+          {capture = z3_capture_for_invocation (), validate = NONE} pre
           (fn _ => file ^ with_timeout_option cmd_stem) post goal
     | NONE =>
         raise Feedback.mk_HOL_ERR "Z3" name error_msg
@@ -180,22 +167,9 @@ structure Z3 = struct
       if SolverSpec.terminal_capture_exception exn then raise exn else "0"
 
   val Z3version =
-      case configured_executable () of
-          NONE => "0"
-        | SOME p =>
-          let
-            val outfile = OS.FileSys.tmpName()
-            fun work () = let
-              val _ = SatProcess.system
-                (SolverSpec.with_wall_timeout (p ^ " -version > " ^ outfile))
-            in
-              parse_Z3_version outfile
-            end
-            fun finish () =
-                OS.FileSys.remove outfile handle SysErr _ => ()
-          in
-            SolverSpec.complete_owned finish work ()
-          end
+    case configured_executable () of
+      NONE => "0"
+    | SOME file => SolverSpec.probe_version file "-version" parse_Z3_version
 
   fun configured_version () =
     if Z3version = "0" then NONE else SOME Z3version
@@ -327,11 +301,7 @@ structure Z3 = struct
   fun command_string cmd_stem =
     executable_string () ^ cmd_stem ^ "<input-file> > <output-file>"
 
-  fun hol_err_string holerr =
-    Feedback.top_structure_of holerr ^ "." ^
-    Feedback.top_function_of holerr ^ ": " ^
-    Feedback.message_of holerr
-    handle Feedback.HOL_ERR _ => Feedback.message_of holerr
+  val hol_err_string = SolverSpec.hol_err_string
 
   fun raise_with_context function phase cmd_stem holerr =
     raise Feedback.mk_HOL_ERR "Z3" function
@@ -340,11 +310,7 @@ structure Z3 = struct
        "Z3 command: " ^ command_string cmd_stem ^ "\n" ^
        "underlying HOL_ERR: " ^ hol_err_string holerr)
 
-  fun quiet f =
-    HOLFlags.with_flags [(metisTools.metis_trace, 0)]
-      (fn () =>
-        SmtSharedFlag.with_setting SmtSharedFlag.quiet_messages
-          (SmtSharedFlag.with_setting SmtSharedFlag.quiet_warnings f) ()) ()
+  fun quiet f = SolverSpec.quiet f ()
 
   val unsupported_proof_symbol_diagnostic =
     "Z3_PROOF_SYMBOL_UNSUPPORTED"
@@ -388,8 +354,6 @@ structure Z3 = struct
       (fn ((goal, validation), translation) =>
         fn outfile =>
           let
-            val instream = TextIO.openIn outfile
-            fun close () = TextIO.closeIn instream
             fun contextualize_parse exn =
               if SmtResource.terminal_diagnostic_exception exn then raise exn
               else
@@ -406,12 +370,12 @@ structure Z3 = struct
                        "Z3 command: " ^
                        command_string (current_proof_cmd_stem ()) ^ "\n" ^
                        "underlying exception: " ^ General.exnMessage exn)
-            fun parse_proof () =
+            fun parse_proof instream =
               Z3_ProofParser.parse_stream_with_version
                 (SmtLib.parser_dicts_for_solver_translation "Z3" translation)
                 (version_string ()) instream
               handle exn => contextualize_parse exn
-            fun work () =
+            fun work instream =
               let
                 val result = is_sat_stream instream
               in
@@ -422,7 +386,7 @@ structure Z3 = struct
                     val _ = if Library.trace () > 1 then
                         Feedback.HOL_MESG "HolSmtLib: parsing Z3 proof"
                       else ()
-                    val proof = quiet parse_proof
+                    val proof = SolverSpec.quiet parse_proof instream
                     val _ = if Library.trace () > 1 then
                         Feedback.HOL_MESG "HolSmtLib: checking Z3 proof"
                       else ()
@@ -432,20 +396,15 @@ structure Z3 = struct
                       handle Feedback.HOL_ERR holerr =>
                         raise_with_context "Z3_SMT_Prover" "proof replay"
                           (current_proof_cmd_stem ()) holerr
-                    val thm = quiet (fn () =>
-                      let val replayed =
-                            SmtLib.discharge_generated_facts translation thm
-                          val theorem = validation [Thm.CCONTR g replayed]
-                          val _ = Library.check_oracle_tags
-                            "HolSmtLib" "Z3_SMT_Prover" theorem
-                      in theorem end)
                   in
-                    SolverSpec.UNSAT (SOME thm)
+                    SolverSpec.finish_refutation "Z3_SMT_Prover"
+                      validation g
+                      (SmtLib.discharge_generated_facts translation thm)
                   end
                 | _ => result
               end
           in
-            SolverSpec.complete_owned close work ()
+            SolverSpec.with_input_file outfile work
           end)
 
   (* Keep the ordinary query first. On UNKNOWN, reduce executable regex

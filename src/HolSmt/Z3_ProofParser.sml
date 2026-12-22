@@ -388,8 +388,8 @@ local
   (* Z3-internal Unicode-string symbols                                      *)
   (***************************************************************************)
 
-  val z3_string_ty =
-    Type.mk_thy_type {Thy = "smtstring", Tyop = "smtstr", Args = []}
+  structure Seq = SmtLib_Theories.Seq_Extensions
+  val z3_string_ty = SmtLib_Theories.UnicodeStrings.string_ty
   val z3_char_width = Arbnum.fromInt 18
   val z3_char_index_ty = fcpLib.index_type z3_char_width
   val z3_char_ty = wordsSyntax.mk_word_type z3_char_index_ty
@@ -423,47 +423,14 @@ local
   fun z3_string_app name args =
     Term.list_mk_comb (z3_string_const name, args)
 
-  fun smtstring_app name args =
-    Term.list_mk_comb
-      (Term.prim_mk_const {Thy = "smtstring", Name = name}, args)
-
-  fun apply_native_const const args =
-    let
-      fun apply_one (arg, rator) =
-        let
-          val (domain, _) = Type.dom_rng (Term.type_of rator)
-        in
-          Term.mk_comb (Term.inst
-            (Type.match_type domain (Term.type_of arg)) rator, arg)
-        end
-    in
-      List.foldl apply_one const args
-    end
-
-  fun holsmt_app name args =
-    apply_native_const
-      (Term.prim_mk_const {Thy = "HolSmt", Name = name}) args
-
-  fun rich_list_app name args =
-    apply_native_const
-      (Term.prim_mk_const {Thy = "rich_list", Name = name}) args
-
-  fun is_z3_string tm = Type.compare (Term.type_of tm, z3_string_ty) = EQUAL
+  val smtstring_app = SmtLib_Theories.smtstring_app
+  val holsmt_app = Seq.holsmt_app
+  val is_z3_string = Seq.is_string
 
   fun z3_result_type ty =
     case Lib.total Type.dom_rng ty of
       SOME (_, range) => z3_result_type range
     | NONE => ty
-
-  (* The same HolSmt constants SmtLib_Theories reads seq.extract and
-     seq.at as, so a goal's own term and Z3's echo of it agree. *)
-  fun seq_extract (s, i, n) =
-    if is_z3_string s then smtstring_app "smtstr_substr" [s, i, n]
-    else holsmt_app "smt_seq_extract" [s, i, n]
-
-  fun seq_at (s, i) =
-    if is_z3_string s then smtstring_app "smtstr_at" [s, i]
-    else holsmt_app "smt_seq_at" [s, i]
 
   fun z3_natural tm =
     numSyntax.mk_numeral (Arbint.toNat (intSyntax.int_of_term tm))
@@ -726,40 +693,19 @@ local
         (* These aliases keep Z3's public (Seq Char) surface on the same
            smtstr carrier as String, rather than falling through to the
            generic list builders. *)
-        ("seq.++", SmtLib_Theories.K_zero_two
-          (fn (s, t) => if is_z3_string s then
-             smtstring_app "smtstr_concat" [s, t]
-           else listSyntax.mk_append (s, t))),
-        ("seq.len", SmtLib_Theories.K_zero_one
-          (fn s => if is_z3_string s then smtstring_app "smtstr_len" [s]
-                   else Term.mk_comb
-                     (intSyntax.int_injection, listSyntax.mk_length s))),
-        ("seq.extract", SmtLib_Theories.K_zero_three seq_extract),
-        ("seq.at", SmtLib_Theories.K_zero_two seq_at),
+        ("seq.++", SmtLib_Theories.K_zero_two Seq.concat),
+        ("seq.len", SmtLib_Theories.K_zero_one Seq.len),
+        ("seq.extract", SmtLib_Theories.K_zero_three Seq.extract),
+        ("seq.at", SmtLib_Theories.K_zero_two Seq.at_index),
         ("seq.nth", SmtLib_Theories.K_zero_two
           (fn (s, i) => if is_z3_string s then z3_num_to_char
              (z3_string_app "seq_nth_i" [s, intSyntax.mk_Num i])
            else holsmt_app "smt_seq_nth" [s, i])),
-        ("seq.contains", SmtLib_Theories.K_zero_two
-          (fn (s, t) => if is_z3_string s then
-             smtstring_app "smtstr_contains" [s, t]
-           else rich_list_app "IS_SUBLIST" [s, t])),
-        ("seq.indexof", SmtLib_Theories.K_zero_three
-          (fn (s, t, i) => if is_z3_string s then
-             smtstring_app "smtstr_indexof" [s, t, i]
-           else holsmt_app "smt_seq_indexof" [s, t, i])),
-        ("seq.replace", SmtLib_Theories.K_zero_three
-          (fn (s, t, u) => if is_z3_string s then
-             smtstring_app "smtstr_replace" [s, t, u]
-           else holsmt_app "smt_seq_replace" [s, t, u])),
-        ("seq.prefixof", SmtLib_Theories.K_zero_two
-          (fn (s, t) => if is_z3_string s then
-             smtstring_app "smtstr_prefixof" [s, t]
-           else listSyntax.mk_isprefix (s, t))),
-        ("seq.suffixof", SmtLib_Theories.K_zero_two
-          (fn (s, t) => if is_z3_string s then
-             smtstring_app "smtstr_suffixof" [s, t]
-           else rich_list_app "IS_SUFFIX" [t, s])),
+        ("seq.contains", SmtLib_Theories.K_zero_two Seq.contains),
+        ("seq.indexof", SmtLib_Theories.K_zero_three Seq.indexof),
+        ("seq.replace", SmtLib_Theories.K_zero_three Seq.replace),
+        ("seq.prefixof", SmtLib_Theories.K_zero_two Seq.prefixof),
+        ("seq.suffixof", SmtLib_Theories.K_zero_two Seq.suffixof),
         ("seq.unit", SmtLib_Theories.K_zero_one
           (fn c => if Type.compare (Term.type_of c, z3_char_ty) = EQUAL
                       orelse is_z3_char c then

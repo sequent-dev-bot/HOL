@@ -7,7 +7,6 @@ sig
   val bag_count_rewrites : Thm.thm list
   val residual_image_rewrites : Thm.thm list
   (* Shared old helper values; initialization occurs once, not per producer. *)
-  val exp_one_rewrites : Thm.thm list
   val INT_EXP_1 : Thm.thm
   val INT_EXP_BASE_1 : Thm.thm
   val INT_EXP_2 : Thm.thm

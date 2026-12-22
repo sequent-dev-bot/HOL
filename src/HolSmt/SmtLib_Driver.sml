@@ -47,65 +47,40 @@ struct
     | P.QueryGetInfo _ => "get-info"
     | P.QueryGetOption _ => "get-option"
 
-  fun query_diagnostic queries =
-    case queries of
-      [P.QueryCheckSat _] => NONE
-    | [P.QueryCheckSat _, P.QueryGetProof] => NONE
-    | [P.QueryCheckSat _, P.QueryGetUnsatAssumptions] => NONE
-    | [P.QueryCheckSat _, P.QueryGetUnsatCore] => NONE
-    | [P.QueryCheckSat _, P.QueryGetUnsatCore,
-       P.QueryGetUnsatAssumptions] => NONE
-    | [P.QueryCheckSat _, P.QueryGetUnsatAssumptions,
-       P.QueryGetUnsatCore] => NONE
-    | [] =>
-        SOME "no check-sat query in raw SMT-LIB script for checked Z3_TAC"
-    | P.QueryCheckSat _ :: query :: _ =>
-        SOME ("raw SMT-LIB query " ^ query_name query ^
-              " is outside checked Z3_TAC command-line entry point")
-    | query :: _ =>
-        SOME ("raw SMT-LIB query " ^ query_name query ^
-              " is outside checked Z3_TAC command-line entry point")
+  fun supported_responses name responses =
+    case responses of
+      [] => true
+    | [query] => Lib.mem (name query)
+        ["get-proof", "get-unsat-assumptions", "get-unsat-core"]
+    | [first, second] =>
+        (case (name first, name second) of
+           ("get-unsat-core", "get-unsat-assumptions") => true
+         | ("get-unsat-assumptions", "get-unsat-core") => true
+         | _ => false)
+    | _ => false
 
-  fun query_assertions queries =
-    case queries of
-      P.QueryCheckSat {assumptions, assertions, local_definitions, ...} :: _ =>
-        local_definitions @ assertions @ assumptions
-    | _ => []
+  val no_check_sat =
+    SOME "no check-sat query in raw SMT-LIB script for checked Z3_TAC"
+
+  fun unsupported_query name =
+    SOME ("raw SMT-LIB query " ^ name ^
+          " is outside checked Z3_TAC command-line entry point")
+
+  fun query_diagnostic [] = no_check_sat
+    | query_diagnostic [P.QueryCheckSat _] = NONE
+    | query_diagnostic (P.QueryCheckSat _ :: (rest as query :: _)) =
+        if supported_responses query_name rest then NONE
+        else unsupported_query (query_name query)
+    | query_diagnostic (query :: _) = unsupported_query (query_name query)
 
   fun query_assumptions queries =
     case queries of
       P.QueryCheckSat {assumptions, ...} :: _ => assumptions
     | _ => []
 
-  fun query_transfer_hypotheses queries =
-    case queries of
-      P.QueryCheckSat {transfer_hypotheses, ...} :: _ => transfer_hypotheses
-    | _ => []
-
-  (* 'define-fun' bodies reach the solver through 'local_definitions' (see
-     'query_assertions'), so the fragment gate has to see them too, or a
-     quantifier or nonlinear product buried in a macro escapes the check.
-     Only the definiens and the parameters are benchmark constructs: the
-     universal closure and the definiendum application are artefacts of the
-     equational encoding, and handing those to the gate would report every
-     parameterised macro as a quantified formula and as an uninterpreted
-     application. *)
-  fun definition_terms definition =
-    let
-      val (vars, body) = boolSyntax.strip_forall definition
-      val definiens =
-        Lib.snd (boolSyntax.dest_eq body)
-          handle Feedback.HOL_ERR _ => body
-    in
-      definiens :: vars
-    end
-
-  fun query_fragment_terms queries =
-    case queries of
-      P.QueryCheckSat {assumptions, assertions, local_definitions, ...} :: _ =>
-        List.concat (List.map definition_terms local_definitions) @
-        assertions @ assumptions
-    | _ => []
+  (* The checked Z3 driver inspects just the first query. *)
+  fun query_fragment_terms [] = []
+    | query_fragment_terms (query :: _) = P.query_fragment_terms [query]
 
   fun hypothesis_goal_required queries =
     case queries of
@@ -117,8 +92,14 @@ struct
 
   fun query_goal queries =
     let
-      val assertions = query_assertions queries
-      val transfer_hypotheses = query_transfer_hypotheses queries
+      val (transfer_hypotheses, assertions) =
+        case queries of
+          P.QueryCheckSat {assumptions, assertions, local_definitions,
+                           transfer_hypotheses} :: _ =>
+            let val facts = if null assumptions then assertions
+                            else assertions @ assumptions
+            in (transfer_hypotheses, local_definitions @ facts) end
+        | _ => ([], [])
     in
       if hypothesis_goal_required queries then
         (transfer_hypotheses @ assertions, boolSyntax.F)
@@ -138,30 +119,20 @@ struct
 
   fun parenthesized_list items = "(" ^ String.concatWith " " items ^ ")"
 
-  fun term_member tm terms =
-    List.exists (fn candidate => Term.aconv candidate tm) terms
-
   fun unsat_response_fields thm queries assumptions named_assertions =
     let
-      val hyps = Thm.hyp thm
-      val assumption_list =
-        parenthesized_list
-          (List.map Library.term_to_string
-            (List.filter (fn assumption => term_member assumption hyps)
-              assumptions))
-      val core_list =
-        parenthesized_list
-          (List.map Lib.fst
-            (List.filter (fn (_, assertion) => term_member assertion hyps)
-              named_assertions))
-      fun add_fields [] fields = List.rev fields
-        | add_fields (P.QueryGetUnsatAssumptions :: rest) fields =
-            add_fields rest ("unsat_assumptions=" ^ assumption_list :: fields)
-        | add_fields (P.QueryGetUnsatCore :: rest) fields =
-            add_fields rest ("unsat_core=" ^ core_list :: fields)
-        | add_fields (_ :: rest) fields = add_fields rest fields
+      val hyps = Thm.hypset thm
+      fun used term = HOLset.member (hyps, term)
+      val assumption_list = parenthesized_list
+        (List.map Library.term_to_string (List.filter used assumptions))
+      val core_list = parenthesized_list
+        (List.map Lib.fst (List.filter (used o Lib.snd) named_assertions))
+      fun field P.QueryGetUnsatAssumptions =
+            SOME ("unsat_assumptions=" ^ assumption_list)
+        | field P.QueryGetUnsatCore = SOME ("unsat_core=" ^ core_list)
+        | field _ = NONE
     in
-      add_fields queries []
+      List.mapPartial field queries
     end
 
   (* Echo does not affect the checked query. Put its responses in separate
@@ -196,30 +167,14 @@ struct
     | P.CmdGetOption _ => SOME "get-option"
     | _ => NONE
 
-  fun script_query_diagnostic query_names =
-    case query_names of
-      ["check-sat"] => NONE
-    | ["check-sat", "get-proof"] => NONE
-    | ["check-sat-assuming"] => NONE
-    | ["check-sat-assuming", "get-proof"] => NONE
-    | ["check-sat", "get-unsat-assumptions"] => NONE
-    | ["check-sat-assuming", "get-unsat-assumptions"] => NONE
-    | ["check-sat", "get-unsat-core"] => NONE
-    | ["check-sat-assuming", "get-unsat-core"] => NONE
-    | ["check-sat", "get-unsat-core", "get-unsat-assumptions"] => NONE
-    | ["check-sat-assuming", "get-unsat-core", "get-unsat-assumptions"] =>
-        NONE
-    | ["check-sat", "get-unsat-assumptions", "get-unsat-core"] => NONE
-    | ["check-sat-assuming", "get-unsat-assumptions", "get-unsat-core"] =>
-        NONE
-    | [] =>
-        SOME "no check-sat query in raw SMT-LIB script for checked Z3_TAC"
-    | "check-sat" :: query :: _ =>
-        SOME ("raw SMT-LIB query " ^ query ^
-              " is outside checked Z3_TAC command-line entry point")
-    | query :: _ =>
-        SOME ("raw SMT-LIB query " ^ query ^
-              " is outside checked Z3_TAC command-line entry point")
+  fun script_query_diagnostic [] = no_check_sat
+    | script_query_diagnostic (check :: rest) =
+        if (check = "check-sat" orelse check = "check-sat-assuming") andalso
+           supported_responses Lib.I rest then NONE
+        else
+          case (check, rest) of
+            ("check-sat", query :: _) => unsupported_query query
+          | _ => unsupported_query check
 
   fun term_uses_fold_left alias term =
     let
@@ -343,7 +298,7 @@ struct
   (* A nonzero exit still carries a verdict when the solver reported it
      before failing.  Return that verdict together with whether an
      [(error ...)] line preceded it; [Z3.is_sat_stream] cannot say, because
-     it stops at the first error and does not recognise a bare [unknown]. *)
+     it stops at the first error. *)
   fun scan_raw_result path =
     let
       val stream = TextIO.openIn path

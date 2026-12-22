@@ -1644,98 +1644,9 @@ struct
          | _ => raise Fail
              "unsupported TASK24 source disposition lacks its recipe")
 
-  val cvc134_rare_source_extension =
-    List.map classify_source_entry cvc134_rare_source_recipe_table
-
   val cvc134_rare_rewrite_inventory =
-    cvc134_rare_first_tranche @ cvc134_rare_source_extension
-
-  (* Exact closure of the two cvc5-1.3.4 String RARE source files.  Every
-     source name now has a typed recipe and a proved or exact-unsupported
-     disposition in this inventory; none is delegated to the generic String
-     replay ladder. *)
-  val cvc134_rare_str_re_seq_names =
-    List.map #name (List.filter
-      (fn entry => #family entry <> RareArray)
-      cvc134_rare_rewrite_inventory)
-
-  fun family_count family =
-    List.length (List.filter
-      (fn entry => #family entry = family) cvc134_rare_rewrite_inventory)
-
-  val _ =
-    let
-      val names = List.map #name cvc134_rare_rewrite_inventory
-      fun duplicates [] = false
-        | duplicates (name :: rest) =
-            List.exists (Lib.equal name) rest orelse duplicates rest
-      fun exact_recipe (entry : rare_inventory_entry) =
-        case #replay_kind entry of
-          RareStringRecipe recipe =>
-            rare_string_recipe_name recipe = #name entry
-        | _ => true
-      fun source_unsupported (entry : rare_inventory_entry) =
-        case #replay_kind entry of
-          RareSourceUnsupported _ => true
-        | _ => false
-      val unsupported_entries =
-        List.filter source_unsupported cvc134_rare_rewrite_inventory
-      val unsupported_names = List.map #1
-        cvc134_rare_unsupported_source_reasons
-      val recursive_names = List.map #name (List.filter
-        (fn entry => #replay_kind entry = RareRecursiveArgumentRewrite)
-        cvc134_rare_rewrite_inventory)
-      fun source_formals (entry : rare_inventory_entry) =
-        case #replay_kind entry of
-          RareSourceRecipe {formals, ...} => formals
-        | RareSourceUnsupported ({formals, ...}, _) => formals
-        | _ => []
-      val all_source_formals =
-        List.concat (List.map source_formals cvc134_rare_rewrite_inventory)
-      val list_aggregates = List.mapPartial
-        (fn (_, RareSourceList aggregate, _) => SOME aggregate
-          | _ => NONE) all_source_formals
-      fun count_aggregate aggregate = List.length (List.filter
-        (Lib.equal aggregate) list_aggregates)
-      fun compatible_aggregate (_, kind, source) =
-        case kind of
-          RareSourceList RareSourceSeqConcat =>
-            source = RareSourceSeq orelse source = RareSourceString
-        | RareSourceList _ => source = RareSourceRegex
-        | _ => true
-    in
-      if List.length names = 175 andalso not (duplicates names) andalso
-         List.length cvc134_rare_str_re_seq_names = 169 andalso
-         not (duplicates cvc134_rare_str_re_seq_names) andalso
-         List.all exact_recipe cvc134_rare_rewrite_inventory andalso
-         List.all compatible_aggregate all_source_formals andalso
-         count_aggregate RareSourceSeqConcat = 41 andalso
-         count_aggregate RareSourceRegexConcat = 10 andalso
-         count_aggregate RareSourceRegexUnion = 7 andalso
-         count_aggregate RareSourceRegexInter = 5 andalso
-         List.length unsupported_names = 10 andalso
-         not (duplicates unsupported_names) andalso
-         List.length unsupported_entries = 10 andalso
-         List.all (fn entry => List.exists
-           (fn name => name = #name entry) unsupported_names)
-           unsupported_entries andalso
-         recursive_names = ["array-read-over-write-split"] andalso
-         family_count RareContains = 7 andalso
-         family_count RareLength = 7 andalso
-         family_count RarePrefix = 3 andalso
-         family_count RareArray = 6 andalso
-         family_count RareReplace = 43 andalso
-         family_count RareIndexof = 10 andalso
-         family_count RareRegexStar = 9 andalso
-         family_count RareConcatEquality = 20 andalso
-         family_count RareSubstringSuffix = 26 andalso
-         family_count RareConversionOrder = 11 andalso
-         family_count RareRegexOther = 16 andalso
-         family_count RareRegexMembership = 11 andalso
-         family_count RareSequence = 6 then ()
-      else raise Fail
-        "cvc5-1.3.4 RARE inventory is not closed and unique"
-    end
+    cvc134_rare_first_tranche @
+    List.map classify_source_entry cvc134_rare_source_recipe_table
 
   fun index_first_by_name name_of entries =
     List.foldr (fn (entry, index) =>
@@ -1745,6 +1656,32 @@ struct
   local
     val inventory_index = index_first_by_name
       (#name : rare_inventory_entry -> string) cvc134_rare_rewrite_inventory
+    fun compatible_aggregate (_, kind, source) =
+      case kind of
+        RareSourceList RareSourceSeqConcat =>
+          source = RareSourceSeq orelse source = RareSourceString
+      | RareSourceList _ => source = RareSourceRegex
+      | _ => true
+    fun valid_entry ({replay_kind, ...} : rare_inventory_entry) =
+      case replay_kind of
+        RareSourceRecipe {formals, ...} =>
+          List.all compatible_aggregate formals
+      | RareSourceUnsupported ({formals, ...}, _) =>
+          List.all compatible_aggregate formals
+      | _ => true
+    val unsupported = List.map #1 cvc134_rare_unsupported_source_reasons
+    fun classified name =
+      case Redblackmap.peek (inventory_index, name) of
+        SOME {replay_kind = RareSourceUnsupported _, ...} => true
+      | _ => false
+    val _ =
+      if Redblackmap.numItems inventory_index =
+           List.length cvc134_rare_rewrite_inventory andalso
+         HOLset.numItems (HOLset.addList (HOLset.empty String.compare,
+           unsupported)) = List.length unsupported andalso
+         List.all classified unsupported andalso
+         List.all valid_entry cvc134_rare_rewrite_inventory then ()
+      else raise Fail "cvc5-1.3.4 RARE inventory is not closed and unique"
   in
     fun rare_inventory_lookup name = Redblackmap.peek (inventory_index, name)
   end

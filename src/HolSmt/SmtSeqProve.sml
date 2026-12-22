@@ -1631,12 +1631,7 @@ struct
        protect (seq_contextual_prove context),
      rung=fn budget => protect (seq_rung budget),
      contextual_rung=fn budget => fn context =>
-       protect (contextual_rung budget context),
-     concat_length=protect concat_length_prove,
-     unit_empty=protect unit_empty_prove,access=protect access_prove,
-     prefix_suffix_contains=protect prefix_suffix_contains_prove,
-     indexof_replace=protect indexof_replace_prove,
-     update_reverse=protect update_reverse_prove}
+       protect (contextual_rung budget context)}
   end
 
   fun default () = checked_procedures
@@ -1648,12 +1643,6 @@ struct
   fun seq_contextual_prove_with_admission admit =
     #contextual (checked_procedures admit)
   fun seq_prove t = #prove (default ()) t
-  fun concat_length_prove t = #concat_length (default ()) t
-  fun unit_empty_prove t = #unit_empty (default ()) t
-  fun access_prove t = #access (default ()) t
-  fun prefix_suffix_contains_prove t = #prefix_suffix_contains (default ()) t
-  fun indexof_replace_prove t = #indexof_replace (default ()) t
-  fun update_reverse_prove t = #update_reverse (default ()) t
   fun seq_rung admit = #rung (checked_procedures admit)
   fun contextual_rung admit = #contextual_rung (checked_procedures admit)
 

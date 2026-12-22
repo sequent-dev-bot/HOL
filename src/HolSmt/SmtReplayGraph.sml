@@ -13,70 +13,35 @@ struct
     | AdmittedBinder of {binder : node, body : node, frame : scope}
   datatype metric = RawNodes | BinderInclusiveNodes
   type source = {node : node, original : Term.term, bridge : Thm.thm}
-  (* Captured only by genuine initial admission, never reconstructed by a
-     getter or adopted from a later canonical/source-anchor lookup. *)
-  type admitted_binder_origin =
-    {scope : scope,
-     binder_term : Term.term,binder : node,frame : scope,
-     body_frame : scope,body : source,node : node,
-     raw : IntInf.int,epoch : int,symbols : int}
-  (* Closure provenance is canonical constructor metadata, not raw Source. *)
-  type binder_closure_creation =
-    {node : node,declaring_scope : scope,
-     binder : node,binder_term : Term.term,binder_frame : scope,
-     body : node,body_frame : scope}
-  datatype binder_closure_record = ClosureRecord of
-    {node : node,node_frame : scope,
-     creation : binder_closure_creation,
-     backing : binder_closure_record option}
-  datatype opened_recipe = OpenedAtom
-    | OpenedBinder of admitted_binder_origin
-    | OpenedApplication of node * node
-  type opened_record =
-    {source : source, recipe : opened_recipe, raw : IntInf.int option}
 
   datatype type_key = TypeVariable of string
     | TypeOperator of KernelSig.kernelid * int list
   datatype key = VariableKey of int * int * string * int
     | ConstantKey of KernelSig.kernelid * int
     | ApplicationKey of int * int * int
-  datatype native_raw = UnknownRaw | KnownRaw of IntInf.int
-    | ApplicationRaw of native_raw ref * native_raw ref
-  fun known_raw cell = case !cell of KnownRaw count => SOME count | _ => NONE
   type entry = {scope : scope, ty : Type.hol_type, type_id : int,
                 term : Term.term, view : view,
                 raw : int option, inclusive : int option,
-                source : source option ref,
-                (* Exact UNFOLDED native raw geometry, not the saturated
-                   legacy raw metric and never admission permission. *)
-                exact_raw : native_raw ref}
-  (* Exactly one authoritative semantic representation per graph.
-     FixedStorage metadata IDs below are a separate, unchanged API. *)
+                source : source option ref}
   type frame = {parent : scope option, active : bool ref,
                 bindings : ((string * int), node) Redblackmap.dict}
   type cached_type = Type.hol_type * (int * int)
-  type legacy_index_state =
+  type index_state =
     {types:(type_key,int) Redblackmap.dict ref,
      keys:(key,node) Redblackmap.dict ref,
      entries:(int * entry) option array,
      frames:(int * frame) array,
-     metrics:(int,(IntInf.int * IntInf.int) option) Redblackmap.dict ref,
      recent:cached_type list ref,
      recent_size:int ref,
      retained:cached_type list ref}
   type graph =
     {next : int ref, next_scope : int ref,
-     scope_retirements : IntInf.int ref,
-     validation_changes : IntInf.int ref,
      nodes : (int,entry) Redblackmap.dict ref,
      scopes : (int,frame) Redblackmap.dict ref,
-     indices : legacy_index_state,
-     imports : (Term.term * int * source * native_raw ref)
-       list Array.array,
-     binders : (int, (Term.term, admitted_binder_origin) Redblackmap.dict)
-               Redblackmap.dict ref,
-     binder_closures : (int,binder_closure_record) Redblackmap.dict ref,
-     opened_views : ((int * int), opened_record) Redblackmap.dict ref,
+     indices : index_state,
+     imports : (int * source) list Array.array,
+     binders : (int, (Term.term, node) Redblackmap.dict) Redblackmap.dict ref,
+     opened_views : ((int * int), source) Redblackmap.dict ref,
      reserved : string Redblackset.set ref,
      placeholders : (int,Term.term) Redblackmap.dict ref,
      next_name : int ref, next_bound_name : int ref,
@@ -85,19 +50,12 @@ struct
 
   fun node_id (Node {id, ...}) = id
   fun scope_id (Scope {id, ...}) = id
-  fun pair_compare compare1 compare2 ((a,b), (c,d)) =
-    case compare1 (a,c) of EQUAL => compare2 (b,d) | order => order
-  fun list_compare _ ([], []) = EQUAL
-    | list_compare _ ([], _) = LESS
-    | list_compare _ (_, []) = GREATER
-    | list_compare compare (x::xs, y::ys) =
-        (case compare (x,y) of EQUAL => list_compare compare (xs,ys)
-         | order => order)
+  fun pair_compare fst snd = Lib.pair_compare (fst, snd)
   fun type_compare (TypeVariable a, TypeVariable b) = String.compare (a,b)
     | type_compare (TypeVariable _, _) = LESS
     | type_compare (_, TypeVariable _) = GREATER
     | type_compare (TypeOperator (a,xs), TypeOperator (b,ys)) =
-        pair_compare KernelSig.id_compare (list_compare Int.compare)
+        pair_compare KernelSig.id_compare (Lib.list_compare Int.compare)
           ((a,xs), (b,ys))
   fun key_compare (VariableKey (s,k,n,t), VariableKey (s',k',n',t')) =
         pair_compare (pair_compare Int.compare Int.compare)
@@ -126,8 +84,6 @@ struct
             (pair_compare String.compare Int.compare)}
     in
       {next = ref 0, next_scope = ref 1,
-       scope_retirements = ref 0,
-       validation_changes = ref 0,
        nodes = ref (Redblackmap.mkDict Int.compare),
        scopes = ref (Redblackmap.insert
          (Redblackmap.mkDict Int.compare, 0,
@@ -141,11 +97,10 @@ struct
           (* 256 scope hints keyed by the low 8 ID bits; each vacant
              slot holds an ID that never maps to that slot. *)
           frames=Array.tabulate (256,fn slot => (slot+1,vacant)),
-          metrics=ref (Redblackmap.mkDict Int.compare),recent=ref [],
+          recent=ref [],
           recent_size=ref 0,retained=ref []},
        imports = Array.array (4093, []),
        binders = ref (Redblackmap.mkDict Int.compare),
-       binder_closures = ref (Redblackmap.mkDict Int.compare),
        opened_views = ref (Redblackmap.mkDict
          (pair_compare Int.compare Int.compare)),
        reserved = ref (Redblackset.empty String.compare),
@@ -156,9 +111,9 @@ struct
          (pair_compare Int.compare Int.compare))}
     end
   fun root_scope (g : graph) = Scope {id=0}
-  (* Slot of an ID in the 256-entry legacy hints: [id mod 256]. *)
+  (* Slot of an ID in the 256-entry cache: [id mod 256]. *)
   fun hint_slot id = Word.toIntX (Word.andb (Word.fromInt id,0w255))
-  fun legacy_scope_frame (g : graph) frames slot id =
+  fun lookup_frame (g : graph) frames slot id =
     case Redblackmap.peek (!(#scopes g),id) of
         SOME frame => (Array.update (frames,slot,(id,frame));frame)
       | NONE => raise ERR "scope" "unknown scope"
@@ -171,7 +126,7 @@ struct
       val slot = hint_slot id
       val (saved,frame) = Array.sub (frames,slot)
     in if saved = id then frame
-       else legacy_scope_frame g frames slot id
+       else lookup_frame g frames slot id
     end
   fun descendant g scope ancestor =
     if scope = ancestor then true else
@@ -180,22 +135,11 @@ struct
   (* A closed required scope is never visible. *)
   fun scope_visible g active required =
     !(#active (scope_frame g required)) andalso descendant g active required
-  (* DATA change counter, not admission or Work credit. Every publication
-     to the graph's registries and every scope retirement advances it. *)
-  fun validation_change (g : graph) =
-    #validation_changes g := !(#validation_changes g) + 1
   fun close_scope (g : graph) (Scope {id,...}) =
-    let
-        (* Retirement is cleanup, not a productive semantic lookup. Use
-           THIS exact frame without touching any other store. *)
-        val frame = case Redblackmap.peek (!(#scopes g),id) of
-            SOME frame => frame
-          | NONE => raise ERR "scope" "unknown scope"
-        (* Allocate the unbounded next witness BEFORE changing frame state. *)
-        val next = !(#scope_retirements g) + 1
-    in validation_change g;
-       #active frame := false;#scope_retirements g := next end
-  fun legacy_entry (g : graph) entries slot id =
+    case Redblackmap.peek (!(#scopes g), id) of
+      SOME frame => #active frame := false
+    | NONE => raise ERR "scope" "unknown scope"
+  fun lookup_entry (g : graph) entries slot id =
     case Redblackmap.peek (!(#nodes g),id) of
         SOME result => (Array.update (entries,slot,SOME (id,result));result)
       | NONE => raise ERR "node" "unknown node"
@@ -208,8 +152,8 @@ struct
       val slot = hint_slot id
     in case Array.sub (entries,slot) of
          SOME (saved,result) => if saved=id then result
-           else legacy_entry g entries slot id
-       | NONE => legacy_entry g entries slot id
+           else lookup_entry g entries slot id
+       | NONE => lookup_entry g entries slot id
     end
   fun node_scope g node = #scope (entry g node)
   fun type_of g node = #ty (entry g node)
@@ -221,26 +165,24 @@ struct
   fun semantic_member_name (g:graph) name =
     Redblackset.member (!(#reserved g),name)
   val expensive_type = 64
-  fun remember_legacy_type (state:legacy_index_state) item =
+  fun remember_type (state:index_state) item =
     (#recent state := item :: !(#recent state);
      #recent_size state := !(#recent_size state) + 1)
 
-  fun seek_retained_type (state:legacy_index_state) ty =
+  fun seek_retained_type (state:index_state) ty =
     let
       fun seek _ [] = NONE
         | seek previous ((item as (saved,data))::rest) =
             if Portable.pointer_eq (saved,ty) then
               (#retained state := List.revAppend (previous,rest);
-               remember_legacy_type state item;
+               remember_type state item;
                SOME data)
             else seek (item::previous) rest
     in seek [] (!(#retained state)) end
 
-  fun seek_legacy_type beyond_recent (state:legacy_index_state) ty
-      prior entries =
+  fun seek_type (state:index_state) ty prior entries =
     let
-      fun seek _ [] =
-            if beyond_recent then seek_retained_type state ty else NONE
+      fun seek _ [] = seek_retained_type state ty
         | seek previous ((item as (saved,data))::rest) =
             if Portable.pointer_eq (saved,ty) then
               (if List.null previous then () else
@@ -252,7 +194,7 @@ struct
   (* Keep large shared annotations even when many cheap aliases are new.
      Trim between descents, so a traversal can reuse every subtype it has
      visited, including cheap children reached again from another branch. *)
-  fun trim_legacy_types (state:legacy_index_state) =
+  fun trim_types (state:index_state) =
     if !(#recent_size state) < 64 then () else
       let
         val entries = !(#recent state)
@@ -265,7 +207,7 @@ struct
         #recent_size state := 32;
         #retained state := retained
       end
-  fun legacy_type_key (state:legacy_index_state) key =
+  fun type_key (state:index_state) key =
     case Redblackmap.peek (!(#types state),key) of
       SOME id => id
     | NONE =>
@@ -273,40 +215,40 @@ struct
         in #types state := Redblackmap.insert (!(#types state),key,id);
            id end
 
-  fun legacy_type_miss beyond_recent state ty =
+  fun type_miss state ty =
     let
       val {Tyop,Args,...}=Type.dest_thy_typeid ty
-      val (ids,size)=legacy_type_arguments beyond_recent state Args
-      val data=(legacy_type_key state (TypeOperator (Tyop,ids)),size)
-      val _=remember_legacy_type state (ty,data)
+      val (ids,size)=type_arguments state Args
+      val data=(type_key state (TypeOperator (Tyop,ids)),size)
+      val _=remember_type state (ty,data)
     in data end
-  and legacy_child_type beyond_recent state ty =
+  and child_type state ty =
     if Type.is_vartype ty then
-      (legacy_type_key state (TypeVariable (Type.dest_vartype ty)),1)
+      (type_key state (TypeVariable (Type.dest_vartype ty)),1)
     else
-      case seek_legacy_type beyond_recent state ty [] (!(#recent state)) of
+      case seek_type state ty [] (!(#recent state)) of
         SOME data => data
-      | NONE => legacy_type_miss beyond_recent state ty
-  and legacy_type_arguments _ _ [] = ([],1)
-    | legacy_type_arguments beyond_recent state (child::rest) =
-        let val (id,child_size)=legacy_child_type beyond_recent state child
-            val (ids,size)=legacy_type_arguments beyond_recent state rest
+      | NONE => type_miss state ty
+  and type_arguments _ [] = ([],1)
+    | type_arguments state (child::rest) =
+        let val (id,child_size)=child_type state child
+            val (ids,size)=type_arguments state rest
         in (id::ids,Int.min (expensive_type,child_size+size)) end
 
-  fun legacy_root_miss state ty prior entries =
-    case seek_legacy_type true state ty prior entries of SOME (id,_) => id
-    | NONE => (trim_legacy_types state; #1 (legacy_type_miss true state ty))
+  fun root_miss state ty prior entries =
+    case seek_type state ty prior entries of SOME (id,_) => id
+    | NONE => (trim_types state; #1 (type_miss state ty))
 
   fun intern_type (g:graph) ty =
     let val state = #indices g in
       if Type.is_vartype ty then
-        legacy_type_key state (TypeVariable (Type.dest_vartype ty))
+        type_key state (TypeVariable (Type.dest_vartype ty))
       else
         (case !(#recent state) of
            (first as (saved,(id,_)))::rest =>
              if Portable.pointer_eq (saved,ty) then id
-             else legacy_root_miss state ty [first] rest
-         | [] => legacy_root_miss state ty [] [])
+             else root_miss state ty [first] rest
+         | [] => root_miss state ty [] [])
     end
   fun reserve_names (g:graph) variables =
     let fun reserve variable =
@@ -316,13 +258,12 @@ struct
               (Redblackmap.listItems (!(#placeholders g))) then
                 raise ERR "reserve_names"
             "frame/schema variable reserved after placeholder allocation"
-             else (validation_change g;
-               #reserved g := Redblackset.add (!(#reserved g),name)) end
+             else #reserved g := Redblackset.add (!(#reserved g),name) end
     in List.app reserve variables end
   fun fresh (g:graph) fields =
     let val id= !(#next g)
         val node=Node {id=id}
-    in validation_change g;#next g := id+1;
+    in #next g := id+1;
        #nodes g := Redblackmap.insert (!(#nodes g),id,fields);node end
   fun intern (g:graph) key fields =
     let val state = #indices g in
@@ -344,7 +285,7 @@ struct
     in intern g (VariableKey (scope_id scope, kind_id kind, name, tid))
       {scope = scope, ty = ty, type_id = tid, term = term,
        view = Variable (kind,term), raw = SOME 1, inclusive = SOME 1,
-       source = ref NONE, exact_raw = ref UnknownRaw}
+       source = ref NONE}
     end
   fun fresh_bound_variable (g : graph) scope lexical =
     let
@@ -369,17 +310,16 @@ struct
         in if semantic_member_name g name then choose ()
            else name end
     in variable g scope SolverFlexible (Term.mk_var (choose (),ty)) end
-  fun constant_using choose_type g scope term =
+  fun constant g scope term =
     let
       val scope = root_scope g
       val {Name,Ty,...} = Term.dest_thy_constid term
-      val tid = choose_type g Ty
+      val tid = intern_type g Ty
     in intern g (ConstantKey (Name,tid))
       {scope = scope, ty = Ty, type_id = tid, term = term,
        view = Constant Name, raw = SOME 1, inclusive = SOME 1,
-       source = ref NONE, exact_raw = ref UnknownRaw}
+       source = ref NONE}
     end
-  val constant = constant_using intern_type
   fun new_scope (g : graph) parent bindings =
     let
       fun bind ((term,node),table) =
@@ -396,7 +336,7 @@ struct
       val id = !(#next_scope g)
       val scope = Scope {id=id}
     in
-      validation_change g;#next_scope g := id + 1;
+      #next_scope g := id + 1;
       #scopes g := Redblackmap.insert (!(#scopes g), id,
         {parent = SOME parent, active = ref true, bindings = table}); scope
     end
@@ -426,82 +366,54 @@ struct
     in case lookup_binding g scope term of
           SOME node => node | NONE => default
     end
-  fun application_using choose_type g scope (operator,operand) =
+  fun make_application original g scope (operator,operand) =
     let
       val left = entry g operator
       val right = entry g operand
       val (domain,range) = Type.dom_rng (#ty left)
-      val _ = if choose_type g domain = #type_id right then () else
+      val _ = if intern_type g domain = #type_id right then () else
         raise ERR "application" "application operand type mismatch"
-      val tid = choose_type g range
-      val term = SmtReplayLeafProof.application (#term left) (#term right)
+      val tid = intern_type g range
+      val constructed =
+        SmtReplayLeafProof.application (#term left) (#term right)
+      (* Keep the source pointer when its children are already canonical. *)
+      val term = case original of
+          SOME (term, f, x) =>
+            if Portable.pointer_eq (f, #term left) andalso
+               Portable.pointer_eq (x, #term right) then term else constructed
+        | NONE => constructed
     in intern g
       (ApplicationKey (scope_id scope,node_id operator,node_id operand))
       {scope = scope, ty = range, type_id = tid, term = term,
        view = Application (operator,operand),
        raw = sum (#raw left) (#raw right),
-       inclusive = sum (#inclusive left) (#inclusive right), source = ref NONE,
-       exact_raw=ref (ApplicationRaw (#exact_raw left,#exact_raw right))}
+       inclusive = sum (#inclusive left) (#inclusive right), source = ref NONE}
     end
 
-  val application = application_using intern_type
-
-  (* Reuse an existing source application when its decoded children are
-     already the canonical representatives. Retain the same constructor and
-     Type checks. *)
-  fun source_application (g:graph) scope
-      {original,children=(source_left,source_right),nodes=(operator,operand)} =
-      let
-          val left = entry g operator
-        val right = entry g operand
-        val (domain,range) = Type.dom_rng (#ty left)
-        val _ = if intern_type g domain = #type_id right then () else
-          raise ERR "application" "application operand type mismatch"
-        val tid = intern_type g range
-        val constructed = SmtReplayLeafProof.application
-          (#term left) (#term right)
-        val term = if Portable.pointer_eq (source_left,#term left) andalso
-            Portable.pointer_eq (source_right,#term right) then original
-          else constructed
-      in intern g
-        (ApplicationKey (scope_id scope,node_id operator,node_id operand))
-        {scope=scope,ty=range,type_id=tid,term=term,
-         view=Application (operator,operand),
-         raw=sum (#raw left) (#raw right),
-         inclusive=sum (#inclusive left) (#inclusive right),source=ref NONE,
-         exact_raw=ref (ApplicationRaw (#exact_raw left,#exact_raw right))}
-      end
+  val application = make_application NONE
 
   (* Hashes are bounded routing hints, never equality claims. Abstractions
      are opaque here; no dest_abs/body/free-variable query occurs. *)
   val physical_hint = SmtReplayImport.pointer_bucket 4 4093
   fun memo_row_peek (g : graph) scope term bucket =
-    List.find (fn (saved,frame,_,_) => frame = scope_id scope andalso
-          Portable.pointer_eq (saved,term))
-      (Array.sub (#imports g,bucket))
+    List.find (fn (frame, source) => frame = scope_id scope andalso
+          Portable.pointer_eq (#original source, term))
+      (Array.sub (#imports g, bucket))
   fun memo_peek g scope term =
-    Option.map (fn (_,_,source,_) => source)
-      (memo_row_peek g scope term (physical_hint term))
-  (* The cell is the node's geometry cell on ordinary import paths.
-     Non-root binder-body paths deliberately keep an empty private cell;
-     they are never a root shape-transfer authority. *)
-  fun memo_save (g : graph) scope (source : source) raw =
+    Option.map #2 (memo_row_peek g scope term (physical_hint term))
+  fun memo_save (g : graph) scope (source : source) =
     let val bucket = physical_hint (#original source) in
-      validation_change g;
-      Array.update (#imports g,bucket,
-        (#original source,scope_id scope,source,raw) ::
-          Array.sub (#imports g,bucket))
+      Array.update (#imports g, bucket,
+        (scope_id scope, source) :: Array.sub (#imports g, bucket))
     end
-  fun source_for_raw g original node theorem =
-    let
-      val source = {node = node,original = original,bridge = theorem}
-      val fields = entry g node
-      val anchor = #source fields
-      val _ = if Option.isSome (!anchor) then () else
-        (validation_change g;anchor := SOME source)
-    in (source,#exact_raw fields) end
+
   fun source_for g original node theorem =
-    #1 (source_for_raw g original node theorem)
+    let
+      val source = {node = node, original = original, bridge = theorem}
+      val anchor = #source (entry g node)
+      val _ = if Option.isSome (!anchor) then () else anchor := SOME source
+    in source end
+
   (* The Type summary selects a checked proof, never an equality
      verdict or new admission limit. Small native comparisons stay native:
      they must not incur the cold full-GC cost of runtime sharing. *)
@@ -540,8 +452,7 @@ struct
       (Thm.TRANS theorem (Thm.ALPHA rebuilt_right canonical)) end
 
   datatype import_plan = ImportPlan of
-    {graph : graph,scope : scope,maximum : int,original : Term.term,
-     types : Type.hol_type list}
+    {graph : graph,scope : scope,maximum : int,original : Term.term}
   (* Most plans visit few uncached terms. Allocate the bucket array only
      once the small list fills, preserving the hash on larger imports. *)
   local
@@ -577,16 +488,13 @@ struct
   end
 
   (* Public applications only; abstractions remain opaque and unopened.
-     Count the same exposed DAG misses as import, before any alpha bridge.
-     skip_root is private to fused import: its caller has ALREADY
-     performed the one mandatory root miss lookup. *)
-  fun plan_imports_root skip_root g scope maximum originals =
+     Count exposed DAG misses before constructing any alpha bridges. *)
+  fun plan_imports g scope maximum originals =
     let
       val _ = if maximum >= 1 then () else
         raise ERR "import" "nonpositive application import budget"
       val mark_seen = new_import_seen ()
       val observations = ref 0
-      val types = ref ([] : Type.hol_type list)
       fun visit term =
         let val bucket = physical_hint term in
           case memo_row_peek g scope term bucket of
@@ -601,7 +509,6 @@ struct
             val _ = if !observations <= maximum then () else
               raise ERR "import"
                 "application import DAG budget exhausted"
-            val _ = types := Term.type_of term :: !types
           in if Term.is_comb term then
                let val (f,x) = Term.dest_comb term in visit f;visit x end
              else if Term.is_var term orelse Term.is_const term orelse
@@ -610,38 +517,38 @@ struct
           end
       fun plan original =
         let val _ = observations := 0
-            val _ = types := []
-            val _ = if skip_root then
-              missing original (physical_hint original) else visit original
-        in ImportPlan {graph = g,scope = scope,maximum = maximum,
-          original = original,types = List.rev (!types)} end
+            val _ = visit original
+        in ImportPlan {graph = g, scope = scope, maximum = maximum,
+                       original = original} end
     in List.map plan originals end
-  fun plan_imports g scope maximum originals =
-    plan_imports_root false g scope maximum originals
+
   fun plan_import g scope maximum original =
     List.hd (plan_imports g scope maximum [original])
-  fun execute_import (ImportPlan {graph = g,scope,maximum,original,...}) =
+  fun import_term g scope maximum original =
     let
-      val _ = if maximum >= 1 then () else
-        raise ERR "import" "nonpositive application import budget"
       val observations = ref 0
+      fun charge () = case maximum of
+          NONE => ()
+        | SOME limit =>
+            if !observations < limit then observations := !observations + 1
+            else raise ERR "import" "application import DAG budget exhausted"
       fun visit term = case memo_peek g scope term of
           SOME source => source
         | NONE =>
           let
-            val _ = observations := !observations + 1
-            val _ = if !observations <= maximum then () else
-              raise ERR "import" "application import DAG budget exhausted"
+            val _ = charge ()
             val (node,theorem) =
               if Term.is_comb term then
                 let
                   val (left,right) = Term.dest_comb term
                   val l = visit left and r = visit right
-                  val node = source_application g scope
-                    {original=term,children=(left,right),
-                     nodes=(#node l,#node r)}
+                  val source = case maximum of
+                      SOME _ => SOME (term, left, right)
+                    | NONE => NONE
+                  val node = make_application source g scope (#node l, #node r)
                   val result = representative g node
-                  val theorem = if Portable.pointer_eq (term,result)
+                  val theorem = if Option.isSome source andalso
+                                      Portable.pointer_eq (term, result)
                     then Thm.REFL term else
                     align_application term (#bridge l) (#bridge r) result
                 in (node,theorem) end
@@ -653,14 +560,18 @@ struct
                   val node = fresh g
                     {scope = scope, ty = ty, type_id = intern_type g ty,
                      term = term, view = OpaqueRetained,
-                     raw = NONE, inclusive = NONE, source = ref NONE,
-                     exact_raw=ref UnknownRaw}
+                     raw = NONE, inclusive = NONE, source = ref NONE}
                 in (node,Thm.REFL term) end
               else raise ERR "import" "unexpected public term constructor"
-            val (source,raw) = source_for_raw g term node theorem
-            val _ = memo_save g scope source raw
+            val source = source_for g term node theorem
+            val _ = memo_save g scope source
           in source end
     in visit original end
+
+  fun execute_import (ImportPlan {graph,scope,maximum,original}) =
+    import_term graph scope (SOME maximum) original
+
+  fun import_uncapped g scope original = import_term g scope NONE original
 
   fun import g scope maximum original =
     execute_import (plan_import g scope maximum original)
@@ -672,11 +583,9 @@ struct
          val ty = Term.type_of original
          val node = fresh g
            {scope=scope,ty=ty,type_id=intern_type g ty,term=original,
-            view=OpaqueRetained,raw=NONE,inclusive=NONE,source=ref NONE,
-            exact_raw=ref UnknownRaw}
-         val (source,raw) =
-           source_for_raw g original node (Thm.REFL original)
-         val _ = memo_save g scope source raw
+            view=OpaqueRetained,raw=NONE,inclusive=NONE,source=ref NONE}
+         val source = source_for g original node (Thm.REFL original)
+         val _ = memo_save g scope source
        in source end)
 
   fun fold_reachable descend_binders collect g roots initial =
@@ -697,68 +606,42 @@ struct
     List.rev (fold_reachable descend_binders (op ::) g roots [])
   val reachable = reachable_using true
   val block_reachable = reachable_using false
-  (* Ordinary unknown metrics stay unknown. *)
-  fun partial_metric (g : graph) metric root =
-    let
-        val memo = ref (Redblackmap.mkDict Int.compare)
-        fun visit current =
-          let val fields = entry g current val key = node_id current
-          in case Redblackmap.peek (!memo,key) of SOME value => value
-            | NONE =>
-              let val saved = case metric of RawNodes => #raw fields
-                    | BinderInclusiveNodes => #inclusive fields
-                  val value = case saved of SOME _ => saved
-                    | NONE => (case #view fields of
-                        Application (left,right) =>
-                          sum (visit left) (visit right)
-                      | _ => NONE)
-                  val _ = memo := Redblackmap.insert (!memo,key,value)
-              in value end
-          end
-    in visit root end
 
+  (* Applications combine their children's sizes at construction. An unknown
+     size means an opaque descendant, which stays opaque in this node. *)
   fun unfolded_nodes g metric limit node =
     let
       val _ = if limit >= 0 andalso limit < cap then () else
         raise ERR "unfolded_nodes" "invalid size limit"
       val fields = entry g node
-      val cached = case metric of RawNodes => #raw fields
-                                | BinderInclusiveNodes => #inclusive fields
-      val size = case cached of SOME _ => cached
-        | NONE => partial_metric g metric node
+      val size = case metric of RawNodes => #raw fields
+                              | BinderInclusiveNodes => #inclusive fields
     in Option.map (fn n => Int.min (limit+1,n)) size end
   exception UnknownFreeVariables
-  (* Keep event construction and instrumented comparators off the ordinary
-     path. Only the explicitly observed entry points install those actions. *)
-  fun free_variable_nodes_using
-      {compare,visit,excluded_items,visited_key,variable} g root =
+
+  fun free_variable_nodes g root =
     let
-      val initial = (Redblackset.empty compare,[])
+      val initial = (Redblackset.empty Int.compare,[])
       fun loop [] _ variables =
             SOME (List.map #2 (Redblackmap.listItems variables))
         | loop ((node,context as (excluded,exclusions))::rest) visited
             variables =
           let
-            val _ = visit ()
             val fields = entry g node
-            val _ = excluded_items exclusions
             val key = (node_id node,exclusions)
           in if Redblackset.member (visited,key) then
               loop rest visited variables
             else
               let
                 val visited = Redblackset.add (visited,key)
-                val _ = visited_key exclusions
                 fun next pending vars = loop pending visited vars
               in case #view fields of
                   OpaqueRetained => raise UnknownFreeVariables
                 | Variable _ =>
                     next rest
                       (if Redblackset.member (excluded,node_id node) then
-                         variables else
-                           (variable (node_id node);
-                            Redblackmap.insert
-                              (variables,node_id node,node)))
+                         variables
+                       else Redblackmap.insert (variables,node_id node,node))
                 | Application (left,right) =>
                     next ((left,context)::(right,context)::rest) variables
                 | AdmittedBinder {binder,body,...} =>
@@ -772,12 +655,9 @@ struct
           end
     in loop [(root,initial)]
       (Redblackset.empty
-        (pair_compare compare (list_compare compare)))
-      (Redblackmap.mkDict compare)
+        (pair_compare Int.compare (Lib.list_compare Int.compare)))
+      (Redblackmap.mkDict Int.compare)
     end handle UnknownFreeVariables => NONE
-  val free_variable_nodes = free_variable_nodes_using
-    {compare = Int.compare,visit = fn () => (),excluded_items = fn _ => (),
-     visited_key = fn _ => (),variable = fn _ => ()}
 
   fun placeholder (g : graph) node =
     let val fields = entry g node
@@ -795,9 +675,7 @@ struct
                else name end
           val name = choose ()
           val term = Term.mk_var (name,#ty fields)
-          val _ = validation_change g
           val _ = #reserved g := Redblackset.add (!(#reserved g),name)
-          val _ = validation_change g
           val _ = #placeholders g := Redblackmap.insert
             (!(#placeholders g),node_id node,term)
         in term end
@@ -847,41 +725,8 @@ struct
       {scope = scope, ty = ty, type_id = type_id, term = term,
        view = AdmittedBinder {binder = binder,body = body,
                              frame = #scope binder_fields},
-       raw = raw, inclusive = inclusive, source = ref NONE,
-       exact_raw = ref UnknownRaw}
+       raw = raw, inclusive = inclusive, source = ref NONE}
     end
-
-  (* An old abstraction has no body-frame argument; never infer that frame
-     from an ancestor constant/body node. This additive constructor records
-     the explicit actual lexical frame at this NEW construction only. *)
-  fun recorded_abstraction (g : graph) scope maximum
-      {binder,body,body_frame} =
-    let
-      val binder_frame = node_scope g binder
-      val node = abstraction g scope maximum (binder,body)
-      val creation : binder_closure_creation =
-        {node = node,declaring_scope = scope,
-         binder = binder,binder_term = representative g binder,
-         binder_frame = binder_frame,body = body,body_frame = body_frame}
-      val record = ClosureRecord {node = node,node_frame = scope,
-        creation = creation,backing = NONE}
-      val next = Redblackmap.insert (!(#binder_closures g),node_id node,record)
-      val _ = validation_change g
-      val _ = #binder_closures g := next
-    in node end
-
-  (* Copy ONLY an already recorded creation; no lookup by Term/raw spelling.
-     New node scope and original creation/backing scopes remain distinct. *)
-  fun carry_binder_closure (g : graph) scope original target =
-    if original = target then () else
-    case Redblackmap.peek (!(#binder_closures g),node_id original) of
-        NONE => ()
-      | SOME (record as ClosureRecord {creation,...}) =>
-          let val copied = ClosureRecord {node = target,node_frame = scope,
-                creation = creation,backing = SOME record}
-              val next = Redblackmap.insert
-                (!(#binder_closures g),node_id target,copied)
-          in validation_change g;#binder_closures g := next end
 
   fun rehome g scope original =
     let
@@ -908,36 +753,25 @@ struct
                           {scope = scope,ty = #ty fields,
                            type_id = #type_id fields,term = term,
                            view = #view fields,raw = #raw fields,
-                           inclusive = #inclusive fields,source = ref NONE,
-                           exact_raw=ref UnknownRaw}
+                           inclusive = #inclusive fields,source = ref NONE}
                       in (result,Thm.REFL term) end
                   | _ => raise ERR "rehome"
                       "retained node cannot escape its declaring frame"
               val source = source_for g term result bridge
-              val _ = carry_binder_closure g scope node result
               val _ = memo := Redblackmap.insert (!memo,node_id node,source)
             in source end
     in visit original end
 
-  (* A nested abstraction lies inside one whose size was bounded, so it is
-     not walked again: its raw size is its built node's. *)
-  fun admit_binder_within (g : graph) scope maximum nested original =
+  (* Check the full raw size once. Nested abstractions are inside the
+     bounded body and still undergo the capture checks in abstraction. *)
+  fun admit_binder_within (g : graph) scope maximum original =
     let
-      val _ = if Term.is_abs original then () else
-        raise ERR "admit_binder" "not an abstraction"
-      val walked = if nested then NONE else
-        case SmtReplayImport.bounded_raw_size maximum original of
-          SOME count => SOME (IntInf.fromInt count)
-        | NONE => raise ERR "admit_binder" "bounded binder budget exhausted"
-      val epoch = Type.type_epoch () val symbols = Term.term_epoch ()
       val table = Option.getOpt
         (Redblackmap.peek (!(#binders g),scope_id scope),
          Redblackmap.mkDict Term.compare)
     in case Redblackmap.peek (table,original) of
-        SOME (admission : admitted_binder_origin) =>
-          let val node = #node admission
-          in (source_for g original node
-            (Thm.ALPHA original (representative g node)),admission) end
+        SOME node => source_for g original node
+          (Thm.ALPHA original (representative g node))
       | NONE =>
         let
           val (binder_term,body_term) = Term.dest_abs original
@@ -952,7 +786,7 @@ struct
           and compute term =
             let val source =
               if Term.is_abs term then
-                #1 (admit_binder_within g body_frame maximum true term)
+                admit_binder_within g body_frame maximum term
               else if Term.is_comb term then
               let
                 val (left,right) = Term.dest_comb term
@@ -962,11 +796,10 @@ struct
                 (align_application term (#bridge l) (#bridge r)
                   (representative g node)) end
               else import g body_frame maximum term
-              val _ = memo_save g body_frame source (ref UnknownRaw)
+              val _ = memo_save g body_frame source
             in source end
           val body = bounded body_term
-          val node = recorded_abstraction g scope maximum
-            {binder = binder,body = #node body,body_frame = body_frame}
+          val node = abstraction g scope maximum (binder, #node body)
           val theorem = Thm.TRANS
             (Thm.ALPHA original
               (Term.mk_abs (binder_term,#original body)))
@@ -975,44 +808,20 @@ struct
                 (Term.mk_abs (binder_term,representative g (#node body)))
                 (representative g node)))
           val source = source_for g original node theorem
-          val raw = case walked of
-              SOME raw => raw
-            | NONE => (case #raw (entry g node) of
-                SOME count => IntInf.fromInt count
-              | NONE => raise ERR "admit_binder" "unknown nested binder size")
-          (* All these are the actual held values used above. Publish only
-             AFTER the whole source bridge passes its endpoint checks. *)
-          val admission : admitted_binder_origin =
-            {scope = scope,
-             binder_term = binder_term,binder = binder,frame = frame,
-             body_frame = body_frame,body = body,node = node,
-             raw = raw,epoch = epoch,symbols = symbols}
-          (* Stage the immutable dictionary before publishing the reference.
-             Missing/partial metadata always fails closed in new getters. *)
-          val next_binders = Redblackmap.insert (!(#binders g),scope_id scope,
-            Redblackmap.insert (table,original,admission))
-          val _ = validation_change g
-          val _ = #binders g := next_binders
-          val _ = validation_change g
-        in (source,admission) end
+          val table = Redblackmap.insert (table,original,node)
+          val _ = #binders g := Redblackmap.insert
+            (!(#binders g),scope_id scope,table)
+        in source end
     end
 
-  (* Existing public proof/admission behavior is retained. *)
-  fun admit_binder_record g scope maximum original =
-    admit_binder_within g scope maximum false original
-
   fun admit_binder g scope maximum original =
-    #1 (admit_binder_record g scope maximum original)
+    if not (Term.is_abs original) then
+      raise ERR "admit_binder" "not an abstraction"
+    else case SmtReplayImport.bounded_raw_size maximum original of
+        NONE => raise ERR "admit_binder" "bounded binder budget exhausted"
+      | SOME _ => admit_binder_within g scope maximum original
 
-  fun exact_raw_sum (SOME (left:IntInf.int)) (SOME right) =
-        SOME (1+left+right)
-    | exact_raw_sum _ _ = NONE
-
-  (* The private table records the actual construction, not a caller's
-     assertion that a closed semantic equality is an alpha syntax view.
-     Each application retains the two ORIGINAL child IDs. Binder discovery
-     uses the old bounded admit_binder callback envelope, separately from
-     the later normalization planner's cached-metric admission. *)
+  (* Cache the checked bridge from the original node to its opened view. *)
   fun record_opened_view (g : graph) scope maximum original =
     let
       val _ = if maximum > 0 then () else
@@ -1021,57 +830,31 @@ struct
       fun key node = (scope_id scope,node_id node)
       fun visit node =
         (case Redblackmap.peek (!(#opened_views g),key node) of
-           SOME record => record
+           SOME source => source
          | NONE =>
            let
              val _ = if !remaining > 0 then remaining := !remaining-1
                else raise ERR "record_opened_view"
                  "opened recipe discovery budget exhausted"
-             (* Capture the OLD node's cell at the existing representative
-                read. Do not look up the newly opened representative. *)
-             val fields = entry g node
-             val term = #term fields
-             val (source,recipe,raw) = case view g node of
-                 OpaqueRetained =>
-                   let val (source,admission) =
-                     admit_binder_record g scope maximum term
-                   in (source,OpenedBinder admission,
-                       SOME (#raw admission)) end
+             val term = representative g node
+             val source = case view g node of
+                 OpaqueRetained => admit_binder g scope maximum term
                | Application (operator,operand) =>
-                   let val left = visit operator val right = visit operand
-                       val l = #source left val r = #source right
+                   let val l = visit operator
+                       val r = visit operand
                        val rich = application g scope (#node l,#node r)
                        val bridge = align_application term (#bridge l)
                          (#bridge r) (representative g rich)
-                       val raw = exact_raw_sum (#raw left) (#raw right)
-                   in (source_for g term rich bridge,
-                       OpenedApplication (operator,operand),raw) end
-               | Variable _ =>
-                   (source_for g term node (Thm.REFL term),OpenedAtom,SOME 1)
-               | Constant _ =>
-                   (source_for g term node (Thm.REFL term),OpenedAtom,SOME 1)
-               | _ => (source_for g term node (Thm.REFL term),OpenedAtom,
-                       known_raw (#exact_raw fields))
-             (* Do not erase an App's child links when an older opened
-                recipe is incomplete; its raw option remains unchanged. *)
-             val raw = case raw of NONE => known_raw (#exact_raw fields)
-               | _ => raw
-             val record = {source = source,recipe = recipe,raw = raw}
-             val _ = validation_change g
+                   in source_for g term rich bridge end
+               | _ => source_for g term node (Thm.REFL term)
              val _ = #opened_views g := Redblackmap.insert
-               (!(#opened_views g),key node,record)
-             val _ = case raw of SOME count =>
-                 #exact_raw fields := KnownRaw count | NONE => ()
-           in record end)
-    in #source (visit original) end
+               (!(#opened_views g),key node,source)
+           in source end)
+    in visit original end
 
-  (* Recover only the actual private import and opened-view records.
-     This getter creates no view and never changes the first source anchor. *)
-  (* Old discovery table only: identity/partial rows cannot acquire this
-     receipt by matching a semantic node or presenting another theorem. *)
   fun cached_opened_view (g : graph) scope original =
     case Redblackmap.peek (!(#opened_views g),
-        (scope_id scope,node_id original)) of SOME record => #source record
+        (scope_id scope,node_id original)) of SOME source => source
       | NONE => raise ERR "cached_opened_view" "missing discovered record"
 
   fun equality (g : graph) (left,right) =
@@ -1108,105 +891,5 @@ struct
             (!(#equalities g),key,theorem)
         in theorem end
     end
-  (* Additive import policy. Old int APIs above remain literal.
-     Representable finite requests use the original exact import programs.
-     Uncapped and large finite requests retain exact IntInf miss counts. *)
-  datatype policy_import_plan =
-      FinitePolicyImportPlan of import_plan
-    | ExactPolicyImportPlan of
-        {graph : graph,scope : scope,
-         maximum : SmtReplayResourcePolicy.limit,original : Term.term,
-         types : Type.hol_type list}
-  val policy_import_int_limit = SmtReplayResourcePolicy.to_int_limit
-  fun plan_exact_policy_imports_root skip_root g scope maximum originals =
-    let
-      val _ = if SmtReplayResourcePolicy.positive maximum then () else
-        raise ERR "import" "nonpositive application import budget"
-      val mark_seen = new_import_seen ()
-      val observations = ref (0 : IntInf.int)
-      val types = ref ([] : Type.hol_type list)
-      fun visit term =
-        let val bucket = physical_hint term in
-          case memo_row_peek g scope term bucket of
-            SOME _ => ()
-          | NONE => missing term bucket
-        end
-      and missing term bucket =
-        if not (mark_seen term bucket) then ()
-        else
-          let
-            val _ = observations := !observations+1
-            val _ = if SmtReplayResourcePolicy.allows maximum
-                (!observations) then () else
-              raise ERR "import"
-                "application import DAG budget exhausted"
-            val _ = types := Term.type_of term :: !types
-          in if Term.is_comb term then
-               let val (f,x) = Term.dest_comb term in visit f;visit x end
-             else if Term.is_var term orelse Term.is_const term orelse
-                 Term.is_abs term then () else
-               raise ERR "import" "unexpected public term constructor"
-          end
-      fun plan original =
-        let val _ = observations := 0
-            val _ = types := []
-            val _ = if skip_root then
-              missing original (physical_hint original) else visit original
-        in ExactPolicyImportPlan {graph = g,scope = scope,maximum = maximum,
-          original = original,types = List.rev (!types)} end
-    in List.map plan originals end
-  fun plan_exact_policy_imports g scope maximum originals =
-    plan_exact_policy_imports_root false g scope maximum originals
-  fun plan_imports_with_policy g scope maximum originals =
-    case policy_import_int_limit maximum of
-        SOME finite => List.map FinitePolicyImportPlan
-          (plan_imports g scope finite originals)
-      | NONE => plan_exact_policy_imports g scope maximum originals
-  fun plan_import_with_policy g scope maximum original =
-    List.hd (plan_imports_with_policy g scope maximum [original])
-  fun execute_import_with_policy (FinitePolicyImportPlan plan) =
-        execute_import plan
-    | execute_import_with_policy
-        (ExactPolicyImportPlan {graph = g,scope,maximum,original,...}) =
-    let
-      val _ = if SmtReplayResourcePolicy.positive maximum then () else
-        raise ERR "import" "nonpositive application import budget"
-      val observations = ref (0 : IntInf.int)
-      fun visit term = case memo_peek g scope term of
-          SOME source => source
-        | NONE =>
-          let
-            val _ = observations := !observations + 1
-            val _ = if SmtReplayResourcePolicy.allows maximum
-                (!observations) then () else
-              raise ERR "import" "application import DAG budget exhausted"
-            val (node,theorem) =
-              if Term.is_comb term then
-                let
-                  val (left,right) = Term.dest_comb term
-                  val l = visit left and r = visit right
-                  val node = application g scope (#node l,#node r)
-                in (node,align_application term (#bridge l) (#bridge r)
-                      (representative g node)) end
-              else if Term.is_var term orelse Term.is_const term then
-                import_atom g scope term
-              else if Term.is_abs term then
-                let
-                  val ty = Term.type_of term
-                  val node = fresh g
-                    {scope = scope, ty = ty, type_id = intern_type g ty,
-                     term = term, view = OpaqueRetained,
-                     raw = NONE, inclusive = NONE, source = ref NONE,
-                     exact_raw=ref UnknownRaw}
-                in (node,Thm.REFL term) end
-              else raise ERR "import" "unexpected public term constructor"
-            val (source,raw) = source_for_raw g term node theorem
-            val _ = memo_save g scope source raw
-          in source end
-    in visit original end
-
-  fun import_with_policy g scope maximum original =
-    execute_import_with_policy
-      (plan_import_with_policy g scope maximum original)
 
 end

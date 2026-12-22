@@ -15347,11 +15347,11 @@ local
                   val maximum = SmtResource.max_skeleton_replay_dag_nodes
                   val _ = SmtResource.check_nodes "trust"
                     SmtResource.dag_nodes_up_to maximum term
-                in #1 (SmtWordGraph.graph_normalize_using_with_metrics
+                in SmtWordGraph.graph_normalize_using
                   {word_conversion=WordCancelLiteral.WORD_SIMP_CONV,
                    bit_conversion=blastLib.BIT_BLAST_CONV,
                    node_conversion=xor_conversion}
-                  graph scope (syntax term)) end
+                  graph scope (syntax term) end
               else if Term.is_comb term andalso
                   (boolean term orelse needed false term) then
                 let
@@ -15360,7 +15360,7 @@ local
                   val source = G.application graph scope
                     (C.graph_source left,C.graph_source right)
                   val rebuilt = C.graph_application graph scope
-                    {source=source,left=left,right=right,observe=fn () => ()}
+                    {source=source,left=left,right=right}
                 in if not (xor term) then rebuilt else
                   let
                     val (head,args) = boolSyntax.strip_comb term
@@ -15374,13 +15374,11 @@ local
                     val schema = C.checked_graph_schema graph scope
                       {theorem=theorem,holes=holes,
                        operands=arguments result [],template_limit=64}
-                    val step = C.graph_schema_leaf graph scope
-                      {schema=schema,observe=fn () => ()}
+                    val step = C.graph_schema_leaf graph scope schema
                   in C.graph_sequence graph scope
-                    {first=rebuilt,second=step,observe=fn () => ()} end
+                    {first=rebuilt,second=step} end
                 end
-              else C.graph_identity graph scope
-                {observe=fn () => ()} (syntax term)
+              else C.graph_identity graph scope (syntax term)
             val _ = save plan_cache term plan
           in plan end
       fun prove goal = SmtSkeletonProve.exact_conclusion goal
@@ -15867,7 +15865,6 @@ local
               not (structural_literal_equal first_pivot literal))
             (first_lits @ second_lits)
           val _ = recent_semantic_aliases := semantic_aliases
-          val _ = ()
           fun prove_member literal target =
             if equal literal target then
               convert_literal (Thm.ASSUME literal) target
@@ -19541,23 +19538,13 @@ local
         profile "CPC(rung:string/unsupported)" fail ()
     end
 
-  fun apply_native_const const args =
-    let
-      fun apply_one (arg, rator) =
-        let
-          val (domain, _) = Type.dom_rng (Term.type_of rator)
-        in
-          Term.mk_comb (Term.inst
-            (Type.match_type domain (Term.type_of arg)) rator, arg)
-        end
-    in
-      List.foldl apply_one const args
-    end
+  fun rare_string_app thy constant arguments =
+    SmtLib_Theories.apply_native_const
+      (Term.prim_mk_const {Thy = thy, Name = constant}) arguments
 
   fun rare_string_expected_target name args =
     let
-      fun app thy constant arguments = apply_native_const
-        (Term.prim_mk_const {Thy = thy, Name = constant}) arguments
+      val app = rare_string_app
       fun is_empty_string tm =
         case boolSyntax.strip_comb tm of
           (head, [chars]) =>
@@ -19744,8 +19731,7 @@ local
 
   fun rare_string_expected_premises name args =
     let
-      fun app thy constant arguments = apply_native_const
-        (Term.prim_mk_const {Thy = thy, Name = constant}) arguments
+      val app = rare_string_app
       fun is_string tm = is_smtstr_type (Term.type_of tm)
       fun length sequence =
         if is_string sequence then app "smtstring" "smtstr_len" [sequence]
@@ -20748,506 +20734,306 @@ local
         else missing_recipe ()
       fun seq_family_prove () =
         let
+          open HolSmtTheory
           (* Recipes state Seq semantics independently of the parser's
              choice of named operators or their defining HOL expressions.
              Normalize that representation with checked definitions before
              running the fixed family proof. *)
-          val prove_source_implication = prove_implication
-          fun prove_implication tactic =
-            prove_source_implication (Tactical.THEN
+          val prove_implication = fn tactic =>
+            prove_implication (Tactical.THEN
               (Rewrite.PURE_REWRITE_TAC
-                 [HolSmtTheory.smt_seq_extract_def,
-                  HolSmtTheory.smt_seq_at_def], tactic))
+                 [smt_seq_extract_def, smt_seq_at_def], tactic))
+          fun simplify laws =
+            prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss ()) laws)
+          fun simplify_eq laws = simplify (boolTheory.EQ_CLAUSES :: laws)
+          fun metis laws = prove_implication (metisLib.METIS_TAC laws)
+          fun full_false () =
+            metis [rare_seq_contains_refl]
+          fun extract_assumptions () =
+            Tactic.RULE_ASSUM_TAC
+              (Rewrite.REWRITE_RULE [Conv.GSYM smt_seq_extract_def])
+          fun apply_extract_with extra law =
+            prove_implication (Tactical.EVERY
+              (Tactical.REPEAT Tactic.STRIP_TAC :: extra @
+               [Rewrite.PURE_REWRITE_TAC [Conv.GSYM smt_seq_extract_def],
+                Tactic.MATCH_MP_TAC law,
+                bossLib.FULL_SIMP_TAC (bossLib.srw_ss ())
+                  [integerTheory.int_ge]]))
+          val apply_extract = apply_extract_with []
+          fun replace_find finish =
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               extract_assumptions (),
+               Q.PAT_X_ASSUM
+                 `rare_tpre = smt_seq_extract rare_t 0
+                    (smt_seq_indexof rare_t rare_s 0)`
+                 Tactic.SUBST_ALL_TAC,
+               Q.PAT_X_ASSUM
+                 `rare_tpost = smt_seq_extract rare_t
+                    (smt_seq_indexof rare_t rare_s 0 + &(LENGTH rare_s))
+                    (&(LENGTH rare_t))`
+                 Tactic.SUBST_ALL_TAC,
+               finish])
+          fun empty_start () =
+            simplify
+              [integerTheory.int_ge, smt_seq_extract_body_empty_start,
+               smt_seq_extract_body_empty_start_neg]
+          fun unify_base () =
+            simplify [listTheory.APPEND_ASSOC, listTheory.APPEND_EQ_SELF]
         in
-        if name = "str-eq-ctn-false" then
-          prove_implication (metisLib.METIS_TAC
-            [boolTheory.EQ_CLAUSES, listTheory.APPEND_ASSOC,
-             rich_listTheory.IS_SUBLIST_APPEND])
-        else if name = "str-eq-ctn-full-false1" orelse
-           name = "str-eq-ctn-full-false2" then
-          prove_implication (metisLib.METIS_TAC
-            [rare_seq_contains_refl])
-        else if name = "seq-rev-rev" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [listTheory.REVERSE_REVERSE])
-        else if name = "str-substr-concat1" then
-          prove_implication (metisLib.METIS_TAC
-            [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-             HolSmtTheory.smt_seq_extract_body_concat_left_bound2])
-        else if name = "str-substr-empty-range" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-             HolSmtTheory.smt_seq_extract_def])
-        else if name = "str-substr-empty-str" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [listTheory.LENGTH_EQ_0, HolSmtTheory.smt_seq_extract_def])
-        else if name = "str-substr-eq-empty" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                  [boolTheory.EQ_CLAUSES, integerTheory.int_gt,
-                   Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC
-                     HolSmtTheory.smt_seq_extract_zero_empty_iff,
-                   Tactical.THEN
-                     (bossLib.ASM_SIMP_TAC (bossLib.srw_ss())
-                        [integerTheory.INT_NOT_LE],
-                      intLib.ARITH_TAC)))))
-        else if name = "str-substr-full-eq" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_extract_body_full_eq])
-        else if name = "str-at-elim" then
-          let
-            val generic = HolSmtTheory.smt_seq_at_extract
-          in
-            (Drule.INST_TY_TERM
-               (Term.match_term (Thm.concl generic) expected) generic
-             handle Feedback.HOL_ERR _ =>
-               let val symmetric = Thm.SYM generic in
-                 Drule.INST_TY_TERM
-                   (Term.match_term (Thm.concl symmetric) expected)
-                   symmetric
-               end)
-          end
-        else if name = "str-substr-empty-start" orelse
-                name = "str-substr-empty-start-neg" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [integerTheory.int_ge,
-             HolSmtTheory.smt_seq_extract_body_empty_start,
-             HolSmtTheory.smt_seq_extract_body_empty_start_neg])
-        else if name = "str-substr-substr-start-geq-len" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [integerTheory.int_ge,
-             HolSmtTheory.smt_seq_extract_body_nested_empty_start])
-        else if name = "str-substr-z-eq-empty-leq" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [integerTheory.int_le,
-             HolSmtTheory.smt_seq_extract_body_zero_eq_empty])
-        else if name = "str-substr-eq-empty-leq-len" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [integerTheory.int_ge, integerTheory.int_gt,
-             integerTheory.int_le,
-             HolSmtTheory.smt_seq_extract_body_eq_empty_length])
-        else if name = "str-update-in-first-concat" then
-          prove_implication (metisLib.METIS_TAC
-            [integerTheory.int_ge, integerTheory.int_lt,
-             listTheory.APPEND_ASSOC,
-             HolSmtTheory.smt_seq_extract_def,
-             HolSmtTheory.smt_seq_update_concat_first])
-        else if name = "str-concat-clash-rev" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES, integerTheory.INT_INJ,
-             Thm.CONJUNCT2 listTheory.APPEND_11_LENGTH])
-        else if name = "str-concat-unify-rev" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [listTheory.APPEND_ASSOC])
-        else if name = "str-concat-clash" then
-          prove_implication (metisLib.METIS_TAC
-            [boolTheory.EQ_CLAUSES, integerTheory.INT_INJ,
-             listTheory.APPEND_ASSOC,
-             HolSmtTheory.list_append_neq_same_length])
-        else if name = "str-concat-clash2" then
-          prove_implication (Tactic.MATCH_ACCEPT_TAC
-            HolSmtTheory.list_neq_append2_same_int_length)
-        else if name = "str-concat-clash2-rev" then
-          prove_implication (Tactic.MATCH_ACCEPT_TAC
-            HolSmtTheory.list_neq_prepend2_same_int_length)
-        else if name = "str-concat-unify" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [listTheory.APPEND_ASSOC])
-        else if name = "str-concat-unify-base" orelse
-                name = "str-concat-unify-base-rev" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [listTheory.APPEND_ASSOC, listTheory.APPEND_EQ_SELF])
-        else if name = "str-suffixof-elim" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [integerTheory.INT_SUB,
-             HolSmtTheory.smt_seq_extract_def,
-             HolSmtTheory.smt_seq_suffix_extract])
-        else if name = "str-suffixof-eq" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [integerTheory.int_ge,
-             HolSmtTheory.list_suffix_equal_length])
-        else if name = "str-suffixof-one" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.list_suffix_length_one])
-        else if name = "str-substr-combine1" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Rewrite.PURE_REWRITE_TAC
-                  [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC
-                     HolSmtTheory.smt_seq_extract_combine_right,
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [integerTheory.int_ge]))))
-        else if name = "str-substr-combine2" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Rewrite.PURE_REWRITE_TAC
-                  [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC
-                     HolSmtTheory.smt_seq_extract_combine_left,
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [integerTheory.int_ge]))))
-        else if name = "str-substr-combine3" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Tactic.RULE_ASSUM_TAC
-                  (Rewrite.REWRITE_RULE
-                    [Conv.GSYM HolSmtTheory.smt_seq_extract_def]),
-                Tactical.THEN
-                  (Tactical.THEN
-                     (Rewrite.PURE_REWRITE_TAC
-                        [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                      Tactic.MATCH_MP_TAC
-                        HolSmtTheory.smt_seq_extract_combine_inner_bound),
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [integerTheory.int_ge]))))
-        else if name = "str-substr-combine4" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Tactic.RULE_ASSUM_TAC
-                  (Rewrite.REWRITE_RULE
-                    [Conv.GSYM HolSmtTheory.smt_seq_extract_def]),
-                Tactical.THEN
-                  (Tactical.THEN
-                     (Rewrite.PURE_REWRITE_TAC
-                        [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                      Tactic.MATCH_MP_TAC
-                        HolSmtTheory.smt_seq_extract_combine_actual_bound),
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [integerTheory.int_ge]))))
-        else if name = "str-substr-concat2" then
-          prove_implication (metisLib.METIS_TAC
-            [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-             listTheory.APPEND_ASSOC,
-             HolSmtTheory.smt_seq_extract_def,
-             HolSmtTheory.smt_seq_extract_drop_prefix])
-        else if name = "str-substr-replace" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Rewrite.PURE_REWRITE_TAC
-                  [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC
-                     HolSmtTheory.smt_seq_extract_replace_len_one,
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss()) []))))
-        else if name = "str-substr-full" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Rewrite.PURE_REWRITE_TAC
-                  [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC HolSmtTheory.smt_seq_extract_full,
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [integerTheory.int_ge]))))
-        else if name = "str-substr-ctn-contra" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Rewrite.PURE_REWRITE_TAC
-                  [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                  [boolTheory.EQ_CLAUSES,
-                   HolSmtTheory.smt_seq_extract_contains_contra])))
-        else if name = "str-substr-ctn" then
-          prove_implication (Tactical.THEN
-            (Rewrite.PURE_REWRITE_TAC
-               [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-             bossLib.SIMP_TAC (bossLib.srw_ss())
-               [HolSmtTheory.smt_seq_extract_sublist]))
-        else if name = "str-substr-char-start-eq-len" then
-          prove_implication (Tactical.THEN
-            (Rewrite.PURE_REWRITE_TAC
-               [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-             bossLib.SIMP_TAC (bossLib.srw_ss())
-               [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                HolSmtTheory.smt_seq_extract_short_self_count]))
-        else if name = "str-substr-len-include" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Rewrite.PURE_REWRITE_TAC
-                  [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC
-                     HolSmtTheory.smt_seq_extract_concat_left_bound2,
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [integerTheory.int_ge]))))
-        else if name = "str-substr-len-include-pre" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Rewrite.PURE_REWRITE_TAC
-                  [Conv.GSYM listTheory.APPEND_ASSOC,
-                   Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC
-                     HolSmtTheory.smt_seq_extract_concat_prefix_bound,
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [integerTheory.int_ge]))))
-        else if name = "str-substr-len-norm" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Rewrite.PURE_REWRITE_TAC
-                  [Conv.GSYM HolSmtTheory.smt_seq_extract_def],
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC
-                     HolSmtTheory.smt_seq_extract_count_normalize,
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [integerTheory.int_ge]))))
-        else if name = "str-replace-dual-ctn" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_preserves_contains])
-        else if name = "str-replace-dual-ctn-false" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_avoids_outer])
-        else if name = "str-replace-self-ctn-simp" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_pattern_self_contains])
-        else if name = "str-replace-emp-ctn-src" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_empty_source_contains])
-        else if name = "str-contains-repl-char" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_contains_len_one])
-        else if name = "str-contains-repl-self-tgt-char" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_self_contains_len_one])
-        else if name = "str-contains-repl-self" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_self_contains])
-        else if name = "str-contains-repl-tgt" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_contains_replacement])
-        else if name = "str-repl-repl-len-id" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-             HolSmtTheory.smt_seq_replace_self_target])
-        else if name = "str-repl-repl-src-tgt-no-ctn" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_nested_source_target_absent])
-        else if name = "str-repl-repl-tgt-self" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_nested_target_self])
-        else if name = "str-repl-repl-tgt-no-ctn" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_nested_target_absent])
-        else if name = "str-repl-repl-src-self" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_nested_source_self])
-        else if name = "str-repl-repl-src-inv-no-ctn1" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_nested_source_inverse_absent1])
-        else if name = "str-repl-repl-src-inv-no-ctn2" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_nested_source_inverse_absent2])
-        else if name = "str-repl-repl-src-inv-no-ctn3" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_nested_source_inverse_absent3])
-        else if name = "str-repl-repl-dual-self" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_nested_dual_self])
-        else if name = "str-repl-repl-dual-ite1" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_nested_dual_ite1])
-        else if name = "str-repl-repl-dual-ite2" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_nested_dual_ite2])
-        else if name = "str-repl-repl-lookahead-id-simp" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Tactic.MATCH_MP_TAC
-                  HolSmtTheory.smt_seq_replace_nested_lookahead_id_simp,
-                bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                  [boolTheory.EQ_CLAUSES, integerTheory.int_ge])))
-        else if name = "str-replace-self" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_self])
-        else if name = "str-replace-id" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_id])
-        else if name = "str-replace-prefix" then
-          prove_implication (metisLib.METIS_TAC
-            [HolSmtTheory.smt_seq_replace_prefix,
-             listTheory.APPEND_ASSOC])
-        else if name = "str-replace-no-contains" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_absent])
-        else if name = "str-replace-find-base" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Tactic.RULE_ASSUM_TAC
-                  (Rewrite.REWRITE_RULE
-                    [Conv.GSYM HolSmtTheory.smt_seq_extract_def]),
-                Tactical.THEN
-                  (Q.PAT_X_ASSUM
-                     `rare_tpre = smt_seq_extract rare_t 0
-                        (smt_seq_indexof rare_t rare_s 0)`
-                     Tactic.SUBST_ALL_TAC,
-                   Tactical.THEN
-                     (Q.PAT_X_ASSUM
-                        `rare_tpost = smt_seq_extract rare_t
-                           (smt_seq_indexof rare_t rare_s 0 +
-                            &(LENGTH rare_s)) (&(LENGTH rare_t))`
-                        Tactic.SUBST_ALL_TAC,
-                      Tactical.THEN
-                        (Tactic.MATCH_MP_TAC
-                           HolSmtTheory.smt_seq_replace_find,
-                         bossLib.FULL_SIMP_TAC boolSimps.bool_ss
-                           [boolTheory.EQ_CLAUSES,
-                            integerTheory.int_ge]))))))
-        else if name = "str-replace-find-first-concat" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Tactic.RULE_ASSUM_TAC
-                  (Rewrite.REWRITE_RULE
-                    [Conv.GSYM HolSmtTheory.smt_seq_extract_def]),
-                Tactical.THEN
-                  (Q.PAT_X_ASSUM
-                     `rare_tpre = smt_seq_extract rare_t 0
-                        (smt_seq_indexof rare_t rare_s 0)`
-                     Tactic.SUBST_ALL_TAC,
-                   Tactical.THEN
-                     (Q.PAT_X_ASSUM
-                        `rare_tpost = smt_seq_extract rare_t
-                           (smt_seq_indexof rare_t rare_s 0 +
-                            &(LENGTH rare_s)) (&(LENGTH rare_t))`
-                        Tactic.SUBST_ALL_TAC,
-                      metisLib.METIS_TAC
-                        [boolTheory.EQ_CLAUSES,
-                         integerTheory.int_ge,
-                         HolSmtTheory.smt_seq_replace_find_append,
-                         listTheory.APPEND_ASSOC])))))
-        else if name = "str-replace-empty" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_empty])
-        else if name = "str-replace-one-pre" then
-          prove_implication (metisLib.METIS_TAC
-            [integerTheory.INT_INJ,
-             HolSmtTheory.smt_seq_replace_repeated_segment_suffix,
-             listTheory.APPEND_ASSOC])
-        else if name = "str-replace-find-pre" then
-          prove_implication (metisLib.METIS_TAC
-            [HolSmtTheory.smt_seq_replace_known_match_suffix,
-             listTheory.APPEND_ASSOC])
-        else if name = "str-replace-all-no-contains" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_all_absent])
-        else if name = "str-replace-all-empty" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_all_empty])
-        else if name = "str-replace-all-id" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_all_id])
-        else if name = "str-replace-all-self" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_all_self])
-        else if name = "str-eq-repl-self-emp" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_self_empty_eq])
-        else if name = "str-eq-repl-self-src" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_self_source_eq])
-        else if name = "str-eq-repl-no-change" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_no_change_eq])
-        else if name = "str-eq-repl-tgt-eq-len" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_target_equal_length_eq])
-        else if name = "str-eq-repl-len-one-emp-prefix" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_replace_empty_result_len_one])
-        else if name = "str-eq-repl-emp-tgt-nemp" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_empty_result_nonempty])
-        else if name = "str-eq-repl-nemp-src-emp" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES,
-             HolSmtTheory.smt_seq_replace_empty_source_nonempty])
-        else if name = "str-indexof-self" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [HolSmtTheory.smt_seq_indexof_self])
-        else if name = "str-indexof-no-contains" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Tactic.RULE_ASSUM_TAC
-                  (Rewrite.REWRITE_RULE
-                    [Conv.GSYM HolSmtTheory.smt_seq_extract_def]),
-                bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                  [boolTheory.EQ_CLAUSES,
-                   HolSmtTheory.smt_seq_indexof_no_contains])))
-        else if name = "str-indexof-contains-pre" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Tactic.RULE_ASSUM_TAC
-                  (Rewrite.REWRITE_RULE
-                    [Conv.GSYM HolSmtTheory.smt_seq_extract_def]),
-                Tactical.THEN
-                  (Tactic.MATCH_MP_TAC
-                     HolSmtTheory.smt_seq_indexof_concat_contains2,
-                   bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                     [boolTheory.EQ_CLAUSES,
-                      integerTheory.int_gt]))))
-        else if name = "str-indexof-contains-concat-pre" then
-          prove_implication (metisLib.METIS_TAC
-            [HolSmtTheory.smt_seq_indexof_known_occurrence_suffix,
-             listTheory.APPEND_ASSOC])
-        else if name = "str-indexof-find-emp" then
-          prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-            [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-             HolSmtTheory.smt_seq_indexof_empty])
-        else if name = "str-indexof-eq-irr" then
-          prove_implication (Tactical.THEN
-            (Tactical.REPEAT Tactic.STRIP_TAC,
-             Tactical.THEN
-               (Tactic.RULE_ASSUM_TAC
-                  (Rewrite.REWRITE_RULE
-                    [Conv.GSYM HolSmtTheory.smt_seq_extract_def]),
-                bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                  [boolTheory.EQ_CLAUSES, integerTheory.int_le,
-                   HolSmtTheory.smt_seq_indexof_suffix_equal])))
-        else if name = "str-indexof-oob" orelse
-                name = "str-indexof-oob2" then
-          owning_procedure ()
-        else if name = "seq-len-rev" orelse
-                name = "seq-rev-concat" orelse
-                name = "seq-len-unit" orelse
-                name = "seq-nth-unit" orelse
-                name = "seq-rev-unit" then
-          owning_procedure ()
-        else missing_recipe ()
+          case name of
+            "str-eq-ctn-false" =>
+            metis
+              [boolTheory.EQ_CLAUSES, listTheory.APPEND_ASSOC,
+               rich_listTheory.IS_SUBLIST_APPEND]
+          | "str-eq-ctn-full-false1" => full_false ()
+          | "str-eq-ctn-full-false2" => full_false ()
+          | "seq-rev-rev" => simplify [listTheory.REVERSE_REVERSE]
+          | "str-substr-concat1" =>
+            metis
+              [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
+               smt_seq_extract_body_concat_left_bound2]
+          | "str-substr-empty-range" =>
+            simplify_eq [integerTheory.int_ge, smt_seq_extract_def]
+          | "str-substr-empty-str" =>
+            simplify [listTheory.LENGTH_EQ_0, smt_seq_extract_def]
+          | "str-substr-eq-empty" =>
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                 [boolTheory.EQ_CLAUSES, integerTheory.int_gt,
+                  Conv.GSYM smt_seq_extract_def],
+               Tactic.MATCH_MP_TAC smt_seq_extract_zero_empty_iff,
+               bossLib.ASM_SIMP_TAC (bossLib.srw_ss())
+                 [integerTheory.INT_NOT_LE],
+               intLib.ARITH_TAC])
+          | "str-substr-full-eq" => simplify [smt_seq_extract_body_full_eq]
+          | "str-at-elim" =>
+            let
+              val generic = smt_seq_at_extract
+            in
+              (Drule.INST_TY_TERM
+                 (Term.match_term (Thm.concl generic) expected) generic
+               handle Feedback.HOL_ERR _ =>
+                 let val symmetric = Thm.SYM generic in
+                   Drule.INST_TY_TERM
+                     (Term.match_term (Thm.concl symmetric) expected)
+                     symmetric
+                 end)
+            end
+          | "str-substr-empty-start" => empty_start ()
+          | "str-substr-empty-start-neg" => empty_start ()
+          | "str-substr-substr-start-geq-len" =>
+            simplify
+              [integerTheory.int_ge, smt_seq_extract_body_nested_empty_start]
+          | "str-substr-z-eq-empty-leq" =>
+            simplify [integerTheory.int_le, smt_seq_extract_body_zero_eq_empty]
+          | "str-substr-eq-empty-leq-len" =>
+            simplify
+              [integerTheory.int_ge, integerTheory.int_gt,
+               integerTheory.int_le, smt_seq_extract_body_eq_empty_length]
+          | "str-update-in-first-concat" =>
+            metis
+              [integerTheory.int_ge, integerTheory.int_lt,
+               listTheory.APPEND_ASSOC, smt_seq_extract_def,
+               smt_seq_update_concat_first]
+          | "str-concat-clash-rev" =>
+            simplify_eq
+              [integerTheory.INT_INJ,
+               Thm.CONJUNCT2 listTheory.APPEND_11_LENGTH]
+          | "str-concat-unify-rev" => simplify [listTheory.APPEND_ASSOC]
+          | "str-concat-clash" =>
+            metis
+              [boolTheory.EQ_CLAUSES, integerTheory.INT_INJ,
+               listTheory.APPEND_ASSOC, list_append_neq_same_length]
+          | "str-concat-clash2" =>
+            prove_implication (Tactic.MATCH_ACCEPT_TAC
+              list_neq_append2_same_int_length)
+          | "str-concat-clash2-rev" =>
+            prove_implication (Tactic.MATCH_ACCEPT_TAC
+              list_neq_prepend2_same_int_length)
+          | "str-concat-unify" => simplify [listTheory.APPEND_ASSOC]
+          | "str-concat-unify-base" => unify_base ()
+          | "str-concat-unify-base-rev" => unify_base ()
+          | "str-suffixof-elim" =>
+            simplify
+              [integerTheory.INT_SUB, smt_seq_extract_def,
+               smt_seq_suffix_extract]
+          | "str-suffixof-eq" =>
+            simplify [integerTheory.int_ge, list_suffix_equal_length]
+          | "str-suffixof-one" => simplify [list_suffix_length_one]
+          | "str-substr-combine1" =>
+            apply_extract smt_seq_extract_combine_right
+          | "str-substr-combine2" =>
+            apply_extract smt_seq_extract_combine_left
+          | "str-substr-combine3" =>
+            apply_extract_with [extract_assumptions ()]
+              smt_seq_extract_combine_inner_bound
+          | "str-substr-combine4" =>
+            apply_extract_with [extract_assumptions ()]
+              smt_seq_extract_combine_actual_bound
+          | "str-substr-concat2" =>
+            metis
+              [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
+               listTheory.APPEND_ASSOC, smt_seq_extract_def,
+               smt_seq_extract_drop_prefix]
+          | "str-substr-replace" =>
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               Rewrite.PURE_REWRITE_TAC [Conv.GSYM smt_seq_extract_def],
+               Tactic.MATCH_MP_TAC smt_seq_extract_replace_len_one,
+               bossLib.FULL_SIMP_TAC (bossLib.srw_ss()) []])
+          | "str-substr-full" =>
+            apply_extract smt_seq_extract_full
+          | "str-substr-ctn-contra" =>
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               Rewrite.PURE_REWRITE_TAC [Conv.GSYM smt_seq_extract_def],
+               bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                 [boolTheory.EQ_CLAUSES, smt_seq_extract_contains_contra]])
+          | "str-substr-ctn" =>
+            prove_implication (Tactical.THEN
+              (Rewrite.PURE_REWRITE_TAC
+                 [Conv.GSYM smt_seq_extract_def],
+               bossLib.SIMP_TAC (bossLib.srw_ss())
+                 [smt_seq_extract_sublist]))
+          | "str-substr-char-start-eq-len" =>
+            prove_implication (Tactical.THEN
+              (Rewrite.PURE_REWRITE_TAC
+                 [Conv.GSYM smt_seq_extract_def],
+               bossLib.SIMP_TAC (bossLib.srw_ss())
+                 [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
+                  smt_seq_extract_short_self_count]))
+          | "str-substr-len-include" =>
+            apply_extract smt_seq_extract_concat_left_bound2
+          | "str-substr-len-include-pre" =>
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               Rewrite.PURE_REWRITE_TAC
+                 [Conv.GSYM listTheory.APPEND_ASSOC,
+                  Conv.GSYM smt_seq_extract_def],
+               Tactic.MATCH_MP_TAC smt_seq_extract_concat_prefix_bound,
+               bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                 [integerTheory.int_ge]])
+          | "str-substr-len-norm" =>
+            apply_extract smt_seq_extract_count_normalize
+          | "str-replace-dual-ctn" =>
+            simplify_eq [smt_seq_replace_preserves_contains]
+          | "str-replace-dual-ctn-false" =>
+            simplify_eq [smt_seq_replace_avoids_outer]
+          | "str-replace-self-ctn-simp" =>
+            simplify [smt_seq_replace_pattern_self_contains]
+          | "str-replace-emp-ctn-src" =>
+            simplify [smt_seq_replace_empty_source_contains]
+          | "str-contains-repl-char" =>
+            simplify_eq [smt_seq_replace_contains_len_one]
+          | "str-contains-repl-self-tgt-char" =>
+            simplify [smt_seq_replace_self_contains_len_one]
+          | "str-contains-repl-self" =>
+            simplify [smt_seq_replace_self_contains]
+          | "str-contains-repl-tgt" =>
+            simplify [smt_seq_replace_contains_replacement]
+          | "str-repl-repl-len-id" =>
+            simplify_eq [integerTheory.int_ge, smt_seq_replace_self_target]
+          | "str-repl-repl-src-tgt-no-ctn" =>
+            simplify_eq [smt_seq_replace_nested_source_target_absent]
+          | "str-repl-repl-tgt-self" =>
+            simplify [smt_seq_replace_nested_target_self]
+          | "str-repl-repl-tgt-no-ctn" =>
+            simplify_eq [smt_seq_replace_nested_target_absent]
+          | "str-repl-repl-src-self" =>
+            simplify [smt_seq_replace_nested_source_self]
+          | "str-repl-repl-src-inv-no-ctn1" =>
+            simplify_eq [smt_seq_replace_nested_source_inverse_absent1]
+          | "str-repl-repl-src-inv-no-ctn2" =>
+            simplify_eq [smt_seq_replace_nested_source_inverse_absent2]
+          | "str-repl-repl-src-inv-no-ctn3" =>
+            simplify_eq [smt_seq_replace_nested_source_inverse_absent3]
+          | "str-repl-repl-dual-self" =>
+            simplify [smt_seq_replace_nested_dual_self]
+          | "str-repl-repl-dual-ite1" =>
+            simplify_eq [smt_seq_replace_nested_dual_ite1]
+          | "str-repl-repl-dual-ite2" =>
+            simplify_eq [smt_seq_replace_nested_dual_ite2]
+          | "str-repl-repl-lookahead-id-simp" =>
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               Tactic.MATCH_MP_TAC smt_seq_replace_nested_lookahead_id_simp,
+               bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                 [boolTheory.EQ_CLAUSES, integerTheory.int_ge]])
+          | "str-replace-self" => simplify [smt_seq_replace_self]
+          | "str-replace-id" => simplify [smt_seq_replace_id]
+          | "str-replace-prefix" =>
+            metis [smt_seq_replace_prefix, listTheory.APPEND_ASSOC]
+          | "str-replace-no-contains" => simplify_eq [smt_seq_replace_absent]
+          | "str-replace-find-base" =>
+            replace_find (Tactical.THEN
+              (Tactic.MATCH_MP_TAC smt_seq_replace_find,
+               bossLib.FULL_SIMP_TAC boolSimps.bool_ss
+                 [boolTheory.EQ_CLAUSES, integerTheory.int_ge]))
+          | "str-replace-find-first-concat" =>
+            replace_find (metisLib.METIS_TAC
+              [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
+               smt_seq_replace_find_append, listTheory.APPEND_ASSOC])
+          | "str-replace-empty" => simplify [smt_seq_replace_empty]
+          | "str-replace-one-pre" =>
+            metis
+              [integerTheory.INT_INJ, smt_seq_replace_repeated_segment_suffix,
+               listTheory.APPEND_ASSOC]
+          | "str-replace-find-pre" =>
+            metis [smt_seq_replace_known_match_suffix, listTheory.APPEND_ASSOC]
+          | "str-replace-all-no-contains" =>
+            simplify_eq [smt_seq_replace_all_absent]
+          | "str-replace-all-empty" => simplify [smt_seq_replace_all_empty]
+          | "str-replace-all-id" => simplify [smt_seq_replace_all_id]
+          | "str-replace-all-self" => simplify_eq [smt_seq_replace_all_self]
+          | "str-eq-repl-self-emp" => simplify [smt_seq_replace_self_empty_eq]
+          | "str-eq-repl-self-src" => simplify [smt_seq_replace_self_source_eq]
+          | "str-eq-repl-no-change" =>
+            simplify_eq [smt_seq_replace_no_change_eq]
+          | "str-eq-repl-tgt-eq-len" =>
+            simplify [smt_seq_replace_target_equal_length_eq]
+          | "str-eq-repl-len-one-emp-prefix" =>
+            simplify [smt_seq_replace_empty_result_len_one]
+          | "str-eq-repl-emp-tgt-nemp" =>
+            simplify_eq [smt_seq_replace_empty_result_nonempty]
+          | "str-eq-repl-nemp-src-emp" =>
+            simplify_eq [smt_seq_replace_empty_source_nonempty]
+          | "str-indexof-self" => simplify [smt_seq_indexof_self]
+          | "str-indexof-no-contains" =>
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               extract_assumptions (),
+               bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                 [boolTheory.EQ_CLAUSES, smt_seq_indexof_no_contains]])
+          | "str-indexof-contains-pre" =>
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               extract_assumptions (),
+               Tactic.MATCH_MP_TAC smt_seq_indexof_concat_contains2,
+               bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                 [boolTheory.EQ_CLAUSES, integerTheory.int_gt]])
+          | "str-indexof-contains-concat-pre" =>
+            metis
+              [smt_seq_indexof_known_occurrence_suffix,
+               listTheory.APPEND_ASSOC]
+          | "str-indexof-find-emp" =>
+            simplify_eq [integerTheory.int_ge, smt_seq_indexof_empty]
+          | "str-indexof-eq-irr" =>
+            prove_implication (Tactical.EVERY
+              [Tactical.REPEAT Tactic.STRIP_TAC,
+               extract_assumptions (),
+               bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                 [boolTheory.EQ_CLAUSES, integerTheory.int_le,
+                  smt_seq_indexof_suffix_equal]])
+          | "str-indexof-oob" => owning_procedure ()
+          | "str-indexof-oob2" => owning_procedure ()
+          | "seq-len-rev" => owning_procedure ()
+          | "seq-rev-concat" => owning_procedure ()
+          | "seq-len-unit" => owning_procedure ()
+          | "seq-nth-unit" => owning_procedure ()
+          | "seq-rev-unit" => owning_procedure ()
+          | _ => missing_recipe ()
         end
       fun source_uses_hol_sequence () =
         List.exists
@@ -21263,533 +21049,360 @@ local
             | RareSourceIndex => false)
           (ListPair.zip (#formals recipe, args))
       fun family_prove () =
-        if source_uses_hol_sequence () then
-          seq_family_prove ()
-        else case family of
-          RareConcatEquality =>
-            if name = "str-eq-ctn-false" then
-              prove_implication (Tactical.THEN
-                (bossLib.SIMP_TAC (bossLib.srw_ss())
-                   [boolTheory.EQ_CLAUSES,
-                    smtstringTheory.smtstr_contains_refl],
-                 metisLib.METIS_TAC
-                   [smtstringTheory.smtstr_contains_decompose,
-                    smtstringTheory.smtstr_concat_assoc]))
-            else if name = "str-eq-ctn-full-false1" orelse
-                    name = "str-eq-ctn-full-false2" then
-              prove_implication (metisLib.METIS_TAC
-                [smtstringTheory.smtstr_contains_refl])
-            else if name = "str-eq-len-false" then
-              prove_implication (metisLib.METIS_TAC [])
-            else if name = "str-update-in-first-concat" then
-              prove_implication (bossLib.FULL_SIMP_TAC
-                (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 integerTheory.int_lt,
-                 smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_update_concat_first])
-            else if name = "str-concat-clash-rev" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_concat_equal_suffix_lengths])
-            else if name = "str-concat-unify-rev" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_concat_right_cancel])
-            else if name = "str-concat-clash" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_concat_equal_prefix_lengths])
-            else if name = "str-concat-clash2" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_equal_concat_same_prefix_length])
-            else if name = "str-concat-clash2-rev" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_equal_concat_same_suffix_length])
-            else if name = "str-concat-unify" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_concat_left_cancel])
-            else if name = "str-concat-unify-base" then
-              prove_implication (metisLib.METIS_TAC
-                [smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_concat_self_prefix])
-            else if name = "str-concat-unify-base-rev" then
-              prove_implication (metisLib.METIS_TAC
-                [smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_concat_self_suffix])
-            else if name = "str-leq-concat-false" orelse
-                    name = "str-leq-concat-true" then
-              prove_implication (metisLib.METIS_TAC
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_le_refl,
-                 smtstringTheory.smtstr_le_common_prefix,
-                 smtstringTheory.smtstr_le_equal_length_tail,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-leq-concat-base-1" then
-              prove_implication (metisLib.METIS_TAC
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_le_equal_length_left_tail,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-leq-concat-base-2" then
-              prove_implication (metisLib.METIS_TAC
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_le_equal_length_right_tail,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-to-int-concat-neg-one" then
-              prove_implication (metisLib.METIS_TAC
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_len_eq_zero,
-                 smtstringTheory.smtstr_to_int_concat_nondigit,
-                 smtstringTheory.smtstr_concat_assoc])
-            else missing_recipe ()
-        | RareSubstringSuffix =>
-            if name = "str-at-elim" then
-              (case args of
-                 [sequence, index] =>
-                   if is_smtstr_type (Term.type_of sequence) then
-                     owning_procedure ()
-                   else
-                     let
-                       val theorem = Drule.SPECL [sequence, index]
-                         HolSmtTheory.smt_seq_at_extract
-                     in
-                       if Term.aconv (Thm.concl theorem) expected then theorem
-                       else if Term.aconv (Thm.concl (Thm.SYM theorem))
-                           expected then Thm.SYM theorem
-                       else raise ERR name
-                         "generic Seq at/extract theorem did not match"
-                     end
-               | _ => raise ERR name
-                   "expected sequence and index source arguments")
-            else if name = "str-substr-concat1" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_substr_concat_left_bound,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-substr-empty-range" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_substr_def])
-            else if name = "str-substr-empty-str" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_len_eq_zero,
-                 smtstringTheory.smtstr_substr_def])
-            else if name = "str-substr-eq-empty" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_gt,
-                 smtstringTheory.smtstr_substr_zero_empty_iff])
-            else if name = "str-substr-full-eq" then
-              prove_implication (metisLib.METIS_TAC
-                [smtstringTheory.smtstr_substr_full])
-            else if name = "str-suffixof-elim" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_suffixof_substr])
-            else if name = "str-suffixof-eq" then
-              prove_implication (Tactical.THEN
-                (Tactical.REPEAT Tactic.STRIP_TAC,
-                 Tactical.THEN
-                   (bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
-                      [boolTheory.EQ_CLAUSES, integerTheory.int_ge],
-                    metisLib.METIS_TAC
-                      [smtstringTheory.smtstr_suffixof_length_bound])))
-            else if name = "str-suffixof-one" then
-              prove_implication (metisLib.METIS_TAC
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_suffixof_length_one])
-            else if name = "str-substr-empty-start" then
-              prove_implication (Tactical.THEN
-                (bossLib.SIMP_TAC (bossLib.srw_ss()) [boolTheory.EQ_CLAUSES],
-                 Tactical.THEN (Tactical.REPEAT Tactic.STRIP_TAC,
-                   Tactical.THEN
-                     (Tactic.MATCH_MP_TAC
-                        smtstringTheory.smtstr_substr_empty_start,
-                      intLib.ARITH_TAC))))
-            else if name = "str-substr-empty-start-neg" then
-              prove_implication (Tactical.THEN
-                (bossLib.SIMP_TAC (bossLib.srw_ss()) [boolTheory.EQ_CLAUSES],
-                 Tactical.THEN (Tactical.REPEAT Tactic.STRIP_TAC,
-                   Tactical.THEN
-                     (Tactic.MATCH_MP_TAC
-                        smtstringTheory.smtstr_substr_empty_start_neg,
-                      bossLib.ASM_SIMP_TAC (bossLib.srw_ss()) []))))
-            else if name = "str-substr-substr-start-geq-len" then
-              prove_implication (Tactical.THEN
-                (bossLib.SIMP_TAC (bossLib.srw_ss()) [boolTheory.EQ_CLAUSES],
-                 Tactical.THEN (Tactical.REPEAT Tactic.STRIP_TAC,
-                   Tactical.THEN
-                     (Tactic.MATCH_MP_TAC
-                        smtstringTheory.smtstr_substr_nested_empty,
-                      intLib.ARITH_TAC))))
-            else if name = "str-substr-z-eq-empty-leq" then
-              prove_implication (metisLib.METIS_TAC
-                [smtstringTheory.smtstr_substr_zero_eq_empty])
-            else if name = "str-substr-eq-empty-leq-len" then
-              prove_implication (Tactical.THEN
-                (Tactical.REPEAT Tactic.STRIP_TAC,
-                 Tactical.THEN
-                   (bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+        let
+          open smtstringTheory
+          fun simplify laws =
+            prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss ()) laws)
+          fun simplify_eq laws = simplify (boolTheory.EQ_CLAUSES :: laws)
+          fun metis laws = prove_implication (metisLib.METIS_TAC laws)
+          fun full_false () =
+            metis [smtstr_contains_refl]
+          fun substring_arith law =
+            prove_implication (Tactical.EVERY
+              [bossLib.SIMP_TAC (bossLib.srw_ss ()) [boolTheory.EQ_CLAUSES],
+               Tactical.REPEAT Tactic.STRIP_TAC,
+               Tactic.MATCH_MP_TAC law, intLib.ARITH_TAC])
+          fun leq_concat () =
+            metis
+              [boolTheory.EQ_CLAUSES, smtstr_le_refl, smtstr_le_common_prefix,
+               smtstr_le_equal_length_tail, smtstr_concat_assoc]
+          fun empty_or_inter () =
+            simplify [smt_in_re_def, boolTheory.CONJ_ASSOC]
+        in
+          if source_uses_hol_sequence () then
+            seq_family_prove ()
+          else case family of
+            RareConcatEquality =>
+              (case name of
+                  "str-eq-ctn-false" =>
+                  prove_implication (Tactical.THEN
+                    (bossLib.SIMP_TAC (bossLib.srw_ss())
+                       [boolTheory.EQ_CLAUSES,
+                        smtstr_contains_refl],
+                     metisLib.METIS_TAC
+                       [smtstr_contains_decompose,
+                        smtstr_concat_assoc]))
+                | "str-eq-ctn-full-false1" => full_false ()
+                | "str-eq-ctn-full-false2" => full_false ()
+                | "str-eq-len-false" => metis []
+                | "str-update-in-first-concat" =>
+                  prove_implication (bossLib.FULL_SIMP_TAC
+                    (bossLib.srw_ss())
+                    [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
+                     integerTheory.int_lt,
+                     smtstr_concat_assoc,
+                     smtstr_update_concat_first])
+                | "str-concat-clash-rev" =>
+                  simplify_eq
+                    [smtstr_concat_assoc, smtstr_concat_equal_suffix_lengths]
+                | "str-concat-unify-rev" =>
+                  simplify [smtstr_concat_assoc, smtstr_concat_right_cancel]
+                | "str-concat-clash" =>
+                  simplify_eq
+                    [smtstr_concat_assoc, smtstr_concat_equal_prefix_lengths]
+                | "str-concat-clash2" =>
+                  simplify_eq
+                    [smtstr_concat_assoc,
+                     smtstr_equal_concat_same_prefix_length]
+                | "str-concat-clash2-rev" =>
+                  simplify_eq
+                    [smtstr_concat_assoc,
+                     smtstr_equal_concat_same_suffix_length]
+                | "str-concat-unify" =>
+                  simplify [smtstr_concat_assoc, smtstr_concat_left_cancel]
+                | "str-concat-unify-base" =>
+                  metis [smtstr_concat_assoc, smtstr_concat_self_prefix]
+                | "str-concat-unify-base-rev" =>
+                  metis [smtstr_concat_assoc, smtstr_concat_self_suffix]
+                | "str-leq-concat-false" => leq_concat ()
+                | "str-leq-concat-true" => leq_concat ()
+                | "str-leq-concat-base-1" =>
+                  metis
+                    [boolTheory.EQ_CLAUSES, smtstr_le_equal_length_left_tail,
+                     smtstr_concat_assoc]
+                | "str-leq-concat-base-2" =>
+                  metis
+                    [boolTheory.EQ_CLAUSES, smtstr_le_equal_length_right_tail,
+                     smtstr_concat_assoc]
+                | "str-to-int-concat-neg-one" =>
+                  metis
+                    [boolTheory.EQ_CLAUSES, smtstr_len_eq_zero,
+                     smtstr_to_int_concat_nondigit, smtstr_concat_assoc]
+                | _ => missing_recipe ())
+          | RareSubstringSuffix =>
+              (case name of
+                  "str-at-elim" =>
+                  (case args of
+                     [sequence, index] =>
+                       if is_smtstr_type (Term.type_of sequence) then
+                         owning_procedure ()
+                       else
+                         let
+                           val theorem = Drule.SPECL [sequence, index]
+                             HolSmtTheory.smt_seq_at_extract
+                         in
+                           if Term.aconv (Thm.concl theorem) expected
+                           then theorem
+                           else if Term.aconv (Thm.concl (Thm.SYM theorem))
+                               expected then Thm.SYM theorem
+                           else raise ERR name
+                             "generic Seq at/extract theorem did not match"
+                         end
+                   | _ => raise ERR name
+                       "expected sequence and index source arguments")
+                | "str-substr-concat1" =>
+                  simplify_eq
+                    [integerTheory.int_ge, smtstr_substr_concat_left_bound,
+                     smtstr_concat_assoc]
+                | "str-substr-empty-range" =>
+                  simplify_eq [integerTheory.int_ge, smtstr_substr_def]
+                | "str-substr-empty-str" =>
+                  simplify [smtstr_len_eq_zero, smtstr_substr_def]
+                | "str-substr-eq-empty" =>
+                  simplify_eq
+                    [integerTheory.int_gt, smtstr_substr_zero_empty_iff]
+                | "str-substr-full-eq" => metis [smtstr_substr_full]
+                | "str-suffixof-elim" => simplify_eq [smtstr_suffixof_substr]
+                | "str-suffixof-eq" =>
+                  prove_implication (Tactical.EVERY
+                    [Tactical.REPEAT Tactic.STRIP_TAC,
+                     bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                       [boolTheory.EQ_CLAUSES, integerTheory.int_ge],
+                     metisLib.METIS_TAC [smtstr_suffixof_length_bound]])
+                | "str-suffixof-one" =>
+                  metis [boolTheory.EQ_CLAUSES, smtstr_suffixof_length_one]
+                | "str-substr-empty-start" =>
+                  substring_arith smtstr_substr_empty_start
+                | "str-substr-empty-start-neg" =>
+                  prove_implication (Tactical.EVERY
+                    [bossLib.SIMP_TAC (bossLib.srw_ss())
                       [boolTheory.EQ_CLAUSES],
-                    Tactical.THEN
-                      (Tactic.irule
-                         smtstringTheory.smtstr_substr_eq_empty,
+                     Tactical.REPEAT Tactic.STRIP_TAC,
+                     Tactic.MATCH_MP_TAC smtstr_substr_empty_start_neg,
+                     bossLib.ASM_SIMP_TAC (bossLib.srw_ss()) []])
+                | "str-substr-substr-start-geq-len" =>
+                  substring_arith smtstr_substr_nested_empty
+                | "str-substr-z-eq-empty-leq" =>
+                  metis [smtstr_substr_zero_eq_empty]
+                | "str-substr-eq-empty-leq-len" =>
+                  prove_implication (Tactical.EVERY
+                    [Tactical.REPEAT Tactic.STRIP_TAC,
+                     bossLib.FULL_SIMP_TAC (bossLib.srw_ss())
+                       [boolTheory.EQ_CLAUSES],
+                     Tactic.irule smtstr_substr_eq_empty,
+                     bossLib.FULL_SIMP_TAC (bossLib.srw_ss()) [],
+                     intLib.ARITH_TAC])
+                | "str-substr-combine1" =>
+                  prove_implication (Tactical.EVERY
+                    [bossLib.SIMP_TAC (bossLib.srw_ss())
+                      [boolTheory.EQ_CLAUSES, smtstr_concat_assoc],
+                     Tactical.REPEAT Tactic.STRIP_TAC,
+                     Tactic.MATCH_MP_TAC smtstr_substr_combine_right,
+                     intLib.ARITH_TAC])
+                | "str-substr-combine2" =>
+                  substring_arith smtstr_substr_combine_left
+                | "str-substr-combine3" =>
+                  substring_arith smtstr_substr_combine_inner_bound
+                | "str-substr-combine4" =>
+                  substring_arith smtstr_substr_combine_actual_bound
+                | "str-substr-concat2" =>
+                  metis
+                    [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
+                     smtstr_concat_assoc, smtstr_substr_drop_prefix]
+                | "str-substr-full" =>
+                  simplify_eq [integerTheory.int_ge, smtstr_substr_full_bound]
+                | "str-substr-ctn" => simplify [smtstr_contains_substr]
+                | "str-substr-ctn-contra" =>
+                  simplify_eq [smtstr_substr_contains_contra]
+                | "str-substr-char-start-eq-len" =>
+                  simplify_eq
+                    [integerTheory.int_ge, smtstr_len_eq_zero,
+                     smtstr_substr_short_self_count]
+                | "str-substr-len-include" =>
+                  simplify_eq
+                    [integerTheory.int_ge, smtstr_substr_concat_left_bound,
+                     smtstr_concat_assoc]
+                | "str-substr-len-include-pre" =>
+                  simplify_eq
+                    [integerTheory.int_ge, smtstr_substr_concat_prefix_bound,
+                     smtstr_concat_assoc]
+                | "str-substr-len-norm" =>
+                  simplify_eq
+                    [integerTheory.int_ge, smtstr_substr_count_normalize]
+                | _ => missing_recipe ())
+          | RareReplace =>
+              (case name of
+                  "str-replace-self" => simplify [smtstr_replace_self]
+                | "str-replace-id" => simplify [smtstr_replace_id]
+                | "str-replace-no-contains" =>
+                  simplify_eq [smtstr_replace_absent]
+                | "str-replace-prefix" =>
+                  simplify [smtstr_replace_prefix, smtstr_concat_assoc]
+                | "str-replace-empty" =>
+                  simplify [smtstr_len_eq_zero, smtstr_replace_empty]
+                | "str-replace-all-no-contains" =>
+                  simplify_eq [smtstr_replace_all_absent]
+                | "str-replace-all-empty" =>
+                  simplify [smtstr_replace_all_empty]
+                | "str-replace-all-id" => simplify [smtstr_replace_all_id]
+                | "str-replace-all-self" =>
+                  simplify_eq [smtstr_replace_all_self]
+                | "str-replace-re-none" => simplify [smtstr_replace_re_none]
+                | "str-replace-re-all-none" =>
+                  simplify [smtstr_replace_re_all_none]
+                | "str-replace-dual-ctn" =>
+                  simplify [smtstr_replace_preserves_contains]
+                | "str-replace-dual-ctn-false" =>
+                  simplify [smtstr_replace_avoids_outer]
+                | "str-replace-self-ctn-simp" =>
+                  simplify [smtstr_replace_pattern_self_contains]
+                | "str-replace-emp-ctn-src" =>
+                  simplify [smtstr_replace_empty_source_contains]
+                | "str-contains-repl-char" =>
+                  simplify [smtstr_replace_contains_len_one]
+                | "str-contains-repl-self-tgt-char" =>
+                  simplify [smtstr_replace_self_contains_len_one]
+                | "str-contains-repl-self" =>
+                  simplify [smtstr_replace_self_contains]
+                | "str-contains-repl-tgt" =>
+                  simplify [smtstr_replace_contains_replacement]
+                | "str-repl-repl-len-id" =>
+                  simplify_eq [integerTheory.int_ge,
+                   smtstr_replace_self_target]
+                | "str-repl-repl-src-tgt-no-ctn" =>
+                  simplify_eq [smtstr_replace_nested_source_target_absent]
+                | "str-repl-repl-tgt-self" =>
+                  simplify [smtstr_replace_nested_target_self]
+                | "str-repl-repl-tgt-no-ctn" =>
+                  simplify_eq [smtstr_replace_nested_target_absent]
+                | "str-repl-repl-src-self" =>
+                  simplify [smtstr_replace_nested_source_self]
+                | "str-repl-repl-src-inv-no-ctn1" =>
+                  simplify_eq [smtstr_replace_nested_source_inverse_absent1]
+                | "str-repl-repl-src-inv-no-ctn2" =>
+                  simplify_eq [smtstr_replace_nested_source_inverse_absent2]
+                | "str-repl-repl-src-inv-no-ctn3" =>
+                  simplify_eq [smtstr_replace_nested_source_inverse_absent3]
+                | "str-repl-repl-dual-self" =>
+                  simplify [smtstr_replace_nested_dual_self]
+                | "str-repl-repl-dual-ite1" =>
+                  simplify_eq [smtstr_replace_nested_dual_ite1]
+                | "str-repl-repl-dual-ite2" =>
+                  simplify_eq [smtstr_replace_nested_dual_ite2]
+                | "str-repl-repl-lookahead-id-simp" =>
+                  prove_implication
+                    (Tactical.THEN
+                      (bossLib.SIMP_TAC (bossLib.srw_ss())
+                         [boolTheory.EQ_CLAUSES, integerTheory.int_ge],
                        Tactical.THEN
-                          (bossLib.FULL_SIMP_TAC (bossLib.srw_ss()) [],
-                          intLib.ARITH_TAC)))))
-            else if name = "str-substr-combine1" then
-              prove_implication (Tactical.THEN
-                (bossLib.SIMP_TAC (bossLib.srw_ss())
-                   [boolTheory.EQ_CLAUSES,
-                    smtstringTheory.smtstr_concat_assoc],
-                 Tactical.THEN
-                   (Tactical.REPEAT Tactic.STRIP_TAC,
-                    Tactical.THEN
-                      (Tactic.MATCH_MP_TAC
-                         smtstringTheory.smtstr_substr_combine_right,
-                       intLib.ARITH_TAC))))
-            else if name = "str-substr-combine2" then
-              prove_implication (Tactical.THEN
-                (bossLib.SIMP_TAC (bossLib.srw_ss())
-                   [boolTheory.EQ_CLAUSES],
-                 Tactical.THEN
-                   (Tactical.REPEAT Tactic.STRIP_TAC,
-                    Tactical.THEN
-                      (Tactic.MATCH_MP_TAC
-                         smtstringTheory.smtstr_substr_combine_left,
-                       intLib.ARITH_TAC))))
-            else if name = "str-substr-combine3" then
-              prove_implication (Tactical.THEN
-                (bossLib.SIMP_TAC (bossLib.srw_ss())
-                   [boolTheory.EQ_CLAUSES],
-                 Tactical.THEN
-                   (Tactical.REPEAT Tactic.STRIP_TAC,
-                    Tactical.THEN
-                      (Tactic.MATCH_MP_TAC
-                         smtstringTheory.smtstr_substr_combine_inner_bound,
-                       intLib.ARITH_TAC))))
-            else if name = "str-substr-combine4" then
-              prove_implication (Tactical.THEN
-                (bossLib.SIMP_TAC (bossLib.srw_ss())
-                   [boolTheory.EQ_CLAUSES],
-                 Tactical.THEN
-                   (Tactical.REPEAT Tactic.STRIP_TAC,
-                    Tactical.THEN
-                      (Tactic.MATCH_MP_TAC
-                         smtstringTheory.smtstr_substr_combine_actual_bound,
-                       intLib.ARITH_TAC))))
-            else if name = "str-substr-concat2" then
-              prove_implication (metisLib.METIS_TAC
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_concat_assoc,
-                 smtstringTheory.smtstr_substr_drop_prefix])
-            else if name = "str-substr-full" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_substr_full_bound])
-            else if name = "str-substr-ctn" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_contains_substr])
-            else if name = "str-substr-ctn-contra" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_substr_contains_contra])
-            else if name = "str-substr-char-start-eq-len" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_len_eq_zero,
-                 smtstringTheory.smtstr_substr_short_self_count])
-            else if name = "str-substr-len-include" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_substr_concat_left_bound,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-substr-len-include-pre" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_substr_concat_prefix_bound,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-substr-len-norm" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_substr_count_normalize])
-            else missing_recipe ()
-        | RareReplace =>
-            if name = "str-replace-self" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_self])
-            else if name = "str-replace-id" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_id])
-            else if name = "str-replace-no-contains" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_absent])
-            else if name = "str-replace-prefix" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_prefix,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-replace-empty" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_len_eq_zero,
-                 smtstringTheory.smtstr_replace_empty])
-            else if name = "str-replace-all-no-contains" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_all_absent])
-            else if name = "str-replace-all-empty" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_all_empty])
-            else if name = "str-replace-all-id" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_all_id])
-            else if name = "str-replace-all-self" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_all_self])
-            else if name = "str-replace-re-none" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_re_none])
-            else if name = "str-replace-re-all-none" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_re_all_none])
-            else if name = "str-replace-dual-ctn" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_preserves_contains])
-            else if name = "str-replace-dual-ctn-false" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_avoids_outer])
-            else if name = "str-replace-self-ctn-simp" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_pattern_self_contains])
-            else if name = "str-replace-emp-ctn-src" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_empty_source_contains])
-            else if name = "str-contains-repl-char" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_contains_len_one])
-            else if name = "str-contains-repl-self-tgt-char" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_self_contains_len_one])
-            else if name = "str-contains-repl-self" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_self_contains])
-            else if name = "str-contains-repl-tgt" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_contains_replacement])
-            else if name = "str-repl-repl-len-id" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_replace_self_target])
-            else if name = "str-repl-repl-src-tgt-no-ctn" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_nested_source_target_absent])
-            else if name = "str-repl-repl-tgt-self" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_nested_target_self])
-            else if name = "str-repl-repl-tgt-no-ctn" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_nested_target_absent])
-            else if name = "str-repl-repl-src-self" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_nested_source_self])
-            else if name = "str-repl-repl-src-inv-no-ctn1" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_nested_source_inverse_absent1])
-            else if name = "str-repl-repl-src-inv-no-ctn2" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_nested_source_inverse_absent2])
-            else if name = "str-repl-repl-src-inv-no-ctn3" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_nested_source_inverse_absent3])
-            else if name = "str-repl-repl-dual-self" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_nested_dual_self])
-            else if name = "str-repl-repl-dual-ite1" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_nested_dual_ite1])
-            else if name = "str-repl-repl-dual-ite2" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_nested_dual_ite2])
-            else if name = "str-repl-repl-lookahead-id-simp" then
-              prove_implication
-                (Tactical.THEN
-                  (bossLib.SIMP_TAC (bossLib.srw_ss())
-                     [boolTheory.EQ_CLAUSES, integerTheory.int_ge],
-                   Tactical.THEN
-                    (Tactical.REPEAT Tactic.strip_tac,
-                     Tactical.THEN
-                      (Tactic.irule
-                       smtstringTheory.smtstr_replace_nested_lookahead_id_simp,
-                       bossLib.simp []))))
-            else if name = "str-substr-replace" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_substr_replace_len_one])
-            else if name = "str-replace-find-base" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_replace_find,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-replace-find-first-concat" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_indexof_zero_nonnegative,
-                 smtstringTheory.smtstr_replace_concat_after_match,
-                 smtstringTheory.smtstr_replace_find,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-replace-find-pre" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_concat_after_match,
-                 smtstringTheory.smtstr_contains_concat,
-                 smtstringTheory.smtstr_contains_refl,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-replace-one-pre" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_concat_contained_suffix,
-                 smtstringTheory.smtstr_contains_concat,
-                 smtstringTheory.smtstr_contains_refl,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-eq-repl-self-emp" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_self_empty_eq])
-            else if name = "str-eq-repl-self-src" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_self_source_eq])
-            else if name = "str-eq-repl-no-change" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_no_change_eq])
-            else if name = "str-eq-repl-tgt-eq-len" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_target_equal_length_eq])
-            else if name = "str-eq-repl-len-one-emp-prefix" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_replace_empty_result_len_one])
-            else if name = "str-eq-repl-emp-tgt-nemp" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_empty_result_nonempty])
-            else if name = "str-eq-repl-nemp-src-emp" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_replace_empty_source_nonempty])
-            else missing_recipe ()
-        | RareIndexof =>
-            if name = "str-indexof-self" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_indexof_self])
-            else if name = "str-indexof-no-contains" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_indexof_no_contains])
-            else if name = "str-indexof-oob" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_gt,
-                 smtstringTheory.smtstr_indexof_oob])
-            else if name = "str-indexof-oob2" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_gt,
-                 smtstringTheory.smtstr_indexof_negative_start])
-            else if name = "str-indexof-find-emp" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smtstr_indexof_empty])
-            else if name = "str-indexof-contains-pre" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_gt,
-                 smtstringTheory.smtstr_indexof_concat_contains,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-indexof-contains-concat-pre" then
-              prove_implication (metisLib.METIS_TAC
-                [smtstringTheory.smtstr_indexof_concat_occurrence_right,
-                 smtstringTheory.smtstr_concat_assoc])
-            else if name = "str-indexof-eq-irr" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_le,
-                 smtstringTheory.smtstr_indexof_suffix_equal])
-            else missing_recipe ()
-        | RareRegexStar => regex_family_prove ()
-        | RareConversionOrder =>
-            if name = "str-is-digit-elim" then
-              apply_implication (law_instance
-                smtstringTheory.smtstr_is_digit_elim (implication_target ()))
-            else if name = "str-lt-elim" then
-              apply_implication (law_instance
-                smtstringTheory.smtstr_lt_elim (implication_target ()))
-            else if name = "str-leq-empty" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_le_empty_left])
-            else if name = "str-leq-empty-eq" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_le_empty_right])
-            else if name = "str-from-int-no-ctn-nondigit" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES,
-                 smtstringTheory.smtstr_from_int_no_nondigit_substring])
-            else missing_recipe ()
-        | RareRegexOther => regex_family_prove ()
-        | RareRegexMembership =>
-            if name = "str-in-re-range-elim" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smt_in_re_range_elim])
-            else if name = "re-in-empty" orelse
-               name = "str-in-re-inter-elim" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smt_in_re_def,
-                 boolTheory.CONJ_ASSOC])
-            else if name = "re-in-sigma" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smt_in_re_allchar_len])
-            else if name = "re-in-sigma-star" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smt_in_re_star_allchar])
-            else if name = "str-in-re-contains" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smt_in_re_allchar_contains])
-            else if name = "str-in-re-from-int-nemp-dig-range" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [boolTheory.EQ_CLAUSES, integerTheory.int_ge,
-                 smtstringTheory.smt_in_re_plus_digit,
-                 smtstringTheory.smtstr_from_int_nonempty,
-                 smtstringTheory.smtstr_from_int_digits])
-            else if name = "str-in-re-from-int-dig-range" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smt_in_re_star_digit,
-                 smtstringTheory.smtstr_from_int_digits])
-            else if name = "re-in-cstring" orelse name = "re-in-comp" orelse
-                    name = "str-in-re-union-elim" then
-              owning_procedure ()
-            else missing_recipe ()
-        | RareSequence =>
-            if name = "seq-rev-rev" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_rev_rev])
-            else if name = "seq-len-rev" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_len_rev])
-            else if name = "seq-rev-concat" then
-              prove_implication (bossLib.SIMP_TAC (bossLib.srw_ss())
-                [smtstringTheory.smtstr_rev_concat])
-            else if name = "seq-len-unit" orelse
-                    name = "seq-nth-unit" orelse
-                    name = "seq-rev-unit" then
-              owning_procedure ()
-            else missing_recipe ()
-        | _ => missing_recipe ()
+                        (Tactical.REPEAT Tactic.strip_tac,
+                         Tactical.THEN
+                          (Tactic.irule
+                           smtstr_replace_nested_lookahead_id_simp,
+                           bossLib.simp []))))
+                | "str-substr-replace" =>
+                  simplify [smtstr_substr_replace_len_one]
+                | "str-replace-find-base" =>
+                  simplify_eq
+                    [integerTheory.int_ge, smtstr_replace_find,
+                     smtstr_concat_assoc]
+                | "str-replace-find-first-concat" =>
+                  simplify_eq
+                    [integerTheory.int_ge, smtstr_indexof_zero_nonnegative,
+                     smtstr_replace_concat_after_match, smtstr_replace_find,
+                     smtstr_concat_assoc]
+                | "str-replace-find-pre" =>
+                  simplify
+                    [smtstr_replace_concat_after_match, smtstr_contains_concat,
+                     smtstr_contains_refl, smtstr_concat_assoc]
+                | "str-replace-one-pre" =>
+                  simplify
+                    [smtstr_replace_concat_contained_suffix,
+                     smtstr_contains_concat, smtstr_contains_refl,
+                     smtstr_concat_assoc]
+                | "str-eq-repl-self-emp" =>
+                  simplify [smtstr_replace_self_empty_eq]
+                | "str-eq-repl-self-src" =>
+                  simplify [smtstr_replace_self_source_eq]
+                | "str-eq-repl-no-change" =>
+                  simplify_eq [smtstr_replace_no_change_eq]
+                | "str-eq-repl-tgt-eq-len" =>
+                  simplify_eq [smtstr_replace_target_equal_length_eq]
+                | "str-eq-repl-len-one-emp-prefix" =>
+                  simplify [smtstr_replace_empty_result_len_one]
+                | "str-eq-repl-emp-tgt-nemp" =>
+                  simplify_eq [smtstr_replace_empty_result_nonempty]
+                | "str-eq-repl-nemp-src-emp" =>
+                  simplify_eq [smtstr_replace_empty_source_nonempty]
+                | _ => missing_recipe ())
+          | RareIndexof =>
+              (case name of
+                  "str-indexof-self" => simplify [smtstr_indexof_self]
+                | "str-indexof-no-contains" =>
+                  simplify_eq [smtstr_indexof_no_contains]
+                | "str-indexof-oob" =>
+                  simplify_eq [integerTheory.int_gt, smtstr_indexof_oob]
+                | "str-indexof-oob2" =>
+                  simplify_eq
+                    [integerTheory.int_gt, smtstr_indexof_negative_start]
+                | "str-indexof-find-emp" =>
+                  simplify_eq [integerTheory.int_ge, smtstr_indexof_empty]
+                | "str-indexof-contains-pre" =>
+                  simplify_eq
+                    [integerTheory.int_gt, smtstr_indexof_concat_contains,
+                     smtstr_concat_assoc]
+                | "str-indexof-contains-concat-pre" =>
+                  metis
+                    [smtstr_indexof_concat_occurrence_right,
+                     smtstr_concat_assoc]
+                | "str-indexof-eq-irr" =>
+                  simplify_eq [integerTheory.int_le,
+                   smtstr_indexof_suffix_equal]
+                | _ => missing_recipe ())
+          | RareRegexStar => regex_family_prove ()
+          | RareConversionOrder =>
+              (case name of
+                  "str-is-digit-elim" =>
+                  apply_implication (law_instance
+                    smtstr_is_digit_elim (implication_target ()))
+                | "str-lt-elim" =>
+                  apply_implication (law_instance
+                    smtstr_lt_elim (implication_target ()))
+                | "str-leq-empty" => simplify [smtstr_le_empty_left]
+                | "str-leq-empty-eq" => simplify [smtstr_le_empty_right]
+                | "str-from-int-no-ctn-nondigit" =>
+                  simplify_eq [smtstr_from_int_no_nondigit_substring]
+                | _ => missing_recipe ())
+          | RareRegexOther => regex_family_prove ()
+          | RareRegexMembership =>
+              (case name of
+                  "str-in-re-range-elim" => simplify [smt_in_re_range_elim]
+                | "re-in-empty" => empty_or_inter ()
+                | "str-in-re-inter-elim" => empty_or_inter ()
+                | "re-in-sigma" => simplify [smt_in_re_allchar_len]
+                | "re-in-sigma-star" => simplify [smt_in_re_star_allchar]
+                | "str-in-re-contains" => simplify [smt_in_re_allchar_contains]
+                | "str-in-re-from-int-nemp-dig-range" =>
+                  simplify_eq
+                    [integerTheory.int_ge, smt_in_re_plus_digit,
+                     smtstr_from_int_nonempty, smtstr_from_int_digits]
+                | "str-in-re-from-int-dig-range" =>
+                  simplify [smt_in_re_star_digit, smtstr_from_int_digits]
+                | "re-in-cstring" => owning_procedure ()
+                | "re-in-comp" => owning_procedure ()
+                | "str-in-re-union-elim" => owning_procedure ()
+                | _ => missing_recipe ())
+          | RareSequence =>
+              (case name of
+                  "seq-rev-rev" => simplify [smtstr_rev_rev]
+                | "seq-len-rev" => simplify [smtstr_len_rev]
+                | "seq-rev-concat" => simplify [smtstr_rev_concat]
+                | "seq-len-unit" => owning_procedure ()
+                | "seq-nth-unit" => owning_procedure ()
+                | "seq-rev-unit" => owning_procedure ()
+                | _ => missing_recipe ())
+          | _ => missing_recipe ()
+        end
       val theorem = family_prove ()
         handle Feedback.HOL_ERR holerr =>
           raise ERR name
@@ -24803,8 +24416,7 @@ in
                   val _ = opened := Redblackmap.insert
                     (!opened,G.node_id node,result)
                 in result end
-          fun import term = admit (#node (G.import_with_policy graph scope
-            SmtReplayResourcePolicy.Uncapped term))
+          fun import term = admit (#node (G.import_uncapped graph scope term))
           val operands = List.map
             (fn ({source,...} : CPC_ProofParser.cpc_fp_private_binding) =>
               import source) bindings

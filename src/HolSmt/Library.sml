@@ -657,18 +657,6 @@ struct
       (HOLset.member (var_set, lhs) andalso
         Term.var_compare (rhs, lhs) <> LESS)
 
-  (* Orient a definition of the form `lhs = rhs` into `rhs = lhs`, if necessary.
-     This is used to ensure that the `lhs` is a variable in `var_set`. Also, if
-     both the `lhs` and the `rhs` are variables in `var_set`, then the `rhs`
-     must not be "smaller" than the `lhs`. This is done to avoid ending up with
-     circular definitions after they are all aggregated into the final theorem,
-     i.e. avoid both `var1 = var2` and `var2 = var1`. *)
-  fun orient_def var_set (lhs, rhs) =
-    if is_def_oriented var_set (lhs, rhs) then
-      (lhs, rhs)
-    else
-      (rhs, lhs)
-
   (***************************************************************************)
   (* Derived rules                                                           *)
   (***************************************************************************)
@@ -1643,6 +1631,28 @@ struct
       ty
   end
 
+  fun same_term left right =
+    Portable.pointer_eq (left, right) orelse Term.aconv left right
+
+  (* Stop at abstractions so alpha-equivalent terms share a bucket. *)
+  fun term_hash bucket_count =
+    let
+      fun string_hash text = CharVector.foldl
+        (fn (character, hash) =>
+          (hash * 33 + Char.ord character) mod bucket_count) 17 text
+      fun hash depth tm =
+        if depth <> 0 andalso Term.is_comb tm then
+          (hash (depth - 1) (Term.rator tm) * 41 +
+           hash (depth - 1) (Term.rand tm) * 67 + 11) mod bucket_count
+        else if Term.is_const tm then
+          let val {Thy, Name, ...} = Term.dest_thy_const tm
+          in (string_hash Thy * 37 + string_hash Name) mod bucket_count end
+        else if Term.is_var tm then string_hash (#1 (Term.dest_var tm))
+        else if Term.is_abs tm then 5 else 7
+    in
+      hash
+    end
+
   (* 'tm' is exactly the constant 'c' (same name and theory) *)
   fun same_const c tm = Term.is_const tm andalso Term.same_const tm c
 
@@ -1669,7 +1679,7 @@ struct
   (* every subterm of 'tm' (including 'tm' itself), in pre-order; threading an
      accumulator keeps the walk linear rather than quadratic in the size of
      the application spine *)
-  fun subterms_with abstraction_children tm =
+  fun subterms tm =
     let
       fun walk (tm, acc) =
         tm ::
@@ -1677,26 +1687,11 @@ struct
            let val (rator, rand) = Term.dest_comb tm
            in walk (rator, walk (rand, acc)) end
          else if Term.is_abs tm then
-           List.foldr walk acc (abstraction_children tm)
+           walk (Term.body tm, acc)
          else acc)
     in
       walk (tm, [])
     end
-
-  (* A lexical binder's application spine is not a collection of
-     separately emitted function calls. Keep the maximal application. *)
-  fun maximal_applications_pruned stop tm =
-    let
-      fun walk (tm, acc) =
-        if stop tm then acc
-        else if Term.is_abs tm then walk (Term.body tm, acc)
-        else if Term.is_comb tm then
-          let val (head, args) = boolSyntax.strip_comb tm
-          in tm :: walk (head, List.foldr walk acc args) end
-        else acc
-    in walk (tm, []) end
-
-  fun subterms tm = subterms_with (fn tm => [Term.body tm]) tm
 
   local
   fun exists_subterm_pruned

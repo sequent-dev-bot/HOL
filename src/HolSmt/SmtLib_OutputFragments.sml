@@ -45,23 +45,17 @@ struct
           collect rest [first]
         end
 
-  datatype 'a frame = Documents of 'a doc list
-
+  (* Keep siblings on an explicit stack for deeply nested expressions. *)
   fun render sink document =
     let
-      fun resume [] = ()
-        | resume (Documents documents :: pending) = visit documents pending
-      and visit [] pending = resume pending
-        | visit (child :: remaining) pending =
-            render_one child remaining pending
-      and render_one (Doc (_,current)) remaining pending =
-        case current of
-          Text fragment => (sink fragment;visit remaining pending)
-        | Concat children => visit children (defer remaining pending)
-        | Annotated (_,child) => render_one child remaining pending
-      and defer [] pending = pending
-        | defer remaining pending = Documents remaining :: pending
-    in
-      render_one document [] []
-    end
+      fun visit [] [] = ()
+        | visit [] (next :: pending) = visit next pending
+        | visit (Doc (_, Text fragment) :: rest) pending =
+            (sink fragment; visit rest pending)
+        | visit [Doc (_, Concat children)] pending = visit children pending
+        | visit (Doc (_, Concat children) :: rest) pending =
+            visit children (rest :: pending)
+        | visit (Doc (_, Annotated (_,child)) :: rest) pending =
+            visit (child :: rest) pending
+    in visit [document] [] end
 end

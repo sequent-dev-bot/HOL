@@ -5,23 +5,8 @@ structure SmtBooleanGraph =
 struct
   val ERR = Feedback.mk_HOL_ERR "SmtBooleanGraph"
   val bucket_count = 16381
-  fun same left right = Portable.pointer_eq (left, right) orelse
-    Term.aconv left right
-  fun string_hash text = CharVector.foldl
-    (fn (character, hash) =>
-      (hash * 33 + Char.ord character) mod bucket_count) 17 text
-  fun hash 0 tm =
-        if Term.is_const tm then
-          let val {Thy, Name, ...} = Term.dest_thy_const tm
-          in (string_hash Thy * 37 + string_hash Name) mod bucket_count end
-        else if Term.is_var tm then string_hash (#1 (Term.dest_var tm))
-        (* Bound-variable names must not influence an alpha-equality bucket. *)
-        else if Term.is_abs tm then 5 else 7
-    | hash depth tm =
-        if Term.is_comb tm then
-          (hash (depth - 1) (Term.rator tm) * 41 +
-           hash (depth - 1) (Term.rand tm) * 67 + 11) mod bucket_count
-        else if Term.is_abs tm then 5 else hash 0 tm
+  val same = Library.same_term
+  val hash = Library.term_hash bucket_count
 
   local
     datatype 'a bucket =

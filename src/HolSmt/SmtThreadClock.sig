@@ -11,10 +11,6 @@ sig
   (* [start ()] starts a clock of the calling thread's CPU time. *)
   val start : unit -> clock
 
-  (* [start_reading file] is [start ()] reading the stat file [file]; NONE,
-     or a file that can't be read, gives the process clock. *)
-  val start_reading : string option -> clock
-
   (* [seconds clock] is the CPU seconds the clock's thread has used since
      the clock started, to a tick; any thread may read it. *)
   val seconds : clock -> real
@@ -24,7 +20,7 @@ sig
 
   (* [apply_within_budget budget f x] is [f x], run on the calling thread,
      stopped with Timeout.TIMEOUT (the wall time passed) once that thread
-     has used [budget] of CPU time, or [backstop_factor] times [budget] of
+     has used [budget] of CPU time, or 20 times [budget] of
      wall time has passed; a non-positive budget raises it before [f]
      runs.  A call that reached its limit raises TIMEOUT even if [f]
      returned or failed meanwhile.  An interrupt it didn't send (an outer
@@ -36,8 +32,5 @@ sig
      opaque worker caught the original delivery. *)
   val apply_within_budget_checking :
     Time.time -> ((unit -> unit) -> 'a -> 'b) -> 'a -> 'b
-
-  (* the wall backstop of [apply_within_budget], in multiples of its budget *)
-  val backstop_factor : real
 
 end
