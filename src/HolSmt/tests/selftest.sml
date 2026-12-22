@@ -5138,23 +5138,29 @@ val _ = block (fn () =>
             ["(seq.mapi (lambda ((b0 Int) (b1 (Array Int Int)))"]
             z3_check) [genuine_callback]
       end;
-    List.app (fn (solver,simp) =>
+    List.app (fn (solver,simp,dialect,apply_operator) =>
       List.app (fn (name,premise) => run_test (fn () =>
         let
           val _ = testutils.tprint (solver ^ " scoped residual counts " ^ name)
           val asms = [``let (k,v) = (eq_int_f,x:int) in BAG_IN v k``,
             premise,``0i <= &(eq_int_g (x:int))``]
           val conclusion = ``0i < &(smt_range_num (eq_int_g (x:int) + 1))``
-          val ((sent,_),_) = SolverSpec.simplify simp (asms,conclusion)
+          val (prepared,_) = SolverSpec.simplify simp (asms,conclusion)
+          val (translation,_) = SmtLib.solver_query (solver = "cvc5")
+            {policy=Lib.K NONE,dialect=dialect,apply_operator=apply_operator,
+             get_proof=false,target=SOME {solver=solver,version=NONE}} prepared
           val fact = ``eq_int_g (x:int) = Num (&(eq_int_g x))``
         in
-          if List.exists (fn tm => tm ~~ fact) sent then testutils.OK ()
+          if List.exists (fn th => Thm.concl th ~~ fact)
+               (#residual_facts translation) then testutils.OK ()
           else die "missing ordinary residual number round-trip fact"
         end))
         [("same names",``let (k,v) = (eq_int_g,y:int) in 0i < &(k v)``),
          ("renamed",``let (q,w) = (eq_int_g,y:int) in 0i < &(q w)``)])
-      [("Z3",SmtLib.SIMP_TAC false),
-       ("cvc5",SmtLib.CVC_SIMP_TAC false)]
+      [("Z3",SmtLib.SIMP_TAC false,
+        SmtLib.Z3LambdaArray,SmtLib.ApplyUnderscore),
+       ("cvc5",SmtLib.CVC_SIMP_TAC false,
+        SmtLib.Standard27,SmtLib.ApplyAt)]
   end)
 
 val _ = new_constant ("test_collection_predicate", ``:(int -> num) -> bool``)
