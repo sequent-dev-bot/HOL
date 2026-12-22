@@ -20,6 +20,8 @@ Contents
 
 New features
 ------------
+-   `SOSLib.with_csdp_launcher` lets callers choose how CSDP is run during a nonlinear arithmetic proof.
+
 -   The checked `CVC_TAC`, `Z3_TAC`, and `YICES_TAC` interfaces now share a
     fail-closed boundary that accepts only reconstructed theorems without
     runtime-oracle or axiom tags.  Because the legacy Yices integration has

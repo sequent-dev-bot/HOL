@@ -1373,6 +1373,13 @@ in
   case result of NONE => OK () | SOME message => die message
 end
 
+val _ = if not Systeml.isUnix then () else
+  (tprint "SatProcess preserves shell exit codes";
+   if List.all (fn code =>
+        SatProcess.system_code ("exit " ^ Int.toString code) = code)
+        [0,1,2,3,101,255]
+   then OK () else die "the reported exit code differs")
+
 (* The command must get the signal state of a program started from a shell:
    Poly/ML blocks almost every signal in ML threads and ignores SIGPIPE, and
    a solver inheriting that ignores the signals sent to stop it.  A shell

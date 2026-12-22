@@ -1953,7 +1953,12 @@ struct
      call at a time. *)
   val sos_lock = SmtSharedFlag.new_lock "SOSLib param.csdp"
 
-  fun sos f x = SmtSharedFlag.with_lock sos_lock f x
+  fun launch_csdp dir command =
+    SatProcess.system_code ("cd " ^ dir ^ "; " ^ command)
+
+  fun sos f x =
+    SmtSharedFlag.with_lock sos_lock
+      (SOSLib.with_csdp_launcher launch_csdp f) x
 
   fun sos_tac tac goal ctxt = sos (fn () => tac goal ctxt) ()
 

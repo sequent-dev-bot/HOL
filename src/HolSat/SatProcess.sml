@@ -1,7 +1,11 @@
 (* Own an external SAT command, including its ordinary shell descendants.
    No signal handlers or process-global cleanup hooks are installed. *)
 structure SatProcess :>
-  sig val system : string -> OS.Process.status end =
+  sig
+    val system : string -> OS.Process.status
+    (* Returns ~1 if the supervisor did not report a valid exit code. *)
+    val system_code : string -> int
+  end =
 struct
 
 (* Protect the brief inheritable-FD window, including pipe creation.
@@ -157,6 +161,23 @@ fun write_all fd bytes =
   in loop (Word8VectorSlice.full bytes) end
 fun fdpath fd = "/dev/fd/" ^
   Int.toString (SysWord.toInt (Posix.FileSys.fdToWord fd))
+fun report_status fd = "printf '%03d' \"$?\" > " ^ fdpath fd ^ "\n"
+fun read_status fd =
+  let
+    fun read remaining text =
+      if remaining = 0 then
+        if CharVector.all Char.isDigit text then
+          (case Int.fromString text of
+             SOME code => if code <= 255 then code else ~1
+           | NONE => ~1)
+        else ~1
+      else
+        let val chunk = retry (fn () => Posix.IO.readVec (fd,remaining))
+            val n = Word8Vector.length chunk
+        in if n = 0 then ~1
+           else read (remaining - n) (text ^ Byte.bytesToString chunk)
+        end
+  in read 3 "" end
 fun quote s = "'" ^ String.translate
   (fn #"'" => "'\\''" | c => str c) s ^ "'"
 fun signal target = retry (fn () =>
@@ -243,9 +264,7 @@ fun fork_system command =
        /dev/fd is required (available on Linux, macOS and the BSDs). *)
     val wrapper =
       (Byte.stringToBytes
-        ("/bin/sh -c " ^ quote command ^ " sh\n" ^
-         "case $? in 0) printf 0;; *) printf 1;; esac > " ^
-         fdpath outfd ^ "\n")
+        ("/bin/sh -c " ^ quote command ^ " sh\n" ^ report_status outfd)
        handle e => (close_all (); reraise e))
     val _ = prepare_signal_handling ()
     val child = Posix.Process.fork ()
@@ -302,9 +321,7 @@ fun fork_system command =
              val _ = restore ()
              (* Both the script write and result wait must be interruptible. *)
              val _ = write_all writer wrapper
-             val message = retry (fn () => Posix.IO.readVec (infd,1))
-             val status = if Byte.bytesToString message = "0"
-                          then OS.Process.success else OS.Process.failure
+             val status = read_status infd
              val _ = defer ()
              val _ = cleanup ()
              val _ = restore ()
@@ -380,8 +397,7 @@ fun spawn_system signal_flags launcher command =
          "IFS= read -r go < " ^ fdpath gate ^ " || exit 1\n" ^
          "[ \"$go\" = go ] || exit 1\n" ^
          "/bin/sh -c " ^ quote command ^ " sh\n" ^
-         "case $? in 0) printf 0;; *) printf 1;; esac > " ^
-         fdpath result ^ "\n" ^
+         report_status result ^
          "IFS= read -r go < " ^ fdpath gate ^ "\n"
        val inherited = [result,gate]
        val _ = List.app (fn fd =>
@@ -426,9 +442,7 @@ fun spawn_system signal_flags launcher command =
        val _ = group := SOME pid
        val _ = restore ()
        val _ = write_all start (Byte.stringToBytes "go\n")
-       val message = read_bytes 1
-       val status = if message = "0" then OS.Process.success
-                    else OS.Process.failure
+       val status = read_status status
        val _ = defer ()
        val _ = cleanup ()
        val _ = restore ()
@@ -462,11 +476,24 @@ fun setsid_launcher () =
       SOME setsid => Session setsid
     | NONE => Group
 
-fun system command =
-  if not Systeml.isUnix then Systeml.system_ps command
+fun system_code command =
+  if not Systeml.isUnix then
+    (* Match the decoding used by SOSLib's default launcher. *)
+    let open Posix.Process in
+      case fromStatus (Systeml.system_ps command) of
+        W_EXITED => 0
+      | W_EXITSTATUS code => Word8.toInt code
+      | W_SIGNALED signal => 128 + SysWord.toInt (Posix.Signal.toWord signal)
+      | W_STOPPED signal => 128 + SysWord.toInt (Posix.Signal.toWord signal)
+    end
   else case spawn_signal_flags () of
     NONE => fork_system command
   | SOME flags => spawn_system flags (setsid_launcher ()) command
       handle FastUnavailable => fork_system command
+
+fun system command =
+  if not Systeml.isUnix then Systeml.system_ps command
+  else if system_code command = 0 then OS.Process.success
+  else OS.Process.failure
 
 end
