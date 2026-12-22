@@ -1214,13 +1214,6 @@ fun isPHONY t =
 
 fun extra_commands t = Option.map #commands (local_rule_info t)
 
-fun extra_targets() =
-    let
-      val (_, rules, _, _) = get_hmf()
-    in
-      Binarymap.foldr (fn (k,_,acc) => k::acc) [] rules
-    end
-
 (* extra_rule_for combines the exact-match rule for t (if any) with
    a matching pattern rule (if any), respecting GNU make's precedence:
    - an exact rule with commands wins outright;
@@ -1326,14 +1319,15 @@ end
    additional dependencies and cache them in this directory's dependency
    directory (HFS_NameMunge.depdir_for). *)
 
-fun get_implicit_dependencies incinfo (f: File) : dep Binaryset.set = let
+fun get_implicit_dependencies incinfo assumed (f: File) : dep Binaryset.set =
+let
   val {preincludes,includes} = incinfo
-  val file_dependencies0 =
+  val get_direct_dependencies =
       get_direct_dependencies {incinfo = incinfo,
-                               extra_targets = extra_targets(),
+                               assumed_files = assumed,
                                output_functions = outputfns,
                                depdir = HFS_NameMunge.depdir_for (cwd_abs())}
-                              f
+  val file_dependencies0 = get_direct_dependencies f
   val diag = diag "impdeps"
   val _ = diag (fn _ => "get_implicit_dependencies("^fromFile f^"), " ^
                         "directdeps = " ^ pdlist file_dependencies0)
@@ -1355,13 +1349,7 @@ in
          theory, this build depends on all of the dependencies
          (meaning the transitive closure of the direct dependency
          relation) in their .UO form, not just .UI *)
-      val get_direct_dependencies =
-          get_direct_dependencies {incinfo = incinfo,
-                                   depdir =
-                                     HFS_NameMunge.depdir_for (cwd_abs()),
-                                   output_functions = outputfns,
-                                   extra_targets = extra_targets()}
-      val starters = get_direct_dependencies f
+      val starters = file_dependencies0
       (* ignore theories as we don't want to depend on the script files
          behind them *)
       fun collect_all_dependencies sofar tovisit =
@@ -1633,6 +1621,7 @@ let
   val dir = hm_target.dirpart tgt and target = hm_target.filepart tgt
   val {preincludes,includes} = incinfo
   val actual_dir = hmdir.curdir()
+  val assumed = assumed_files g0 actual_dir
   (* Project augmentation: the dirs of the project that owns the
      directory being scanned -- its project dirs + external_includes --
      so Holdep can resolve unqualified `open Foo' references to a
@@ -1705,7 +1694,7 @@ let
                               | _ => false
           val secondaries =
               set_addList (get_explicit_dependencies target)
-                          (get_implicit_dependencies incinfo target)
+                          (get_implicit_dependencies incinfo assumed target)
                           |> set_addList (extra_deps runs_script)
           val _ = diag (fn _ => target_s ^ " -secondaries-> " ^
                                 set_concatWith tgt_toString ", " secondaries)
@@ -1796,7 +1785,7 @@ let
                       NONE => hm_target.empty_tgtset
                     | SOME s =>
                         get_implicit_dependencies
-                          incinfo
+                          incinfo assumed
                           (SML(Theory s))
                           handle Option => die "more_deps invariant failure"
                                | e => die (
@@ -1868,7 +1857,7 @@ let
                       (* A source may be written by a prerequisite's recipe.
                          Its compile must wait for that recipe. *)
                       val status =
-                          case (target, depnodes) of
+                          case (target, dependencies) of
                               (SML (Other _), _ :: _) =>
                                 Undecided {forced = false}
                             | _ => Succeeded
@@ -1948,15 +1937,32 @@ fun get_targets dir =
       val from_directory =
           deplist_to_set (generate_all_plausible_targets warn NONE)
       val (_, rules, _, _) = get_hmf()
-      (* A rescan can discover a library whose source is still to be made. *)
-      fun add_target (dep, _, acc) =
-          case hm_target.filepart dep of
-              Unhandled ".PHONY" => acc
-            | SML (ct as Other _) =>
-                set_add (hm_target.setFile (UO ct) dep) (set_add dep acc)
-            | _ => set_add dep acc
+      (* Classify producers before the graph adds implicit prerequisites. *)
+      fun add_target (dep, _, (targets, local_rules)) =
+          case (hm_target.filepart dep, extra_rule_for dep) of
+              (Unhandled ".PHONY", _) => (targets, local_rules)
+            | (_, NONE) => (set_add dep targets, local_rules)
+            | (_, SOME {commands = [], dependencies = []}) =>
+                (set_add dep targets, local_rules)
+            | (file, SOME _) =>
+                let
+                  val targets = set_add dep targets
+                  val targets =
+                      case file of
+                          SML (ct as Other _) =>
+                            set_add (hm_target.setFile (UO ct) dep) targets
+                        | _ => targets
+                  val local_rules =
+                      if hmdir.eqdir (hm_target.dirpart dep) dir then
+                        dep :: local_rules
+                      else local_rules
+                in
+                  (targets, local_rules)
+                end
+      val (targets, local_rules) =
+          Binarymap.foldl add_target (from_directory, []) rules
     in
-      Binarymap.foldl add_target from_directory rules
+      (targets, assumed_rule_files local_rules)
     end
 
 fun extend_graph_in_dir incinfo warn dir graph =
@@ -1964,11 +1970,11 @@ fun extend_graph_in_dir incinfo warn dir graph =
       open HM_DepGraph
       val _ = diag "builddepgraph" (fn _ =>
                        "Extending graph in directory " ^ hmdir.pretty_dir dir)
-      val dir_targets = get_targets dir
+      val (dir_targets, files) = get_targets dir
     in
       Binaryset.foldl
         (fn (t,g) => #1 (build_depgraph empty_cdset incinfo t g))
-        graph
+        (set_assumed_files dir files graph)
         dir_targets
     end
 

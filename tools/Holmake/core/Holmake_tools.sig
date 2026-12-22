@@ -282,10 +282,12 @@ sig
         (string -> unit) -> dep option -> dep list
 
 
+  val assumed_rule_files : dep list -> string Binaryset.set
+
   val get_direct_dependencies :
       {incinfo : include_info, depdir : string,
        output_functions : output_functions,
-       extra_targets : dep list } ->
+       assumed_files : string Binaryset.set } ->
       File -> dep list
   exception HolDepFailed
 

@@ -96,6 +96,7 @@ fun command_compare (NoCmd, NoCmd) = EQUAL
 type 'a t = { nodes : (node, 'a nodeInfo) Map.dict,
               target_map : (dep,node) Map.dict,
               command_map : (dir * command,node list) Map.dict,
+              rule_files : (dir, string Binaryset.set) Map.dict,
               file_hashes : (dep, string) Map.dict }
 
 
@@ -106,10 +107,20 @@ fun empty() : 'a t =
     { nodes = Map.mkDict node_compare,
       target_map = Map.mkDict hm_target.compare,
       command_map = Map.mkDict (pair_compare(hmdir.compare, command_compare)),
+      rule_files = Map.mkDict hmdir.compare,
       file_hashes = Map.mkDict hm_target.compare }
-fun fupd_nodes f ({nodes, target_map, command_map, file_hashes}: 'a t) : 'a t =
+fun fupd_nodes f
+    ({nodes, target_map, command_map, rule_files, file_hashes}: 'a t) : 'a t =
   {nodes = f nodes, target_map = target_map,
-   command_map = command_map, file_hashes = file_hashes}
+   command_map = command_map, rule_files = rule_files,
+   file_hashes = file_hashes}
+
+fun assumed_files (g : 'a t) dir =
+    Option.getOpt (Map.peek (#rule_files g, dir), empty_strset)
+fun set_assumed_files dir files (g : 'a t) : 'a t =
+    {nodes = #nodes g, target_map = #target_map g,
+     command_map = #command_map g, file_hashes = #file_hashes g,
+     rule_files = Map.insert (#rule_files g, dir, files)}
 
 fun is_theory_dat_node (nI : 'a nodeInfo) =
     case (#command nI, hm_target.filepart (#target nI)) of
@@ -119,7 +130,7 @@ fun is_theory_dat_node (nI : 'a nodeInfo) =
 fun peek_file_hash (g : 'a t) d = Map.peek (#file_hashes g, d)
 fun fupd_file_hashes f (g : 'a t) : 'a t =
     {nodes = #nodes g, target_map = #target_map g,
-     command_map = #command_map g,
+     command_map = #command_map g, rule_files = #rule_files g,
      file_hashes = f (#file_hashes g)}
 
 fun set_file_hash g d h = fupd_file_hashes (fn m => Map.insert (m, d, h)) g
@@ -166,6 +177,7 @@ fun add_node (nI : 'a nodeInfo) (g :'a t) =
         ({ nodes = Map.insert(#nodes g,n,nI),
            target_map = Map.insert(#target_map g, #target nI, n),
            command_map = extend_map_list (#command_map g) (#dir nI,copt) n,
+           rule_files = #rule_files g,
            file_hashes = #file_hashes g },
          n)
       end
@@ -218,6 +230,7 @@ fun updnode_fully (n, nInfo) (g : 'a t) : 'a t =
         {nodes = Map.insert (#nodes g, n, nInfo),
          target_map = #target_map g,
          command_map = reindex_command (n, old_nI, nInfo) (#command_map g),
+         rule_files = #rule_files g,
          file_hashes = #file_hashes g}
 
 (* The external prerequisites of a command group. *)
@@ -499,14 +512,10 @@ fun rescan_theory_deps {diag, tgtfatal, on_pending} (nI : 'a nodeInfo) g =
             val resolve = hm_target.filestr_to_tgt_in_dir dir
             fun scan uo g =
                 let
-                  fun buildable file =
-                      case Option.mapPartial (peeknode g)
-                               (target_node g (resolve file)) of
-                          SOME info => #command info <> NoCmd orelse
-                                       not (null (#dependencies info))
-                        | NONE => false
+                  val files = assumed_files g dir
                   val {deps, ...} = Holdep.main
-                    {assumes = buildable, includes = preincludes @ includes,
+                    {assumes = fn file => Binaryset.member (files, file),
+                     includes = preincludes @ includes,
                      diag = fn f => diag (f ()), fname = thy ^ "Theory.sml"}
                   fun add (path, g) =
                       let val target = resolve path

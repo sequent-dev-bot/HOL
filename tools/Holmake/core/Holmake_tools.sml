@@ -1220,14 +1220,10 @@ in
 end
 
 (* dependency analysis *)
-exception HolDepFailed
-fun runholdep {ofs, extras, includes, arg, destination} = let
-  val {chatty, diag, warn, ...} : output_functions = ofs
-  val diagK = diag "holdep" o K
-  val _ = chatty ("Analysing "^fromFile arg)
-  fun buildables tgt  = let
-    val d = hm_target.dirpart tgt val f = hm_target.filepart tgt
-    val files =
+fun assumed_rule_files targets = let
+  fun products tgt =
+      let val f = hm_target.filepart tgt
+      in
         case f of
           SML (ss as Script t) => [UI ss, UO ss, SML (Theory t), DAT t,
                                    SIG (Theory t), UI (Theory t),
@@ -1236,15 +1232,31 @@ fun runholdep {ofs, extras, includes, arg, destination} = let
         | SIG ss => [UI ss, f]
         | ART (RawArticle s) => [ART (ProcessedArticle s), f]
         | x => [x]
-  in
-    map fromFile files
-  end
-  val buildable_extras = List.concat (map buildables extras)
-  val _ = diagK ("Running Holdep on "^fromFile arg^" with includes = [" ^
-                 String.concatWith ", " includes ^ "], assumes = [" ^
-                 String.concatWith ", " buildable_extras ^"]")
+      end
+in
+  Binaryset.addList (Binaryset.empty String.compare,
+                     map fromFile (List.concat (map products targets)))
+end
+
+val assumptions_prefix = "# Holmake assumes "
+fun assumptions_header files = let
+  val names = map (fn f => "\"" ^ String.toString f ^ "\"")
+                  (Binaryset.listItems files)
+in
+    assumptions_prefix ^
+    String.concatWith " " names ^ "\n"
+end
+
+exception HolDepFailed
+fun runholdep {ofs, assumed_files, includes, arg, destination, header} = let
+  val {chatty, diag, warn, ...} : output_functions = ofs
+  val _ = chatty ("Analysing "^fromFile arg)
+  val _ = diag "holdep" (fn _ =>
+      "Running Holdep on "^fromFile arg^" with includes = [" ^
+      String.concatWith ", " includes ^ "], assumes = [" ^
+      String.concatWith ", " (Binaryset.listItems assumed_files) ^ "]")
   val holdep_result =
-    Holdep.main {assumes = fn f => List.exists (fn e => e = f) buildable_extras,
+    Holdep.main {assumes = fn f => Binaryset.member (assumed_files, f),
                  diag = diag "holdep",
                  includes = includes, fname = fromFile arg}
     handle Holdep.Holdep_Error s =>
@@ -1255,13 +1267,15 @@ fun runholdep {ofs, extras, includes, arg, destination} = let
                  raise HolDepFailed)
   val _ = createDirIfNecessary (OS.Path.dir (normPath destination))
   val outstr = openOut (normPath destination)
+  val contents = header ^ Holdep.encode_for_HOLMKfile holdep_result
 in
-  output(outstr, Holdep.encode_for_HOLMKfile holdep_result);
+  output(outstr, contents);
   closeOut outstr;
   (* the depfile now exists; record its mtime so a subsequent staleness
      check sees the modtime of the freshly-written file instead of a
      memoised absence *)
-  record_modTime destination
+  record_modTime destination;
+  contents
 end
 
 (* pull out a list of files that target depends on from depfile.  *)
@@ -1290,35 +1304,31 @@ fun holdep_arg (UO c) = SOME (SML c)
 fun mk_depfile_name depdir s = fullPath [depdir, s^".d"]
 
 
-fun get_dependencies_from_file_in_dir base depfile = let
-  open hm_target
-  fun get_whole_file s = let
-    val instr = openIn (normPath s)
-  in
-    inputAll instr before closeIn instr
-  end
-  fun parse_result s = let
-    val lines = String.fields (fn c => c = #"\n") (collapse_bslash_lines s)
-    fun process_line line = let
-      val (lhs0, rhs0) = Substring.splitl (fn c => c <> #":")
-                                          (Substring.full line)
-      val lhs = Substring.string lhs0
+fun read_depfile path = let
+  val instr = openIn (normPath path)
+in
+  inputAll instr before closeIn instr
+end
+
+fun dependencies_from_text base text = let
+  val lines = String.fields (fn c => c = #"\n") (collapse_bslash_lines text)
+  fun process_line line =
+    if String.isPrefix assumptions_prefix line then []
+    else let
+      val (_, rhs0) = Substring.splitl (fn c => c <> #":")
+                                       (Substring.full line)
       val rhs = Substring.string (Substring.slice(rhs0, 1, NONE))
         handle Subscript => ""
     in
-      map (filestr_to_tgt_in_dir base) (realspace_delimited_fields rhs)
+      map (hm_target.filestr_to_tgt_in_dir base)
+          (realspace_delimited_fields rhs)
     end
-  in
-    List.concat (map process_line lines)
-  end
 in
-  parse_result (get_whole_file depfile)
+  List.concat (map process_line lines)
 end
 
-fun get_dependencies_from_file depfile =
-    get_dependencies_from_file_in_dir (hmdir.curdir()) depfile
-
-
+fun get_dependencies_from_file_in_dir base depfile =
+    dependencies_from_text base (read_depfile depfile)
 
 
 (* f1 forces an update of f2 iff f1 exists and is strictly newer.  The
@@ -1346,10 +1356,10 @@ fun (d1 cached_depforces_update_of d2) =
     tgt_toString d1 cached_forces_update_of tgt_toString d2
 
 
-fun get_direct_dependencies {incinfo,depdir,output_functions,extra_targets} f =
-let
+fun get_direct_dependencies {incinfo,depdir,output_functions,assumed_files} =
+let val header = assumptions_header assumed_files
+in fn f => let
   open hm_target
-  val fname = fromFile f
   val arg = holdep_arg f  (* arg is file to analyse for dependencies *)
   val {includes,preincludes} = incinfo
 in
@@ -1358,21 +1368,21 @@ in
     val argname = fromFile arg
     val depfile = mk_depfile_name depdir argname
     val allincs = preincludes @ includes
-    val _ =
-      if argname cached_forces_update_of depfile then
-        runholdep {ofs = output_functions, extras = extra_targets,
-                   includes = allincs, arg = arg,
-                   destination = depfile}
-      else ()
-    val phase1 : hm_target.t list =
-      (* circumstances can arise in which the dependency file won't be
-         built, and won't exist; mainly because the file we're trying to
-         compute dependencies for doesn't exist either.  In this case, we
-         can only return the empty list *)
-      if exists_readable depfile then
-        get_dependencies_from_file depfile
-      else
-        []
+    fun analyse () =
+        runholdep {ofs = output_functions, assumed_files = assumed_files,
+                   includes = allincs, arg = arg, destination = depfile,
+                   header = header}
+    val contents =
+        if argname cached_forces_update_of depfile then analyse ()
+        else let
+          val saved = if exists_readable depfile then read_depfile depfile
+                      else ""
+        in
+          if String.isPrefix header saved then saved
+          else if isSome (cached_modTime argname) then analyse ()
+          else ""
+        end
+    val phase1 = dependencies_from_text (hmdir.curdir()) contents
     fun sigcheck x =
         mapFind (fn tgt => cached_tgtexists tgt andalso
                            List.all (fn tgt' => tgt' <> tgt) phase1)
@@ -1390,6 +1400,7 @@ in
   end
   else
     []
+end
 end
 
 type 'a set = 'a Binaryset.set

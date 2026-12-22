@@ -80,6 +80,10 @@ sig
   val updnode_tgtstatus : node * target_status -> 'a t -> 'a t
   val updnode_fully : node * 'a nodeInfo -> 'a t -> 'a t
 
+  (* Local filenames provided by the directory's Holmakefile rules. *)
+  val assumed_files : 'a t -> dir -> string Binaryset.set
+  val set_assumed_files : dir -> string Binaryset.set -> 'a t -> 'a t
+
   (* Add edges discovered in a generated theory's source after export.
      Report newly needed prerequisites that --no_prereqs excluded, and
      notify the scheduler of newly pending targets. *)

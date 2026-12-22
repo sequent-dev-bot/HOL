@@ -554,6 +554,71 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
 
 val _ = if Systeml.ML_SYSNAME <> "poly" then () else
     let
+      val _ = tprint "Rescans recognise effective local source rules"
+      val hol = Globals.HOLDIR ++ "bin" ++ "hol"
+      val fixtures = Globals.HOLDIR ++ "src" ++ "1" ++ "theory_tests"
+      val script = read_file (fixtures ++ "addMLdep1Script.sml")
+      val library = "structure MLdepLib = struct val x = 3 end\n"
+      val cases =
+          [("empty", "MLdepLib.sml: $(GEN)\n"),
+           ("recipe", "MLdepLib.sml: template\n\tcp $< $@\n"),
+           ("prerequisites",
+            "MLdepLib.sml: stamp\nstamp: template\n\
+            \\tcp $< MLdepLib.sml\n\ttouch $@\n")]
+      fun check jobs (name, rule) =
+          let
+            val dir = scratch ++ ("source-" ^ name ^ "-" ^ Int.toString jobs)
+            val _ = OS.FileSys.mkDir dir
+            fun build restored =
+                let
+                  val work = dir ++ (if restored then "restore" else "seed")
+                  val _ = OS.FileSys.mkDir work
+                  val _ = HOLFileSys.chDir work
+                  val _ = OS.FileSys.mkDir "lib"
+                  val _ = write_file "Holmakefile" ("INCLUDES = lib\n" ^ rule)
+                  val _ = write_file "addMLdep1Script.sml" script
+                  val _ = if name = "empty"
+                          then write_file "lib/MLdepLib.sml" library
+                          else write_file "template" library
+                  val _ = write_file "read.sml"
+                      "val _ = load \"addMLdep1Theory\";\n\
+                      \val _ = if MLdepLib.x = 3 then ()\n\
+                      \        else raise Fail \"Unexpected library value\"\n"
+                  val hm = [Holmake] @ holstate_args @
+                      ["--use-cache", "--cache-dir=" ^ (dir ++ "cache"),
+                       "--rebuild=cachekey", "-d", "-j" ^ Int.toString jobs,
+                       "addMLdep1Theory.uo"]
+                  fun check_load () =
+                      let
+                        val built = Systeml.systeml_out
+                             {outfile = "build.log"} hm
+                        val _ = if OS.Process.isSuccess built then ()
+                                else die (read_file "build.log")
+                      in
+                        if OS.Process.isSuccess (Systeml.systeml_out
+                            {outfile = "loaded"}
+                            ([hol, "run"] @ holstate_args @ ["read.sml"]))
+                        then () else die (read_file "loaded")
+                      end
+                  val _ = check_load ()
+                  val log = read_file "build.log"
+                  val _ = if not restored orelse
+                             String.isSubstring "Cache hit" log orelse
+                             String.isSubstring " CACHED" log then ()
+                          else die ("Expected shared cache restore:\n" ^ log)
+                in
+                  check_load ()
+                end
+          in
+            List.app build [false, true]
+          end
+    in
+      List.app (fn jobs => List.app (check jobs) cases) [1, 2];
+      OK()
+    end
+
+val _ = if Systeml.ML_SYSNAME <> "poly" then () else
+    let
       val _ = tprint "A theory loaded by fastbuild changes the script key"
       val hol = Globals.HOLDIR ++ "bin" ++ "hol"
       fun check jobs =
