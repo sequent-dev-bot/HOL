@@ -75,7 +75,8 @@ val childScript =
 fun rm_rf path =
     let
       fun rm p =
-          if OS.FileSys.isDir p handle OS.SysErr _ => false then
+          if (not (OS.FileSys.isLink p) andalso OS.FileSys.isDir p)
+               handle OS.SysErr _ => false then
             (let val strm = OS.FileSys.openDir p
                  fun loop () =
                      case OS.FileSys.readDir strm of
