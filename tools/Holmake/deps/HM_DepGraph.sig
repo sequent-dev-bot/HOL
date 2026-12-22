@@ -109,6 +109,8 @@ sig
   val find_nodes_by_command : 'a t -> dir * command -> node list
   val script_nodes : 'a t -> dir -> string -> node list
   val outside_deps : 'a t -> node list -> (node * dep) list
+  val command_dependencies : 'a t -> 'a nodeInfo -> (node * dep) list
+    (* Includes the external prerequisites of every script output. *)
   val mkneeded : dep list -> 'a t -> 'a t
   val mk_dirneeded : (string -> unit) -> Holmake_tools.hmdir.t -> 'a t -> 'a t
     (* Restricts a `--no_prereqs' run to directory d: a node outside it

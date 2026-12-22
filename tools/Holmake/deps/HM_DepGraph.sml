@@ -502,7 +502,8 @@ fun rescan_theory_deps {diag, tgtfatal, on_pending} (nI : 'a nodeInfo) g =
                   fun buildable file =
                       case Option.mapPartial (peeknode g)
                                (target_node g (resolve file)) of
-                          SOME info => #command info <> NoCmd
+                          SOME info => #command info <> NoCmd orelse
+                                       not (null (#dependencies info))
                         | NONE => false
                   val {deps, ...} = Holdep.main
                     {assumes = buildable, includes = preincludes @ includes,

@@ -490,7 +490,9 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val _ = List.app OS.FileSys.mkDir ["producer", "lib"]
             val _ = write_file "Holmakefile" "INCLUDES = producer\n"
             val _ = write_file "producer/Holmakefile"
-                "INCLUDES = ../lib\nGeneratedDep.sml: template\n\tcp $< $@\n"
+                "INCLUDES = ../lib\nGeneratedDep.sml: generated.stamp\n\
+                \generated.stamp: template\n\
+                \\tcp $< GeneratedDep.sml\n\ttouch $@\n"
             val _ = write_file "producer/template"
                 "structure GeneratedDep = struct val x = 5 end\n"
             val _ = write_file "producer/addMLdep1Script.sml"
@@ -559,7 +561,15 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val dir = scratch ++ ("fast-config-j" ^ Int.toString jobs)
             val _ = OS.FileSys.mkDir dir
             val _ = HOLFileSys.chDir dir
-            val _ = write_file "Holmakefile" "Generated.sml: *configScript.sml\n"
+            val _ = write_file "Holmakefile"
+                "Generated.sml: *emitScript.sml\n\
+                \emitTheory.dat: parentTheory.uo\n"
+            val _ = write_file "emitScript.sml"
+                "Theory emit[bare]\nAncestors bool\n\
+                \val out = TextIO.openOut \"Generated.sml\"\n\
+                \val _ = TextIO.output (out,\n\
+                \  \"structure Generated = struct val ready = () end\\n\")\n\
+                \val _ = TextIO.closeOut out\n"
             val _ = write_file "fastbuild.sml"
                 "val _ = Generated.ready\n\
                 \val _ = Globals.goal_line := Bool.toString (Term.aconv\n\
@@ -583,18 +593,17 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                      ([hol, "run"] @ holstate_args @ ["read.sml"])) andalso
                    String.isSuffix (expected ^ "\n") (read_file "loaded")
                 then () else die "Loaded theory did not match the startup value"
-            fun check_value value =
+            fun write_theory thy value =
+                write_file (thy ^ "Script.sml")
+                    ("Theory " ^ thy ^ "[bare]\nAncestors bool\n" ^
+                     "Theorem value = Thm.REFL boolSyntax." ^ value ^ "\n")
+            val _ = write_theory "parent" "F"
+            fun check_value value parent_value =
                 let
-                  val _ = write_file "configScript.sml"
-                      ("Theory config[bare]\nAncestors bool\n" ^
-                       "val _ = Theory.save_thm (\"value\", Thm.REFL boolSyntax." ^
-                       value ^ ")\n" ^
-                       "val out = TextIO.openOut \"Generated.sml\"\n\
-                       \val _ = TextIO.output (out,\n\
-                       \  \"structure Generated = struct val ready = () end\\n\")\n\
-                       \val _ = TextIO.closeOut out\n")
+                  val _ = write_theory "config" value
                   val _ = build ["fastbuild.uo"]
                   val _ = OS.FileSys.remove "Generated.sml"
+                  val _ = write_theory "parent" parent_value
                   val _ = build ["--fast", "Generated.uo"]
                   fun verify () =
                       (build ["--fast", "baseTheory.uo"]; read_expected value)
@@ -607,8 +616,8 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                 in
                   after_repeat
                 end
-            val before_key = check_value "F"
-            val after_key = check_value "T"
+            val before_key = check_value "F" "T"
+            val after_key = check_value "T" "F"
           in
             if before_key <> after_key then ()
             else die "Startup theory data did not change the script key"

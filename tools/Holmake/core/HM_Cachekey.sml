@@ -236,7 +236,8 @@ fun startup_requires_theory g roots thy =
                       NONE => false
                     | SOME nI =>
                         builds_script {command = #command nI, dir = #dir nI}
-                        orelse List.exists (visit o #2) (#dependencies nI)
+                        orelse List.exists (visit o #2)
+                                 (HM_DepGraph.command_dependencies g nI)
             in
               is_theory_product dep orelse is_theory_product actual orelse
               graph_dependencies dep orelse

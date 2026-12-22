@@ -1864,17 +1864,22 @@ let
               else
                 case starred_dep of
                     NONE =>
-                    (* No commands anywhere for this target, so nothing
-                       will ever run for it: an aggregate -- a phony
-                       `all', or a rule that only names prerequisites.
-                       Succeeded, as before; there is nothing to
-                       decide. *)
-                    ({target = tgt, seqnum = 0, phony = is_phony,
-                      status = Succeeded, command = NoCmd, extra = extra,
-                      dir = rh,
-                      mtime = tgt_mtime,
-                      local_parallelism_limit = limit_for_dir rh,
-                      dependencies = depnodes}, g1)
+                    let
+                      (* A source may be written by a prerequisite's recipe.
+                         Its compile must wait for that recipe. *)
+                      val status =
+                          case (target, depnodes) of
+                              (SML (Other _), _ :: _) =>
+                                Undecided {forced = false}
+                            | _ => Succeeded
+                    in
+                      ({target = tgt, seqnum = 0, phony = is_phony,
+                        status = status, command = NoCmd, extra = extra,
+                        dir = rh,
+                        mtime = tgt_mtime,
+                        local_parallelism_limit = limit_for_dir rh,
+                        dependencies = depnodes}, g1)
+                    end
                   | SOME s =>
                     let
                       val fp = OS.Path.concat (hmdir.toAbsPath actual_dir, s)
