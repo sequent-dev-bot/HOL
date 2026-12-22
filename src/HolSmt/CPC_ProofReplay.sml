@@ -24461,9 +24461,21 @@ local
          ceiling-as-negated-floor spelling without a dedicated bridge rung. *)
       val canonical_context = index_context
         (SmtReplayCanon.cpc_canon_rule o Thm.ASSUME)
+      val lexical_conv = Conv.THENC
+        (Library.lexical_let_conv, SmtReplayCanon.cpc_canon_conv)
+      val lexical_context = index_context
+        (Conv.CONV_RULE lexical_conv o Thm.ASSUME)
+      val has_lexical_let = Susp.delay (fn () =>
+        List.exists (Library.contains_const boolSyntax.let_tm) context)
       fun prove_canonical_hyp hyp =
         let
-          val theorem = canonical_context (SmtReplayCanon.cpc_canon_conv hyp)
+          fun lexical () =
+            if Susp.force has_lexical_let then
+              lexical_context (lexical_conv hyp)
+            else raise ERR "remove_extra_hyps" "no lexical LET in context"
+          val theorem = SmtResource.or_else
+            (fn () => canonical_context (SmtReplayCanon.cpc_canon_conv hyp))
+            lexical
         in
           profile_event "CPC(canon:assumption-interface)";
           theorem

@@ -2343,13 +2343,16 @@ local
     let val curry = Conv.REWR_CONV AND_IMP_INTRO_SYM
     in Conv.THENC (curry, Conv.TOP_DEPTH_CONV curry) end
 
-  val assertion_encoding_conv =
+  val assertion_surface_conv =
     Conv.QCONV (Conv.DEPTH_CONV (Conv.FIRST_CONV
       (ALL_DISTINCT_CONV :: assertion_word_literal_conv ::
        assertion_char_literal_conv :: assertion_curry_conv ::
        List.map Conv.REWR_CONV
          (wordsTheory.w2w_id :: assertion_unit_rewrites @
           assertion_set_rewrites @ assertion_sequence_rewrites))))
+
+  val assertion_encoding_conv = Conv.THENC
+    (Library.lexical_let_conv, assertion_surface_conv)
 
   val signed_count_echo_conv = Susp.delay (fn () =>
     let

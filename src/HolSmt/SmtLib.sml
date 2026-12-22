@@ -1439,30 +1439,42 @@ local
     let
       fun not_a_let () = Feedback.mk_HOL_ERR "pairSyntax" "dest_anylet"
         "not a \"let\"-term"
-      fun fallback action next = action () handle Feedback.HOL_ERR _ => next ()
-      fun zip [] [] = []
-        | zip (left :: lefts) (right :: rights) =
-            (left,right) :: zip lefts rights
-        | zip _ _ = raise not_a_let ()
-      fun simple current =
-        let val (function,value) = boolSyntax.dest_let current
-            val (variable,body) = Term.dest_abs function
-        in ([(variable,value)],body) end
-      fun paired current =
-        let val (variable,value,body) = pairSyntax.dest_plet current
-        in ([(variable,value)],body) end
+      fun peel [] body = ([],body)
+        | peel (value :: values) function =
+            let
+              val (pattern,rest) = pairSyntax.dest_pabs function
+              val (bindings,body) = peel values rest
+            in ((pattern,value) :: bindings,body) end
+      fun split_pair value =
+        case Lib.total pairSyntax.dest_pair value of
+          SOME components => components
+        | NONE =>
+            let
+              val (left_ty,right_ty) =
+                pairSyntax.dest_prod (Term.type_of value)
+              val left = Term.genvar left_ty
+              val right = Term.genvar right_ty
+              fun select variable =
+                pairSyntax.mk_pair_case {pairtm = value,
+                  ftm = Term.list_mk_abs ([left,right],variable)}
+            in (select left,select right) end
+      fun flatten ((pattern,value), bindings) =
+        if Term.is_var pattern then (pattern,value) :: bindings
+        else
+          let
+            val (left,right) = pairSyntax.dest_pair pattern
+            val (first,second) = split_pair value
+          in flatten ((left,first), flatten ((right,second), bindings)) end
       fun parallel current values =
         let val (function,value) = boolSyntax.dest_let current
         in if boolSyntax.is_let function then
             parallel function (value :: values)
-          else
-            let val (variables,body) = pairSyntax.strip_pabs function
-            in (zip variables (value :: values),body) end
+          else peel (value :: values) function
         end
     in
-      fallback (fn () => simple term)
-        (fn () => fallback (fn () => paired term)
-          (fn () => parallel term []))
+      let
+        val (bindings,body) = parallel term []
+      in (List.foldr flatten [] bindings,body) end
       handle Feedback.HOL_ERR _ => raise not_a_let ()
     end
 
@@ -1679,72 +1691,16 @@ local
     if is_bag_type tm andalso not (mem_aconv tm terms) then tm :: terms
     else terms
 
-  (* The collection inventory opens LET bodies and literal abstractions.
-     Keep their binders distinct from unrelated marked variables. *)
-  fun scope_bag_variables dialect (goal as (assumptions, conclusion)) =
-    let
-      val roots = conclusion :: assumptions
-      val has_let = List.exists (Library.contains_const boolSyntax.let_tm) roots
-    in
-      if (has_let orelse dialect = Standard27) andalso
-         List.exists (Library.exists_shared_subterm
-           (fn tm => Term.is_abs tm andalso is_parsed_bag_literal tm)) roots
-      then
-        let
-          val used = ref Term.empty_varset
-          fun reserve term =
-            (if Term.is_var term then used := HOLset.add (!used, term)
-             else ();
-             false)
-          val _ = List.app (ignore o
-            Library.exists_shared_atom (Lib.K false) reserve) roots
-          fun fresh_name ty =
-            let val variable = Term.genvar ty in
-              if HOLset.member (!used, variable) then fresh_name ty
-              else #1 (Term.dest_var variable)
-            end
-          val rewritten = SmtPointerTable.new
-            {hint = SmtReplayImport.pointer_code 4, initial = 31,
-             plateau = 4093}
-          fun rename_abs rename_body term =
-            let
-              val name = fresh_name (Term.type_of (Term.bvar term))
-              val (variable, body) = Term.dest_abs (Term.rename_bvar name term)
-            in Term.mk_abs (variable, rename_body body) end
-          fun rename tm =
-            if Term.is_abs tm then
-              SmtPointerTable.memo rewritten tm (fn () =>
-                if has_let orelse is_parsed_bag_literal tm then
-                  rename_abs rename tm
-                else
-                  let val (variable, body) = Term.dest_abs tm
-                  in Term.mk_abs (variable, rename body) end)
-            else if Term.is_comb tm then
-              let val (rator, rand) = Term.dest_comb tm
-              in
-                if same_const boolSyntax.let_tm rator then
-                  Term.mk_comb (rator, rename_let_function rand)
-                else SmtPointerTable.memo rewritten tm (fn () =>
-                  Term.mk_comb (rename rator, rename rand))
-              end
-            else tm
-          (* Distinct LET applications may share their function. Rename
-             its binder spine per application, including paired lets. *)
-          and rename_let_function tm =
-            if Term.is_abs tm then rename_abs rename_let_function tm
-            else if boolSyntax.is_let tm then
-              let val (function, value) = boolSyntax.dest_let tm
-              in
-                boolSyntax.mk_let (rename_let_function function, rename value)
-              end
-            else if Term.is_comb tm andalso
-                    same_const pairSyntax.uncurry_tm (Term.rator tm) then
-              Term.mk_comb (Term.rator tm,
-                rename_let_function (Term.rand tm))
-            else rename tm
-        in ((List.map rename assumptions, rename conclusion), has_let) end
-      else (goal, false)
-    end
+  fun datatype_case_head head =
+    Term.is_const head andalso
+    not (same_const head boolSyntax.conditional) andalso
+    (case Lib.total Type.dom_rng (Term.type_of head) of
+       NONE => false
+     | SOME (domain,_) =>
+         case TypeBase.fetch domain of
+           SOME info => same_const head (TypeBasePure.case_const_of info)
+         | NONE => false)
+    handle Feedback.HOL_ERR _ => false
 
   fun bag_literal_results definite scoped inventory =
     let
@@ -2284,6 +2240,116 @@ local
      ("smt_seq_replace_re_all", "str.replace_re_all")]
   val smt_seq_mapi_tm = holsmt_const "smt_seq_mapi"
   val smt_seq_foldli_tm = holsmt_const "smt_seq_foldli"
+  (* Opening function abstractions through different binder APIs must
+     preserve their identity in the collection inventory and emitter. *)
+  fun function_binders_need_scope roots =
+    let
+      val binders = ref (Redblackmap.mkDict Term.compare)
+      fun inspect term =
+        if Term.is_abs term andalso
+           is_function_type (Term.type_of (Term.bvar term)) then
+          let val (variable,_) = Term.dest_abs term in
+            case Redblackmap.peek (!binders,variable) of
+              NONE => (binders := Redblackmap.insert (!binders,variable,term);
+                       false)
+            | SOME other => not (Portable.pointer_eq (other,term))
+          end
+        else false
+      val repeated = List.exists (Library.exists_shared_subterm inspect) roots
+      fun scalar_quantifier head =
+        (same_const boolSyntax.universal head orelse
+         same_const boolSyntax.existential head) andalso
+        not (is_function_type
+          (#1 (Type.dom_rng (#1 (Type.dom_rng (Term.type_of head))))))
+      fun bulk_or_case head =
+        datatype_case_head head orelse scalar_quantifier head orelse
+        List.exists (same_const head)
+          [seq_foldl_tm, smt_seq_mapi_tm, smt_seq_foldli_tm]
+    in
+      repeated orelse
+      (Redblackmap.numItems (!binders) > 0 andalso
+       (List.exists (Library.exists_shared_atom (Lib.K false) bulk_or_case)
+          roots orelse
+        isSome (HOLset.find
+          (fn variable => Redblackmap.inDomain (!binders,variable))
+          (SmtReplayImport.FVL_dag roots Term.empty_varset))))
+    end
+
+  fun scope_bag_variables dialect (goal as (assumptions, conclusion)) =
+    let
+      val roots = conclusion :: assumptions
+      val has_let =
+        List.exists (Library.contains_const boolSyntax.let_tm) roots
+      val scope_literals = (has_let orelse dialect = Standard27) andalso
+        List.exists (Library.exists_shared_subterm
+          (fn tm => Term.is_abs tm andalso is_parsed_bag_literal tm)) roots
+    in
+      if has_let orelse scope_literals orelse function_binders_need_scope roots
+      then
+        let
+          val used = ref (HOLset.empty String.compare)
+          fun reserve term =
+            (if Term.is_var term then
+               used := HOLset.add (!used, #1 (Term.dest_var term))
+             else ();
+             false)
+          val _ = List.app (ignore o
+            Library.exists_shared_atom (Lib.K false) reserve) roots
+          fun fresh_name ty =
+            let val name = #1 (Term.dest_var (Term.genvar ty)) in
+              if HOLset.member (!used, name) then fresh_name ty
+              else (used := HOLset.add (!used, name); name)
+            end
+          val next_scope = ref 0
+          val rewritten = SmtPointerTable.new
+            {hint = fn (scope,tm) =>
+               Word.xorb (Word.fromInt scope,
+                 SmtReplayImport.pointer_code 4 tm),
+             initial = 31, plateau = 4093}
+          fun same_scope ((s,tm),(s',tm')) =
+            s = s' andalso Portable.pointer_eq (tm,tm')
+          fun open_abs fresh rename_body term =
+            let
+              val opened = if fresh then
+                Term.rename_bvar (fresh_name (Term.type_of (Term.bvar term)))
+                  term
+                else term
+              val (variable, body) = Term.dest_abs opened
+              val _ = next_scope := !next_scope + 1
+            in Term.mk_abs (variable, rename_body (!next_scope) body) end
+          fun rename scope tm =
+            if Term.is_abs tm then
+              open_abs (is_function_type (Term.type_of (Term.bvar tm)) orelse
+                (scope_literals andalso
+                 (has_let orelse is_parsed_bag_literal tm))) rename tm
+            else if Term.is_comb tm then
+              let val (rator, rand) = Term.dest_comb tm in
+                if same_const boolSyntax.let_tm rator then
+                  Term.mk_comb (rator, rename_let_function scope rand)
+                else SmtPointerTable.memo_with same_scope rewritten (scope,tm)
+                  (fn () =>
+                    Term.mk_comb (rename scope rator, rename scope rand))
+              end
+            else tm
+          (* Distinct LET applications may share their function. Rename
+             its binder spine per application, including paired lets. *)
+          and rename_let_function scope tm =
+            if Term.is_abs tm then open_abs true rename_let_function tm
+            else if boolSyntax.is_let tm then
+              let val (function, value) = boolSyntax.dest_let tm in
+                boolSyntax.mk_let (rename_let_function scope function,
+                  rename scope value)
+              end
+            else if Term.is_comb tm andalso
+                    same_const pairSyntax.uncurry_tm (Term.rator tm) then
+              Term.mk_comb (Term.rator tm,
+                rename_let_function scope (Term.rand tm))
+            else rename scope tm
+        in ((List.map (rename 0) assumptions, rename 0 conclusion),
+            has_let) end
+      else (goal, false)
+    end
+
   val z3_sequence_heads = List.map #1 z3_sequence_operators
   val z3_sequence_names = List.map (#Name o Term.dest_thy_const)
     z3_sequence_heads
@@ -2302,17 +2368,11 @@ local
 
   fun collection_symbol head =
     let
-      fun case_head () =
-        let val (domain,_) = Type.dom_rng (Term.type_of head)
-        in case TypeBase.fetch domain of
-            SOME info => same_const head (TypeBasePure.case_const_of info)
-          | NONE => false end
-        handle Feedback.HOL_ERR _ => false
       val builtin = Term.is_const head andalso
         let val {Thy,Name,...} = Term.dest_thy_const head
         in Redblackset.member (builtin_const_names,(Thy,Name)) end
     in (Term.is_var head orelse Term.is_const head) andalso
-      not (builtin orelse case_head () orelse
+      not (builtin orelse datatype_case_head head orelse
         List.exists (same_const head) (seq_length_tm :: native_sequence_heads)
         orelse same_const head boolSyntax.conditional orelse
         same_const head boolSyntax.equality orelse
@@ -2326,8 +2386,9 @@ local
   fun collection_closure_inventory dialect roots inventory =
     Susp.delay (fn () =>
       let val terms = Susp.force inventory in
-        if dialect = Standard27 andalso List.exists
-            (fn tm => Term.is_abs tm andalso is_parsed_bag_literal tm) terms
+        if List.exists (fn tm => boolSyntax.is_let tm orelse
+             (dialect = Standard27 andalso Term.is_abs tm andalso
+              is_parsed_bag_literal tm)) terms
         then
           let
             fun walk (tm, acc) =
@@ -5154,6 +5215,25 @@ local
     commit_error : exn -> exn
   }
 
+  (* Collection inference opens abstractions individually. Open quantifiers
+     over functions the same way so that both paths use the same head keys. *)
+  fun strip_collection_binder is_binder strip tm =
+    let
+      val prefix as (variables,_) = strip tm
+      fun gather used bound current =
+        if is_binder current then
+          let val (variable,body) = Term.dest_abs (Term.rand current) in
+            (* An unused outer binder can have the same key as an inner one. *)
+            if HOLset.member (used,variable) then (List.rev bound,current)
+            else gather (HOLset.add (used,variable)) (variable::bound) body
+          end
+        else (List.rev bound,current)
+    in
+      if List.exists (is_function_type o Term.type_of) variables
+      then gather Term.empty_varset [] tm
+      else prefix
+    end
+
   val term_translation_operations : Term.term term_translation_operations = {
     type_of = (Term.type_of),
     is_var = (Term.is_var),
@@ -5175,8 +5255,10 @@ local
     term_to_string = (Hol_pp.term_to_string),
     is_forall = (boolSyntax.is_forall),
     is_exists = (boolSyntax.is_exists),
-    strip_forall = (boolSyntax.strip_forall),
-    strip_exists = (boolSyntax.strip_exists),
+    strip_forall = strip_collection_binder
+      boolSyntax.is_forall boolSyntax.strip_forall,
+    strip_exists = strip_collection_binder
+      boolSyntax.is_exists boolSyntax.strip_exists,
     dest_let = (dest_carrier_let),
     beta_reduce = (fn t => boolSyntax.rhs (Thm.concl (Drule.LIST_BETA_CONV t))
       handle Feedback.HOL_ERR _ => t),
@@ -10721,10 +10803,27 @@ end
     | Z3SymbolicCons of Term.term * Term.term
     | Z3PartialRanked of Term.term * Term.term list * Type.hol_type list
 
+  fun paired_let_pattern pending tm =
+    pending > 0 andalso pairSyntax.is_uncurry tm andalso pairSyntax.is_pabs tm
+
+  (* Count patterns still bound by enclosing parallel LETs. An UNCURRY
+     in that spine introduces two patterns in place of one. *)
+  fun roundtrip_argument_patterns pending tm head arguments =
+    case arguments of
+      [] => []
+    | first :: rest =>
+        let val first_pending =
+          if paired_let_pattern pending tm then pending + 1
+          else if same_const head boolSyntax.let_tm andalso not (null rest)
+          then (case rest of [_] => pending + 1 | _ => 1)
+          else 0
+        in (first_pending,first) :: List.map (fn arg => (0,arg)) rest end
+
   (* Recognition is proof-free.  In particular, a malformed proof below is
      never permitted to turn an admitted expansion back into UNCHANGED. *)
-  fun recognize_z3_roundtrip_expansion tm =
-    if realSyntax.is_inv tm then
+  fun recognize_z3_roundtrip_expansion pending tm =
+    if paired_let_pattern pending tm then NONE
+    else if realSyntax.is_inv tm then
       SOME (Z3Inverse (realSyntax.dest_inv tm))
     else if intrealSyntax.is_INT_CEILING tm then
       SOME (Z3Ceiling (intrealSyntax.dest_INT_CEILING tm))
@@ -10758,19 +10857,22 @@ end
   (* The measure follows the emitter's maximal-application view.  Counting a
      rator prefix of a saturated application would incorrectly classify that
      prefix as an independently emitted partial symbol. *)
-  fun z3_roundtrip_measure tm =
+  fun z3_roundtrip_measure pending tm =
     let
       val contribution =
-        if Option.isSome (recognize_z3_roundtrip_expansion tm) then 1 else 0
+        if Option.isSome (recognize_z3_roundtrip_expansion pending tm)
+        then 1 else 0
     in
       if Term.is_abs tm then
         let val (_, body) = Term.dest_abs tm
-        in contribution + z3_roundtrip_measure body end
+        in contribution +
+           z3_roundtrip_measure (Int.max (0,pending-1)) body end
       else
-        let val (_, arguments) = boolSyntax.strip_comb tm
+        let val (head, arguments) = boolSyntax.strip_comb tm
         in contribution + List.foldl
-          (fn (argument, total) => z3_roundtrip_measure argument + total)
-          0 arguments
+          (fn ((patterns,argument), total) =>
+            z3_roundtrip_measure patterns argument + total)
+          0 (roundtrip_argument_patterns pending tm head arguments)
         end
     end
 
@@ -10828,23 +10930,26 @@ end
     fun changed theorem =
       let val (lhs, rhs) = boolSyntax.dest_eq (Thm.concl theorem)
       in not (Term.aconv lhs rhs) end
-    fun normalize input =
+    fun normalize pending input =
       let
         val children =
           if Term.is_abs input then
             let val (variable, body) = Term.dest_abs input
-            in Option.map (Thm.ABS variable) (normalize body) end
+            in Option.map (Thm.ABS variable)
+                 (normalize (Int.max (0,pending-1)) body) end
           else
             let
               val (head, arguments) = boolSyntax.strip_comb input
-              fun combine (argument, application) =
+              val patterned =
+                roundtrip_argument_patterns pending input head arguments
+              fun combine ((patterns,argument), application) =
                 Thm.MK_COMB (application,
-                  case normalize argument of
+                  case normalize patterns argument of
                     SOME theorem => theorem
                   | NONE => Thm.REFL argument)
               fun first_change _ [] = NONE
-                | first_change prefix (argument :: rest) =
-                    case normalize argument of
+                | first_change prefix ((patterns,argument) :: rest) =
+                    case normalize patterns argument of
                       NONE => first_change (argument :: prefix) rest
                     | SOME theorem =>
                         let val function =
@@ -10853,23 +10958,23 @@ end
                           (Thm.MK_COMB (Thm.REFL function, theorem)) rest)
                         end
             in
-              first_change [] arguments
+              first_change [] patterned
             end
         val current = case children of
             NONE => input
           | SOME theorem => Lib.snd (boolSyntax.dest_eq (Thm.concl theorem))
         val root =
-          case recognize_z3_roundtrip_expansion current of
+          case recognize_z3_roundtrip_expansion pending current of
             NONE => normalize_leaf current
           | SOME admitted =>
               let
-                val old_measure = z3_roundtrip_measure current
+                val old_measure = z3_roundtrip_measure pending current
                 val step = prove (current, admitted)
                 val (lhs, rhs) = boolSyntax.dest_eq (Thm.concl step)
                 val _ = Term.aconv lhs current orelse
                   raise ERR "z3_assertion_roundtrip_conv"
                     "admitted expansion theorem has the wrong left-hand side"
-                val new_measure = z3_roundtrip_measure rhs
+                val new_measure = z3_roundtrip_measure pending rhs
                 val _ = not (Term.aconv lhs rhs) orelse
                   raise ERR "z3_assertion_roundtrip_conv"
                     "admitted expansion theorem is alpha-unchanged"
@@ -10879,7 +10984,7 @@ end
                      Int.toString old_measure ^ " -> " ^
                      Int.toString new_measure)
               in
-                SOME (case normalize rhs of
+                SOME (case normalize pending rhs of
                         NONE => step
                       | SOME theorem => Thm.TRANS step theorem)
               end
@@ -10896,7 +11001,7 @@ end
                                | SOME expansion => expansion)
       end
   in
-    case normalize tm of NONE => Thm.REFL tm | SOME theorem => theorem
+    case normalize 0 tm of NONE => Thm.REFL tm | SOME theorem => theorem
   end
 
   local

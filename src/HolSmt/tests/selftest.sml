@@ -5108,38 +5108,41 @@ val _ = block (fn () =>
         [higher_order, quantified]),
        ("LET-bound function with bag result", [higher_order, let_bound]),
        ("Computed bound function with bag result", [higher_order, computed]),
-       ("Lambda application with bound bag-valued result", [redex]),
-       ("First-order bound function with a marked bag prefix",
-        [free_bag, shadow]),
-       ("Higher-order bound function with a marked bag prefix",
-        [higher_order, free_bag, shadow])]
+       ("Lambda application with bound bag-valued result", [redex])]
+    val raw = CVC.goal_to_SmtLib_translation
     val dropping = Thread_Data.setmp SmtLib.drop_untranslatable_assumptions
-      (SOME true) CVC.goal_to_SmtLib_translation
+      (SOME true) raw
     val guard = ``(i:int) < j``
     val conclusion = ``(i:int) <= j``
-    fun check_sent (label, asms, expected) =
+    fun check_sent translate asms expected =
       let
-        val _ = testutils.tprint label
         val goal = (asms, conclusion)
-        val (translation, _) = dropping goal
+        val (translation, query) = translate goal
+        val (sent, _) = SmtLib.sent_goal translation goal
       in
-        if ListPair.allEq (fn (kept, wanted) => Term.aconv kept wanted)
-            (#1 (SmtLib.sent_goal translation goal), expected)
-        then testutils.OK ()
-        else die "wrong premises kept"
+        if ListPair.allEq (fn (a,b) => Term.identical a b) (sent, expected)
+        then String.concat query else die "wrong premises kept"
       end
+    fun check_ordinary (label, context) =
+      (testutils.tprint label;
+       List.app (fn translate =>
+         let
+           val actual = context @ [free_bag, shadow, ordinary, guard]
+           val control = context @ [free_bag, ordinary, ordinary, guard]
+         in
+           if check_sent translate actual actual =
+              check_sent translate control control then ()
+           else die "ordinary bound function changed representation"
+         end) [raw,dropping];
+       testutils.OK ())
+    val _ = List.app check_ordinary
+      [("First-order independent bound function and free bag", []),
+       ("Higher-order independent bound function and free bag",
+        [higher_order])]
   in
-    List.app check_sent
-      [("cvc5 drops unsupported bound bag-valued premise",
-        [computed, guard], [guard]),
-       ("cvc5 drops bound bag prefix in FirstOrder",
-        [free_bag, shadow, guard], [free_bag, guard]),
-       ("cvc5 drops bound bag prefix in HigherOrder",
-        [higher_order, free_bag, shadow, guard],
-        [higher_order, free_bag, guard]),
-       ("cvc5 retains an ordinary bound function application",
-        [higher_order, free_bag, ordinary, guard],
-        [higher_order, free_bag, ordinary, guard])]
+    testutils.tprint "cvc5 drops unsupported bound bag-valued premise";
+    ignore (check_sent dropping [computed, guard] [guard]);
+    testutils.OK ()
   end)
 
 val _ = block (fn () =>
@@ -5301,6 +5304,30 @@ val _ = block (fn () =>
         "(@purify " ^ f ^ " " ^ x ^ " " ^ x ^ ")", "not a function type")]
   end)
 
+fun replay_z3_translation label input (translation, query) =
+  let
+    fun post () path = Portable.bracket (fn () => TextIO.openIn path)
+      TextIO.closeIn (fn stream =>
+        case Z3.is_sat_stream stream of
+          SolverSpec.UNSAT NONE =>
+            let
+              val (asms, goal) = SmtLib.sent_goal translation input
+              val proof = Z3_ProofParser.parse_stream_with_version
+                (SmtLib.parser_dicts_for_solver_translation "Z3" translation)
+                (Z3.version_string ()) stream
+              val th = Z3_ProofReplay.check_proof_with_definitions
+                (SmtLib.translation_definitions translation)
+                (asms, goal, proof)
+            in SolverSpec.UNSAT (SOME (Thm.CCONTR goal th)) end
+        | verdict => verdict)
+    val solve = Z3.mk_Z3_fun label (fn _ => ((), query))
+      Z3.proof_cmd_stem post
+  in
+    case solve input of
+      SolverSpec.UNSAT (SOME th) => th
+    | _ => die "expected checked Z3 proof"
+  end
+
 fun replay_cvc_translation label input (translation, query) =
   let
     fun prepare _ =
@@ -5318,6 +5345,323 @@ fun replay_cvc_translation label input (translation, query) =
     | _ => die "expected checked cvc5 proof"
   end
 
+val _ = block (fn () =>
+  let
+    val paired = ([``let (a,v) = (x:int,1:int) in 0 < a``],
+      ``let (c,w) = (x:int,2:int) in 0 < c``)
+    val computed =
+      ([``case (p:int # (int # int)) of (a,q) =>
+           case q of (b,c) => a + b < c``],
+       ``let (a,(b,c)) = (p:int # (int # int)) in a + b < c``)
+    val parallel = ([``(a:int) < x``],
+      ``let (a,v) = (x:int,1:int) and c = a in c < a``)
+    val parallel_lambda =
+      ([``(P:(int -> int) -> bool)
+          (let (a,b) = (x:int,y:int) and c = 1:int
+           in \z:int. a + b + c + z)``],
+       ``(P:(int -> int) -> bool) (\z:int. x + y + 1 + z)``)
+    val projected =
+      ([``let (a,b) = (x:int,y:int)
+          in (P:int -> int -> bool) (FST (a,b)) (SND (a,b))``],
+       ``(P:int -> int -> bool) (FST (x:int,y:int)) (SND (x,y))``)
+    val guard = ``(i:int) < j``
+    val goal = ``(i:int) <= j``
+    val member = ``BAG_IN (x:int) (b:int -> num)``
+    val native = [``FINITE_BAG (b:int -> num)``,member]
+    val lexical = ``(let (k,v) = (b:int -> num, 1:num)
+                     in if k = f then 3:num else 0) = n``
+    val independent =
+      [``let (a,v) = (b:int -> num, 1:num) in BAG_IN (x:int) a``,
+       ``let (a,v) = (f:int -> num, 2:num) in a = g``,
+       ``(g:int -> num) (y:int) = (n:num)``]
+    val case_context =
+      [guard, ``(P:(int -> int) -> bool) (\k. k + 1)``,
+       ``BAG_IN (x:int) ((h:int -> int -> num) i)``]
+    val bound = ``?h:int -> int -> num. case (u:int option) of NONE => T
+      | SOME y => h y (x:int) = h y z``
+    val renamed = ``?r:int -> int -> num. case (u:int option) of NONE => T
+      | SOME y => r y (x:int) = r y z``
+    val index = Term.mk_var ("a", ``:int``)
+    val function = Term.mk_var ("h", ``:int -> num``)
+    val same_named_index = Term.mk_var ("h", ``:int``)
+    val prefix_body = ``case (u:int option) of NONE => (a:int) < a + 1
+      | SOME y => (h:int -> num) (x:int) = h y``
+    val prefix_context =
+      [guard, ``(P:(int -> int) -> bool) (\k. k + 1)``,
+       ``BAG_IN (x:int) (h':int -> num)``]
+    fun check_sent input (translation,_) =
+      let val (sent, conclusion) = SmtLib.sent_goal translation input in
+        if ListPair.allEq (fn (a,b) => Term.identical a b)
+             (sent,#1 input) andalso conclusion ~~ #2 input then ()
+        else die "wrong sent sequent"
+      end
+    fun compare_prefix translate control input =
+      let
+        val result as (_,query) = translate input
+        val expected as (_,control_query) = translate control
+        val _ = check_sent control expected
+      in
+        if String.concat query = String.concat control_query then result
+        else die "primed binder changed the representation of the count"
+      end
+    fun check_proof label th input hyps =
+      if Thm.concl th ~~ #2 input andalso HOLset.equal
+           (Thm.hypset th,HOLset.addList (Term.empty_tmset,hyps))
+      then (check_oracle_tags label th; testutils.OK ())
+      else die (Hol_pp.thm_to_string th)
+    fun in_both_modes solver translate check tests =
+      List.app (fn (mode,trans) =>
+        List.app (fn (name,input,hyps) => run_test (fn () =>
+          let
+            val label = solver ^ " " ^ name ^ " " ^ mode
+            val _ = testutils.tprint label
+            val result = trans input
+            val _ = check_sent input result
+          in check label input hyps result end)) tests)
+        [("strict",translate),("permissive",
+          Thread_Data.setmp SmtLib.drop_untranslatable_assumptions
+            (SOME true) translate)]
+    fun check_prefixes solver translate check =
+      List.app (fn (quantifier,bind) =>
+        let
+          val actual = bind ([function,same_named_index],
+            Term.subst [index |-> same_named_index] prefix_body)
+          val expected = bind ([function,index],prefix_body)
+          fun with_prefix body = (prefix_context @ [body], goal)
+        in
+          in_both_modes solver
+            (compare_prefix translate (with_prefix expected)) check
+            [(quantifier ^ " primed quantified and free heads",
+              with_prefix actual, [guard])]
+        end)
+        [("forall",boolSyntax.list_mk_forall),
+         ("exists",boolSyntax.list_mk_exists)]
+    val collision_index = Term.mk_var ("h", ``:int``)
+    val renamed_function = Term.mk_var ("r", ``:int -> num``)
+    val count = ``n:num``
+    val collision_bag = ``BAG_IN (x:int) (h:int -> num)``
+    fun equation f = boolSyntax.mk_eq (Term.mk_comb (f,collision_index),count)
+    fun paired_scope f = boolSyntax.mk_let
+      (pairSyntax.mk_pabs (pairSyntax.mk_pair (collision_index,``w:int``),
+        boolSyntax.mk_exists (f,equation f)), ``(y:int,1:int)``)
+    fun prefix bind f = bind ([f,collision_index],equation f)
+    val selector =
+      ``case (h:int option) of NONE => T | SOME y =>
+          ?h:int -> num. h y = (n:num)``
+    val selector_control =
+      ``case (h:int option) of NONE => T | SOME y =>
+          ?r:int -> num. r y = (n:num)``
+    fun nested_prefix (i,b,f,n) =
+      boolSyntax.list_mk_forall ([i,b],boolSyntax.mk_disj (b,
+        boolSyntax.list_mk_exists ([f,n],
+          boolSyntax.mk_eq (Term.mk_comb (f,i),n))))
+    val collisions =
+      [("nested scalar and function prefixes", collision_bag,
+        nested_prefix (collision_index,Term.mk_var ("h", ``:bool``),
+          function,Term.mk_var ("h", ``:num``)),
+        nested_prefix (index,``p:bool``,renamed_function,count)),
+       ("outer paired LET and inner function", collision_bag,
+        paired_scope function, paired_scope renamed_function),
+       ("case-free mixed-type forall", collision_bag,
+        prefix boolSyntax.list_mk_forall function,
+        prefix boolSyntax.list_mk_forall renamed_function),
+       ("case-free mixed-type exists", collision_bag,
+        prefix boolSyntax.list_mk_exists function,
+        prefix boolSyntax.list_mk_exists renamed_function),
+       ("selector primes branch binder", ``BAG_IN (x:int) (h':int -> num)``,
+        selector, selector_control)]
+    fun compare_cases solver translate check cases =
+      List.app (fn (label,bag,actual,control) =>
+        let
+          fun input premise =
+            ([guard, ``(P:(int -> int) -> bool) (\k. k + 1)``,bag,premise],
+             goal)
+        in
+          in_both_modes solver (compare_prefix translate (input control))
+            check [(label, input actual, [guard])]
+        end) cases
+    fun shared_let_cases (shared, first, second) =
+      let
+        val bag = ``bag:int -> num``
+        val ordinary = ``ordinary:int -> num``
+        val outer = ``outer:int -> num``
+        val placeholder = ``shared_function:(int -> num) -> bool``
+        fun nested abstraction value =
+          Term.subst [placeholder |-> abstraction]
+            (boolSyntax.mk_let (Term.mk_abs (outer,
+              boolSyntax.mk_let (placeholder,outer)),value))
+        fun make name bind =
+          let fun body (a,b) = boolSyntax.mk_conj
+                (bind a bag,bind b ordinary)
+          in (name,``BAG_IN (x:int) (bag:int -> num)``,
+              body (shared,shared),body (first,second)) end
+      in
+        [make "shared LET function representations"
+           (fn abstraction => fn value =>
+              boolSyntax.mk_let (abstraction,value)),
+         make "shared abstraction in separate lexical scopes" nested]
+      end
+    val cvc_shared = shared_let_cases
+      (``\(k:int -> num). 0i < &(k (x:int))``,
+       ``\(r:int -> num). 0i < &(r (x:int))``,
+       ``\(s:int -> num). 0i < &(s (x:int))``)
+    val z3_shared = shared_let_cases
+      (``\(k:int -> num). k (x:int) = k (y:int)``,
+       ``\(r:int -> num). r (x:int) = r (y:int)``,
+       ``\(s:int -> num). s (x:int) = s (y:int)``)
+    fun check_fragments fragments check label input hyps
+        (result as (_,query)) =
+      if List.all (fn fragment => String.isSubstring fragment
+        (String.concat query)) fragments then check label input hyps result
+      else die "wrong scoped collection representation"
+    fun check_shared_sorts ordinary_sort check label input hyps
+        (result as (translation,_)) =
+      let
+        val (types, _) = SmtLib.translation_dicts translation
+        val num_sort = Redblackmap.find (types, numSyntax.num)
+        val records = SmtLib.translation_records translation
+        fun has_sort (term,sort) =
+          List.exists (fn SmtLib.TermDeclaration
+              {hol_term,arity,range_sort,...} =>
+                arity = 0 andalso hol_term ~~ term andalso range_sort = sort
+              | _ => false) records
+      in
+        if has_sort (``bag:int -> num``,"(Array Int Int)") andalso
+           has_sort (``ordinary:int -> num``,ordinary_sort num_sort)
+        then check label input hyps result
+        else die "wrong shared LET operand sorts"
+      end
+    fun rename_callback names premise =
+      let
+        fun rename [] tm = tm
+          | rename (name::rest) tm =
+              let val (v,body) = Term.dest_abs tm in
+                Term.rename_bvar name (Term.mk_abs (v,rename rest body))
+              end
+        val (lhs,rhs) = boolSyntax.dest_eq premise
+      in
+        case boolSyntax.strip_comb lhs of
+          (head,callback::args) => boolSyntax.mk_eq
+            (Term.list_mk_comb (head,rename names callback :: args),rhs)
+        | _ => die "expected a sequence callback application"
+      end
+    val foldl = ``FOLDL (\(f:int -> num) (y:int).
+      if f y = (n:num) then f else (k:int -> num))
+      (init:int -> num) (xs:int list) = result``
+    val foldli = ``smt_seq_foldli (\i:int. \(f:int -> num) (y:int).
+      if f y = (n:num) then f else (k:int -> num))
+      0 (init:int -> num) (xs:int list) = result``
+    val mapi = ``smt_seq_mapi (\(i:int) (f:int -> num). f i = (n:num))
+      0 (xs:(int -> num) list) = result``
+    val genuine = ``smt_seq_mapi (\(i:int) (f:int -> num). BAG_IN i f)
+      0 [BAG_INSERT (x:int) EMPTY_BAG] = result``
+    val primed_bag = ``BAG_IN (x:int) (h':int -> num)``
+    val callbacks =
+      [("FOLDL callback", primed_bag, rename_callback ["h","h"] foldl, foldl),
+       ("foldli callback", primed_bag,
+        rename_callback ["i","h","h"] foldli, foldli),
+       ("mapi callback", collision_bag, rename_callback ["h","h"] mapi, mapi)]
+    val genuine_callback = ("mapi genuine bound bag", boolSyntax.T,
+      rename_callback ["h","h"] genuine, genuine)
+    fun cvc_check label input hyps result =
+      check_proof label (replay_cvc_translation label input result) input hyps
+    fun z3_check label input hyps result =
+      check_proof label (replay_z3_translation label input result) input hyps
+  in
+    List.app (fn input => List.app (fn solver => proves solver input) [z3,cvc])
+      [([``let (a,b) = (x:int,y:int)
+           in (R:int -> int -> bool) a b``],
+        ``(R:int -> int -> bool) x y``),
+       ([``let (a,b) = (p:int#int) in a < b``],
+        ``case (p:int#int) of (a,b) => a < b``),
+       parallel,
+       ([``(x:int) + y < z``],
+        ``let (a,(b,c)) = (x:int,(y:int,z:int)) in a+b <= c``),
+       ([``(\(a,b). a < b) (p:int#int)``],
+        ``let (a,b) = (p:int#int) in a < b``),
+       ([],``(let (a,b) = (p:int#int) in a+b) = (\(a,b). a+b) p``),
+       ([],``let (a,b) = (p:num#num) in 0 <= a /\ 0 <= b``),
+       ([],``let (a,b) = (p:real#real) in a <= b \/ b <= a``),
+       ([],``let (l,m) = (p:int list#int list) in LENGTH l = LENGTH l``),
+       ([``(x:num) < y``],
+        ``(let (q,r) = (f:num -> num#num) x in 0 <= r) /\ x <= y``),
+       ([``let (a,b) = (x:int,y:int)
+           in !i:int. (R:int -> int -> bool) a i``],
+        ``(R:int -> int -> bool) x y``)];
+    proves cvc ([``UNCURRY (R:int -> int -> bool) (p:int#int)``],
+      ``let (a,b) = (p:int#int) in (R:int -> int -> bool) a b``);
+    if not (CVC.is_configured ()) then () else
+      in_both_modes "cvc5" CVC.goal_to_SmtLib_with_get_proof_translation
+        cvc_check
+        [("literal paired LET", paired, #1 paired),
+         ("computed nested paired LET", computed, #1 computed),
+         ("parallel paired LET", parallel, #1 parallel),
+         ("parallel paired LET returning a lambda",
+          parallel_lambda, #1 parallel_lambda),
+         ("paired LET with tuple projections", projected, #1 projected),
+         ("paired LET with a bag",
+          (native @ [lexical], ``let (k,v) = (b:int -> num, 1:num)
+                                  in BAG_IN (x:int) k``), [member]),
+         ("independent paired LET binders",
+          (guard :: independent, goal), [guard]),
+         ("independent quantified and free heads",
+          (case_context @ [bound], goal), [guard]),
+         ("renamed quantified head",
+          (case_context @ [renamed], goal), [guard])];
+    if not (Z3.is_configured ()) then () else
+      in_both_modes "Z3"
+        (Z3.goal_to_SmtLib_with_get_proof_translation_for_version
+          (SOME (Z3.version_string ()))) z3_check
+        [("parallel paired LET", parallel, #1 parallel),
+         ("paired LET with tuple projections", projected, #1 projected)];
+    if not (CVC.is_configured ()) then () else
+      check_prefixes "cvc5" CVC.goal_to_SmtLib_with_get_proof_translation
+        cvc_check;
+    if not (Z3.is_configured ()) then () else
+      check_prefixes "Z3"
+        (Z3.goal_to_SmtLib_with_get_proof_translation_for_version
+          (SOME (Z3.version_string ()))) z3_check;
+    if not (CVC.is_configured ()) then () else
+      let val translate = CVC.goal_to_SmtLib_with_get_proof_translation in
+        compare_cases "cvc5" translate cvc_check collisions;
+        compare_cases "cvc5" translate
+          (check_shared_sorts (fn ty => "(-> Int " ^ ty ^ ")") cvc_check)
+          cvc_shared
+      end;
+    if not (Z3.is_configured ()) then () else
+      let
+        val translate =
+          Z3.goal_to_SmtLib_with_get_proof_translation_for_version
+            (SOME (Z3.version_string ()))
+      in
+        compare_cases "Z3" translate z3_check (collisions @ callbacks);
+        compare_cases "Z3" translate
+          (check_shared_sorts (fn ty => "(Array Int " ^ ty ^ ")") z3_check)
+          z3_shared;
+        compare_cases "Z3" translate
+          (check_fragments
+            ["(seq.mapi (lambda ((b0 Int) (b1 (Array Int Int)))"]
+            z3_check) [genuine_callback]
+      end;
+    List.app (fn (solver,simp) =>
+      List.app (fn (name,premise) => run_test (fn () =>
+        let
+          val _ = testutils.tprint (solver ^ " scoped residual counts " ^ name)
+          val asms = [``let (k,v) = (eq_int_f,x:int) in BAG_IN v k``,
+            premise,``0i <= &(eq_int_g (x:int))``]
+          val conclusion = ``0i < &(smt_range_num (eq_int_g (x:int) + 1))``
+          val ((sent,_),_) = SolverSpec.simplify simp (asms,conclusion)
+          val fact = ``eq_int_g (x:int) = Num (&(eq_int_g x))``
+        in
+          if List.exists (fn tm => tm ~~ fact) sent then testutils.OK ()
+          else die "missing ordinary residual number round-trip fact"
+        end))
+        [("same names",``let (k,v) = (eq_int_g,y:int) in 0i < &(k v)``),
+         ("renamed",``let (q,w) = (eq_int_g,y:int) in 0i < &(q w)``)])
+      [("Z3",SmtLib.SIMP_TAC false),
+       ("cvc5",SmtLib.CVC_SIMP_TAC false)]
+  end)
+
 val _ = new_constant ("test_collection_predicate", ``:(int -> num) -> bool``)
 val _ = new_constant ("test_count_property", ``:int -> bool``)
 val _ = new_constant ("test_bag_indexed_set", ``:(int -> num) -> bool``)
@@ -5331,16 +5675,19 @@ val _ = block (fn () =>
     val bag = ``BAG_IN (x:int) ((h:int -> int -> num) i)``
     val ho = ``(P:(int -> int) -> bool) (\k. k + 1)``
     val goal = ``test_count_property (&((g:int -> int -> num) j x))``
+    val unsupported = ``!h:int -> int -> num.
+      BAG_IN (x:int) ((if p then h else h') i)``
+    val raw = CVC.goal_to_SmtLib_with_get_proof_translation
     val drop = Thread_Data.setmp SmtLib.drop_untranslatable_assumptions
-      (SOME true) CVC.goal_to_SmtLib_with_get_proof_translation
-    fun check (label, premises) =
+      (SOME true) raw
+    fun check (label, translate, premises, expected) =
       let
         val _ = testutils.tprint label
         val input = (ho :: bag :: premises, goal)
-        val (translation, query) = drop input
+        val (translation, query) = translate input
         val (sent, conclusion) = SmtLib.sent_goal translation input
         val _ = if ListPair.allEq (fn (a,b) => Term.identical a b)
-            (sent, [ho, bag, kept]) andalso Term.aconv conclusion goal
+            (sent, ho :: bag :: expected) andalso Term.aconv conclusion goal
           then () else die "wrong assumption occurrence retained"
         val th = replay_cvc_translation label input (translation, query)
       in
@@ -5352,11 +5699,14 @@ val _ = block (fn () =>
       end
   in
     List.app (fn input => run_test (fn () => check input))
-      [("cvc5 kept quantified premise alone", [kept]),
-       ("cvc5 drops first occurrence of alpha-equivalent premise",
-        [shadow, kept]),
-       ("cvc5 drops last occurrence of alpha-equivalent premise",
-        [kept, shadow])]
+      [("cvc5 retains both independently bound premises", raw,
+        [shadow, kept], [shadow, kept]),
+       ("cvc5 retains both premises in reverse order", drop,
+        [kept, shadow], [kept, shadow]),
+       ("cvc5 drops first unsupported bound bag premise", drop,
+        [unsupported, kept], [kept]),
+       ("cvc5 drops last unsupported bound bag premise", drop,
+        [kept, unsupported], [kept])]
   end)
 
 val _ = block (fn () =>
@@ -5454,7 +5804,7 @@ val _ = block (fn () =>
         val (sent, conclusion) = SmtLib.sent_goal translation input
       in
         if ListPair.allEq (fn (a,b) => Term.identical a b)
-            (sent, context @ [ordinary]) andalso conclusion ~~ goal
+            (sent, context @ [consumer, ordinary]) andalso conclusion ~~ goal
         then testutils.OK () else die "wrong computed-prefix premises kept"
       end)
     val _ = run_test (fn () =>
@@ -6136,10 +6486,7 @@ val _ = block (fn () =>
         ["(Bag Int)"])];
     run_test ordinary_literal;
     List.app (fn input => run_test (fn () => constructor_check input))
-      [("paired-let", [constructor_finite_bag,constructor_bag],
-         ``(let (k,v) = (b:int -> num, 1:num)
-            in if k = f then 3:num else 0) = n``),
-       ("direct-array-bag", [constructor_finite_bag,constructor_bag,
+      [("direct-array-bag", [constructor_finite_bag,constructor_bag,
           ``BAG_IN (x:int) (a:int -> num)``], constructor_direct),
        ("direct-native-bag", [constructor_finite_bag,constructor_bag],
          constructor_direct),
@@ -6521,29 +6868,6 @@ local
     check_queries translate label input fragments (fn result =>
       expect_theorem label goal used (replay label input result))
 
-  fun replay_z3_translation label input (translation, query) =
-    let
-      fun post () path = Portable.bracket (fn () => TextIO.openIn path)
-        TextIO.closeIn (fn stream =>
-          case Z3.is_sat_stream stream of
-            SolverSpec.UNSAT NONE =>
-              let
-                val (asms, goal) = SmtLib.sent_goal translation input
-                val proof = Z3_ProofParser.parse_stream_with_version
-                  (SmtLib.parser_dicts_for_solver_translation "Z3" translation)
-                  (Z3.version_string ()) stream
-                val th = Z3_ProofReplay.check_proof_with_definitions
-                  (SmtLib.translation_definitions translation)
-                  (asms, goal, proof)
-              in SolverSpec.UNSAT (SOME (Thm.CCONTR goal th)) end
-          | verdict => verdict)
-      val solve = Z3.mk_Z3_fun label (fn _ => ((), query))
-        Z3.proof_cmd_stem post
-    in
-      case solve input of
-        SolverSpec.UNSAT (SOME th) => th
-      | _ => die "expected checked Z3 proof"
-    end
 
   val ordinary_nth =
     ``smt_seq_nth (xs:(int -> int) list) 0 x = y``
