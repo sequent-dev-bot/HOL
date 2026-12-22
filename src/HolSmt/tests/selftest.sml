@@ -5803,6 +5803,8 @@ val _ = block (fn () =>
       ``BAG_IN (x:int) (BAG_INSERT x (collection_function:int -> num))``
     val typed_count =
       ``(0:int) < 1 + &(BAG_INSERT (x:int) eq_int_f (j:int))``
+    val nested_count = ``(0:int) < 1 +
+      &(BAG_INSERT (y:int) (BAG_INSERT (x:int) eq_int_f) (j:int))``
     val typed_member = ``BAG_IN (x:int) (BAG_INSERT x eq_int_f)``
     val lambda_member =
       ``BAG_IN (x:int) (BAG_INSERT x (\j:int. eq_int_f (k:int)))``
@@ -5817,13 +5819,15 @@ val _ = block (fn () =>
     List.app (fn solver => List.app
       (fn goal => run_test (fn () => proves solver goal))
       [([],count), ([],inserted), ([],member), ([marked],marked_count),
-       ([],typed_count), ([],typed_member), ([],lambda_member),
+       ([],typed_count), ([],nested_count), ([],typed_member),
+       ([],lambda_member),
        union_member, absent_member]) [z3,cvc]
   end)
 
 val _ = block (fn () =>
   List.app (fn goal => run_test (fn () => proves z3 goal))
-    [([], ``BAG_IN (x:int) (BAG_INSERT x (\j:int. eq_int_f (j + 1)))``),
+    [([], ``~BAG_IN (j:word8) (BAG_UNION a b) ==> (a j = b j)``),
+     ([], ``BAG_IN (x:int) (BAG_INSERT x (\j:int. eq_int_f (j + 1)))``),
      ([], ``BAG_IN (x:int) (BAG_INSERT x (b:int -> num))``),
      ([], ``(0:int) < 1 + &(BAG_INSERT (x:int) (b:int -> num) (j:int))``),
      ([``BAG_IN (x:int) (a:int -> num)``, ``~BAG_IN (x:int) (b:int -> num)``],

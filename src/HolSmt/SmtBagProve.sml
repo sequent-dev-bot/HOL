@@ -149,12 +149,31 @@ struct
          Rewrite.REWRITE_TAC [arithmeticTheory.LESS_EQ, arithmeticTheory.ONE])
       val zero_eq_num = Drule.GEN_ALL (Conv.CONV_RULE
         (Conv.BINOP_CONV Conv.SYM_CONV) (Drule.SPEC_ALL integerTheory.NUM_EQ0))
+      fun conditional_read ty =
+        Thm.INST_TYPE [Lib.|-> (Type.beta, ty)] boolTheory.COND_RATOR
+      fun lift_count_binop operator =
+        let
+          val (_, right_type) = Type.dom_rng (Term.type_of operator)
+          val (operand_type, _) = Type.dom_rng right_type
+          val operand = Term.genvar operand_type
+          val left = Conv.CONV_RULE
+            (Conv.RAND_CONV (Conv.REWR_CONV boolTheory.COND_RATOR))
+            (Thm.AP_THM (Drule.SPEC_ALL
+               (Drule.ISPEC operator boolTheory.COND_RAND)) operand)
+          val right = Drule.ISPEC (Term.mk_comb (operator, operand))
+            boolTheory.COND_RAND
+        in [left, right] end
+      val num_eq = Term.inst [Lib.|-> (Type.alpha, numSyntax.num)]
+        boolSyntax.equality
     in
       [bagTheory.BAG_IN, bagTheory.BAG_INN, bagTheory.BAG_INSERT,
        bagTheory.BAG_UNION, bagTheory.BAG_DIFF, bagTheory.BAG_MERGE,
        bagTheory.BAG_INTER, bagTheory.EMPTY_BAG, bagTheory.SUB_BAG_LEQ,
        combinTheory.APPLY_UPDATE_THM, boolTheory.FUN_EQ_THM, boolTheory.LET_THM,
-       boolTheory.COND_RAND, boolTheory.COND_RATOR, boolTheory.EQ_SYM_EQ,
+       Drule.ISPEC intSyntax.Num_tm boolTheory.COND_RAND,
+       Drule.ISPEC boolSyntax.negation boolTheory.COND_RAND,
+       conditional_read numSyntax.num, conditional_read intSyntax.int_ty,
+       boolTheory.EQ_SYM_EQ,
        pred_setTheory.SPECIFICATION, pred_setTheory.SUBSET_applied,
        arithmeticTheory.GREATER_EQ, arithmeticTheory.NOT_LESS_EQUAL, positive,
        Thm.SYM (Drule.SPEC_ALL arithmeticTheory.NOT_ZERO_LT_ZERO),
@@ -162,6 +181,9 @@ struct
        integerTheory.INT_OF_NUM_LT, integerTheory.INT_OF_NUM_ADD,
        integerTheory.INT_SUB_LT,
        integerTheory.NUM_OF_INT, integerTheory.NUM_EQ0, zero_eq_num] @
+      (* Unrestricted COND_RAND swaps the guards of nested conditionals. *)
+      List.concat (List.map lift_count_binop
+        [num_eq, intSyntax.plus_tm, intSyntax.less_tm, intSyntax.leq_tm]) @
       SmtLib_NumericStock.bag_count_rewrites @
       List.map (Rewrite.PURE_REWRITE_RULE [pred_setTheory.SPECIFICATION])
         [pred_setTheory.NOT_IN_EMPTY, pred_setTheory.IN_UNIV,

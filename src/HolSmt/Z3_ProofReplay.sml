@@ -2367,8 +2367,8 @@ local
          integerTheory.INT_ABS_POS, integerTheory.INT_LT_01,
          integerTheory.INT_LE_01, boolTheory.DE_MORGAN_THM]
     in
-      Conv.EVERY_CONV [SmtBagProve.count_echo_conv, sums,
-        SmtReplayCanon.z3_primary_rewrite_canon_conv]
+      Conv.THENC (SmtBagProve.count_echo_conv,
+        Conv.THENC (sums, SmtReplayCanon.z3_primary_rewrite_canon_conv))
     end)
 
   fun z3_asserted (state : state, t) =
@@ -7264,14 +7264,14 @@ local
                   val _ = SmtResource.check_nodes "array-update"
                     SmtResource.term_nodes_up_to
                     SmtResource.max_bitblast_term_nodes target
-                  val convert = Conv.EVERY_CONV
+                  val convert = Conv.THENC (Conv.EVERY_CONV
                     [Rewrite.PURE_REWRITE_CONV [integerTheory.INT_ABS,
                        integerTheory.INT_GE, Conv.GSYM integerTheory.INT_NOT_LT,
                        HolSmtTheory.COND_NEG,
                        Conv.GSYM integerTheory.INT_NEG_MINUS1],
                      Conv.DEPTH_CONV Thm.BETA_CONV,
-                     SmtReplayCanon.additive_canon_conv,
-                     SmtBagProve.count_echo_conv]
+                     SmtReplayCanon.additive_canon_conv],
+                     SmtBagProve.count_echo_conv)
                 in Drule.EQT_ELIM (convert target) end) target
           else raise ERR "z3_rewrite" "no bag array update"
         val thm = rewrite_profile "arrays/set" name (fn target =>

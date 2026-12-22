@@ -7337,7 +7337,13 @@ local
                   !(current_set_backend ()) = CVC5NativeSet then
             sexpr "set.member" [argumentname, functionname]
           else if effective_bag function andalso
-                  !(current_bag_backend ()) <> Z3ArrayBag then
+                  (case !(current_bag_backend ()) of
+                     Z3ArrayBag =>
+                       (case sort_of functionname of
+                          Sort ("Array", [_, count_sort]) =>
+                            count_sort = int_sort
+                        | _ => false)
+                   | _ => true) then
             bag_count_expression (function,argument) functionname argumentname
           else explicit_apply functionname argumentname))
       end
