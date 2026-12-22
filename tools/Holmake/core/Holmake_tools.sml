@@ -1405,6 +1405,22 @@ in
                             if parse saved = deps then cached_modTime depfile
                             else NONE
                         | NONE => NONE
+          (* The new depfile must be newer than the old compilation, even
+             on systems where modTime has only whole-second precision.
+             Age a stale record before saving its new dependencies. *)
+          val target = fromFile f
+          val _ =
+              if isSome mtime orelse
+                 not (isSome (compilation_depfile (localFile f)))
+              then ()
+              else
+                case cached_modTime target of
+                    SOME t =>
+                      if Time.toSeconds t < Time.toSeconds (Time.now())
+                      then ()
+                      else (HOLFileSys.setTime (target, SOME Time.zeroTime);
+                            record_modTime target)
+                  | NONE => ()
         in
           save_depfile depfile contents mtime;
           deps

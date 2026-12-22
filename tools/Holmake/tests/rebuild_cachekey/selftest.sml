@@ -646,6 +646,8 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                 "structure MLdepLib = struct val x = 7 end\n"
             val _ = write_file "src/Uses.sml"
                 "structure Uses = struct val x = MLdepLib.x end\n"
+            val _ = write_file "probeScript.sml"
+                "Theory probe[bare]\nAncestors bool\nTheorem value = TRUTH\n"
             fun load_value expected =
                 let
                   val _ = HOLFileSys.chDir "src"
@@ -663,9 +665,13 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
             val _ = load_value 3
             val _ = List.app HOLFileSys.remove
                 ["src/MLdepLib.sml", "src/MLdepLib.ui", "src/MLdepLib.uo"]
-            val _ = sleep_for_mtime ()
+            (* The old record can be as new as the refreshed depfile. *)
+            val _ = HOLFileSys.setTime
+                ("src/Uses.uo",
+                 SOME (Time.+ (Time.now(), Time.fromSeconds 60)))
             val _ = write_file "src/Holmakefile"
                 "INCLUDES = ../lib\nMLdepLib.sml: $(GEN)\n"
+            val _ = build ["--cachekey", "probeTheory"]
             val _ = build ["Uses.uo"]
           in
             load_value 7
