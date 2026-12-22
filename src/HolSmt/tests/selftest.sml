@@ -5822,6 +5822,17 @@ val _ = block (fn () =>
   end)
 
 val _ = block (fn () =>
+  List.app (fn goal => run_test (fn () => proves z3 goal))
+    [([], ``BAG_IN (x:int) (BAG_INSERT x (\j:int. eq_int_f (j + 1)))``),
+     ([], ``BAG_IN (x:int) (BAG_INSERT x (b:int -> num))``),
+     ([], ``(0:int) < 1 + &(BAG_INSERT (x:int) (b:int -> num) (j:int))``),
+     ([``BAG_IN (x:int) (a:int -> num)``, ``~BAG_IN (x:int) (b:int -> num)``],
+      ``BAG_IN (x:int) (BAG_UNION (a:int -> num) (b:int -> num))``),
+     ([``BAG_IN (x:int) eq_int_f``, ``eq_int_f = eq_int_g``,
+       ``(P:(int -> num) -> bool) eq_int_f``],
+      ``(P:(int -> num) -> bool) eq_int_g``)])
+
+val _ = block (fn () =>
   let
     open SmtLib
     val scalar = ``!j:int. (0:int) < 1 +

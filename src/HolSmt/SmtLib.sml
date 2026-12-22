@@ -5447,12 +5447,11 @@ local
     val bound_find = fn input => expected (fn () => bound_find input)
     val bound_peek = fn input => expected (fn () => bound_peek input)
     fun contextual_limits head =
-      if regime = HigherOrder Standard27 andalso
+      if regime <> FirstOrder andalso
          not (Option.isSome (bound_peek (bounds, head))) then
         carrier_contextual_collection_limits head
       else NONE
     fun contextual_zero_prefix term =
-      regime = HigherOrder Standard27 andalso
       let val (head, args) = carrier_strip_comb term in
         case contextual_limits head of
           SOME (last_argument, last_result) =>
@@ -7467,9 +7466,13 @@ local
                               val (tydict, (rdecls, rsort)) =
                                 translate_function_type last_argument
                                   (tydict, index + 1, range)
+                              val constructor =
+                                if regime = HigherOrder Z3LambdaArray
+                                then "Array" else "->"
                             in
                               (tydict, (ddecls @ rdecls,
-                                "(-> " ^ dsort ^ " " ^ rsort ^ ")"))
+                                "(" ^ constructor ^ " " ^ dsort ^ " " ^
+                                rsort ^ ")"))
                             end
                         | NONE => metadata_translate_type regime (tydict, ty)
                   end
@@ -8224,13 +8227,15 @@ local
       (Term.is_const head andalso declared_const_arity head = 0 andalso
        collection_symbol head)
     fun collection tm =
-      if is_marked_set_term tm then SOME CollectionApplications.Set
+      if higher_standard andalso is_marked_set_term tm
+      then SOME CollectionApplications.Set
       else if is_marked_bag_term tm then SOME CollectionApplications.Bag
       else NONE
     val {signatures,...} =
-      if higher_standard andalso
-         (not (null set_terms andalso null bag_terms) orelse
-          bag_backend = CVC5NativeBag) then
+      if (higher_standard andalso
+          (not (null set_terms andalso null bag_terms) orelse
+           bag_backend = CVC5NativeBag)) orelse
+         (regime = HigherOrder Z3LambdaArray andalso not (null bag_terms)) then
         CollectionApplications.contextual_signatures_with
           collection_operations Term.compare
           {is_head=contextual_head, collection=collection,

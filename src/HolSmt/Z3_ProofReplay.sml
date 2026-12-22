@@ -2351,6 +2351,20 @@ local
          (wordsTheory.w2w_id :: assertion_unit_rewrites @
           assertion_set_rewrites @ assertion_sequence_rewrites))))
 
+  val signed_count_echo_conv = Susp.delay (fn () =>
+    let
+      val sum_positive = intLib.ARITH_PROVE
+        ``!a b:int. 0 <= a /\ 0 <= b ==>
+          ((0 < a + b) <=> (0 < a \/ 0 < b))``
+      val sums = simpLib.SIMP_CONV boolSimps.bool_ss
+        [sum_positive, integerTheory.INT_ABS_0LT, integerTheory.INT_LE_ADD,
+         integerTheory.INT_ABS_POS, integerTheory.INT_LT_01,
+         integerTheory.INT_LE_01, boolTheory.DE_MORGAN_THM]
+    in
+      Conv.EVERY_CONV [SmtBagProve.count_echo_conv, sums,
+        SmtReplayCanon.z3_primary_rewrite_canon_conv]
+    end)
+
   fun z3_asserted (state : state, t) =
   let
     val allowed = #allowed_asserted_hyps state
@@ -2400,7 +2414,7 @@ local
         NONE => NONE
       | SOME cache =>
           let
-            val conv = SmtBagProve.count_echo_conv
+            val conv = Susp.force signed_count_echo_conv
             fun project (_,thm) table =
               let val thm = Thm.EQ_MP (conv (Thm.concl thm)) thm
               in Termtab.default (Thm.concl thm,thm) table end
@@ -2413,10 +2427,19 @@ local
                       let val table = Termtab.fold project sources Termtab.empty
                       in cache := SOME table; table end
                 val target = boolSyntax.rhs (Thm.concl encoded)
-              in regroup bag_sources (Thm.TRANS encoded (conv target)) end
+                val conversion = Thm.TRANS encoded (conv target)
+                val normal = boolSyntax.rhs (Thm.concl conversion)
+              in
+                if Teq normal andalso
+                   not (Option.isSome (Termtab.lookup bag_sources normal))
+                then NONE
+                else regroup bag_sources conversion
+              end
           in
             SmtResource.within_cpu_time
               SmtResource.max_hypothesis_entailment_time match ()
+            handle Timeout.TIMEOUT _ =>
+              SmtResource.raise_limit "array_bag_echo" "bag echo timeout"
           end
     (* ASSUME is applied only to original translation inputs.  Z3 may merge
        assertions, reassociate them, or project an input conjunction; all
@@ -5548,7 +5571,7 @@ local
      `|- lbody = rbody`.  Both binders are alpha-converted to a fresh variable
      first, so a free variable on either side cannot be captured.  `prove_body`
      supplies the body equality. *)
-  fun abs_congruence prove_body (l, r) =
+  fun abs_congruence_at prove_body (l, r) =
   let
     val (lvar, _) = Term.dest_abs l
     val (rvar, _) = Term.dest_abs r
@@ -5569,10 +5592,12 @@ local
       (Lib.snd (boolSyntax.dest_eq (Thm.concl lalpha)))
     val (_, rbody) = Term.dest_abs
       (Lib.snd (boolSyntax.dest_eq (Thm.concl ralpha)))
-    val body_thm = prove_body (lbody, rbody)
+    val body_thm = prove_body var (lbody, rbody)
   in
     Thm.TRANS lalpha (Thm.TRANS (Thm.ABS var body_thm) (Thm.SYM ralpha))
   end
+
+  fun abs_congruence prove_body = abs_congruence_at (Lib.K prove_body)
 
   fun monotonicity_prove (thms, t) =
   let
@@ -5731,7 +5756,23 @@ local
      if SmtRegLanProve.is_equiv t orelse
         List.exists (SmtRegLanProve.is_equiv o Thm.concl) thms then
        SmtRegLanProve.congruence thms t
-     else monotonicity_prove (thms, t))
+     else monotonicity_prove (thms, t)
+       handle e as Feedback.HOL_ERR _ =>
+         let val (l,r) = boolSyntax.dest_eq t in
+           if Option.isSome (#bag_assertion_projections state) andalso
+              Term.is_abs l andalso Term.is_abs r then
+             abs_congruence_at (fn var => fn pair =>
+               let
+                 fun at theorem = Conv.CONV_RULE
+                   (Conv.BINOP_CONV (Conv.TRY_CONV Thm.BETA_CONV))
+                   (Thm.AP_THM theorem var)
+                 val pointwise = List.mapPartial (Lib.total at) thms
+               in
+                 monotonicity_prove (pointwise, boolSyntax.mk_eq pair)
+                 handle Feedback.HOL_ERR _ => raise e
+               end) (l,r)
+           else raise e
+         end)
 
   fun z3_mp (state, thm1, thm2, t) =
     (state, Thm.MP thm2 thm1 handle Feedback.HOL_ERR _ => Thm.EQ_MP thm2 thm1)
@@ -7155,9 +7196,81 @@ local
       else attempts := !attempts @ [fragment]
     fun rewrite_profile fragment name prove input =
       (record_attempt fragment; profile name prove input)
+    fun normalize_proof_local_names () =
+      let
+        val theorem = rewrite_profile "proof-local-definition-normalization"
+          "rewrite(13a)(definition-normalization)"
+          (definition_normalization_prove_with
+            (fn result => checked_normalization := SOME result)
+            (#var_set state)
+            (HOLset.listItems (#definition_hyps state))) t
+      in
+        (state_cache_thm state theorem, theorem)
+      end
+    fun unify_proof_local_names () =
+      definition_unification_boundary (fn () =>
+        let
+          fun normalized_unification input =
+            case !checked_normalization of
+              NONE => boolean_normalized_unification input
+            | SOME (normalization, normalized) =>
+                let
+                  val (normalized_left, normalized_right) =
+                    boolSyntax.dest_eq normalized
+                  val theorem = boolean_normalized_unification
+                    (normalized_left, normalized_right,
+                     #flexible_vars state)
+                in
+                  Thm.EQ_MP (Thm.SYM normalization) theorem
+                end
+          val thm = rewrite_profile "proof-local-definitions"
+            "rewrite(14)(unification)"
+            (fn () => gen_instantiation_with_expected_fallback
+              normalized_unification
+              (l, r, #flexible_vars state)) ()
+          val asl = Thm.hyp thm
+          val old_definitions = #definition_hyps state
+          val new_definitions = List.filter
+            (fn definition =>
+              not (HOLset.member (old_definitions, definition))) asl
+          val _ = assert_rewrite_definitions state new_definitions
+          fun is_safe_early_definition tm =
+            let val (name, residue) = boolSyntax.dest_eq tm
+            in Term.type_of name = Type.bool orelse not (Term.is_var residue) end
+          val safe = List.all is_safe_early_definition new_definitions
+        in
+          if List.null new_definitions then
+            (state_cache_thm state thm, thm)
+          else if safe then
+            (state_define (state_cache_thm state thm) new_definitions, thm)
+          else
+            (deferred_unification := SOME (thm, new_definitions);
+             raise ORDINARY_DEFINITION_UNIFICATION_DECLINE)
+        end)
     fun array_rewrite name =
       let
-        val thm = rewrite_profile "arrays/set" name SmtArrayProve.array_prove t
+        fun bag_update target =
+          if Option.isSome (#bag_assertion_projections state) andalso
+             paired SmtArrayProve.has_update_comb then
+            SmtResource.with_resource_step_time "Bag" "array-update"
+              (fn target =>
+                let
+                  val _ = SmtResource.check_nodes "array-update"
+                    SmtResource.term_nodes_up_to
+                    SmtResource.max_bitblast_term_nodes target
+                  val convert = Conv.EVERY_CONV
+                    [Rewrite.PURE_REWRITE_CONV [integerTheory.INT_ABS,
+                       integerTheory.INT_GE, Conv.GSYM integerTheory.INT_NOT_LT,
+                       HolSmtTheory.COND_NEG,
+                       Conv.GSYM integerTheory.INT_NEG_MINUS1],
+                     Conv.DEPTH_CONV Thm.BETA_CONV,
+                     SmtReplayCanon.additive_canon_conv,
+                     SmtBagProve.count_echo_conv]
+                in Drule.EQT_ELIM (convert target) end) target
+          else raise ERR "z3_rewrite" "no bag array update"
+        val thm = rewrite_profile "arrays/set" name (fn target =>
+          SmtResource.or_else (fn () => bag_update target)
+            (fn () => SmtArrayProve.array_prove target)) t
       in
         (state_cache_thm state thm, thm)
       end
@@ -7678,6 +7791,16 @@ local
               end)))
       end
     else
+      (* Z3 can name a bag update and refer to that name in later rewrites. *)
+      (if Option.isSome (#bag_assertion_projections state) andalso
+          paired SmtArrayProve.has_update_comb andalso
+          not (HOLset.isEmpty (HOLset.intersection
+            (replay_free_variables t, #var_set state))) then
+         SmtResource.or_else normalize_proof_local_names
+           unify_proof_local_names
+       else raise ERR "z3_rewrite" "no proof-local bag array alias")
+      handle Feedback.HOL_ERR _ =>
+
       (* FP has first refusal.  Z3's bag encoding then gets the count-array
          ladder before generic proformas; its [(_ map +)] terms parse to
          pointwise Int lambdas.  Native Seq follows with its bounded list
@@ -7786,16 +7909,7 @@ local
 
     (* Existing checked definitions normalize fresh proof names before the
        unifier is allowed to invent another definition for the same name. *)
-    let
-      val theorem = rewrite_profile "proof-local-definition-normalization"
-        "rewrite(13a)(definition-normalization)"
-        (definition_normalization_prove_with
-          (fn result => checked_normalization := SOME result)
-          (#var_set state)
-          (HOLset.listItems (#definition_hyps state))) t
-    in
-      (state_cache_thm state theorem, theorem)
-    end
+    normalize_proof_local_names ()
     handle Feedback.HOL_ERR _ =>
 
     (* Resolve proof-local names before arithmetic.  These rewrites are not
@@ -7805,45 +7919,7 @@ local
     (* E1(a): one checked unifier decides proof-local definitions.  Safe
        definitions return immediately; bare aliases are saved for the end so
        semantic theory procedures retain their established priority. *)
-    definition_unification_boundary (fn () =>
-      let
-        fun normalized_unification input =
-          case !checked_normalization of
-            NONE => boolean_normalized_unification input
-          | SOME (normalization, normalized) =>
-              let
-                val (normalized_left, normalized_right) =
-                  boolSyntax.dest_eq normalized
-                val theorem = boolean_normalized_unification
-                  (normalized_left, normalized_right,
-                   #flexible_vars state)
-              in
-                Thm.EQ_MP (Thm.SYM normalization) theorem
-              end
-        val thm = rewrite_profile "proof-local-definitions"
-          "rewrite(14)(unification)"
-          (fn () => gen_instantiation_with_expected_fallback
-            normalized_unification
-            (l, r, #flexible_vars state)) ()
-        val asl = Thm.hyp thm
-        val old_definitions = #definition_hyps state
-        val new_definitions = List.filter
-          (fn definition =>
-            not (HOLset.member (old_definitions, definition))) asl
-        val _ = assert_rewrite_definitions state new_definitions
-        fun is_safe_early_definition tm =
-          let val (name, residue) = boolSyntax.dest_eq tm
-          in Term.type_of name = Type.bool orelse not (Term.is_var residue) end
-        val safe = List.all is_safe_early_definition new_definitions
-      in
-        if List.null new_definitions then
-          (state_cache_thm state thm, thm)
-        else if safe then
-          (state_define (state_cache_thm state thm) new_definitions, thm)
-        else
-          (deferred_unification := SOME (thm, new_definitions);
-           raise ORDINARY_DEFINITION_UNIFICATION_DECLINE)
-      end)
+    unify_proof_local_names ()
 
     handle Feedback.HOL_ERR _ =>
 
