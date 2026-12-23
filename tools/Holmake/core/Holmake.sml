@@ -1326,7 +1326,8 @@ let
       get_direct_dependencies {incinfo = incinfo,
                                assumed_files = assumed,
                                output_functions = outputfns,
-                               depdir = HFS_NameMunge.depdir_for (cwd_abs())}
+                               depdir = HFS_NameMunge.depdir_for (cwd_abs()),
+                               refresh = false}
   val file_dependencies0 = get_direct_dependencies f
   val diag = diag "impdeps"
   val _ = diag (fn _ => "get_implicit_dependencies("^fromFile f^"), " ^
@@ -1602,7 +1603,11 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                    let val (matches, g') = stamp_matches g thy
                    in (SOME matches, g') end
                | (BuiltInCmd (BIC_Compile, _), _) =>
-                   (if forced then SOME (theory_dat_succeeded g) else NONE, g)
+                   (if forced then
+                      SOME (theory_dat_succeeded g andalso
+                            not (compilation_deps_newer
+                                   cached_forces_update_of tgt))
+                    else NONE, g)
                | _ => (NONE, g))
       val _ = if stamp_state = SOME true then
                 diag "builddepgraph"

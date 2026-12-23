@@ -203,6 +203,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                       SOME {fullfile, ...} => fullfile
                     | NONE => s ^ "Theory.dat"
               val stamp_path = HM_Cachekey.stamp_path_for_datfile datFS
+              val key = #1 (script_cachekey startup g s)
               val _ = HM_Cachekey.remove_stamp stamp_path
               fun safedelete s = FileSys.remove s handle OS.SysErr _ => ()
               val _ = app safedelete [thysmlfile, thysigfile]
@@ -212,7 +213,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                          failed_script_cache :=
                            Binaryset.add(!failed_script_cache, s)
                        else
-                         (case #1 (script_cachekey startup g s) of
+                         (case key of
                               HM_Cachekey.Key k =>
                                 HM_Cachekey.write_stamp stamp_path k
                             | _ => ())
@@ -240,7 +241,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
   fun recheck_mtime (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
       case #command nI of
           HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript _, _) =>
-            #rebuild (#core optv) = HM_Cachekey_dtype.Mtime
+            #rebuild (#core optv) = HM_Cachekey_dtype.Mtime andalso
+            not (compilation_deps_newer forces_update_of (#target nI))
         | HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_Compile, _) =>
             not (compilation_deps_newer forces_update_of (#target nI))
         | _ => true

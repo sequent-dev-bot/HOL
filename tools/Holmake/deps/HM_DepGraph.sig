@@ -88,7 +88,7 @@ sig
      Report newly needed prerequisites that --no_prereqs excluded, and
      notify the scheduler of newly pending targets. *)
   val rescan_theory_deps :
-      {diag : string -> unit, tgtfatal : string -> unit,
+      {outs : Holmake_tools.output_functions,
        on_pending : 'a nodeInfo -> unit} -> 'a nodeInfo -> 'a t -> 'a t
 
   (* File-hash memo (used by HM_Cachekey to avoid re-hashing shared
@@ -101,6 +101,8 @@ sig
   val nodeStatus : 'a t -> node -> target_status
   val peeknode : 'a t -> node -> 'a nodeInfo option
   val target_node : 'a t -> dep -> node option
+  val mtime_skip_nodes :
+      ('a nodeInfo -> bool) -> 'a t -> node * 'a nodeInfo -> node list
   val missing_outputs : 'a t -> node list -> dep list
   val check_outputs : {outs : Holmake_tools.output_functions, strict : bool} ->
                       'a t -> node list -> bool
@@ -117,7 +119,8 @@ sig
   val mkneeded : dep list -> 'a t -> 'a t
   val mk_dirneeded : (string -> unit) -> Holmake_tools.hmdir.t -> 'a t -> 'a t
     (* Restricts a `--no_prereqs' run to directory d: a node outside it
-       stands or falls on whether its target is already there.  One
+       with a command stands or falls on whether its target is already
+       there. Command-less rules can finish without running a job. One
        that is needed and absent can never be built here, so it is
        marked Failed without ever being dispatched -- no job runs, and
        so nothing reports it.  The first argument is told about each

@@ -38,13 +38,12 @@ fun 'a graphbuildj1 static_info =
     val {build_command : 'a build_command,
          mosml_build_command : 'a mosml_build_command, outs, keep_going,
          quiet, hmenv, strict_outputs, system, recheck_mtime} = static_info
-    val {warn,diag,tgtfatal,info,...} = (outs : Holmake_tools.output_functions)
+    val {warn,diag,info,...} = (outs : Holmake_tools.output_functions)
     val diagK = diag "graphbuildj1" o (fn x => fn _ => x)
     fun build_graph g =
       let
         open HM_DepGraph
         val _ = diagK "Entering HMGBJ1.build_graph"
-        val bc = build_command g
         fun lock_key_for (nI : 'a nodeInfo) =
             case #command nI of
                 BuiltInCmd (BIC_BuildScript thyname, _) =>
@@ -65,6 +64,7 @@ fun 'a graphbuildj1 static_info =
               NONE => (true, g)
             | SOME (n, nI : 'a nodeInfo) =>
               let
+                val bc = build_command g
                 val target_d = #target nI
                 val target_s = tgt_toString target_d
                 val extra = #extra nI
@@ -112,7 +112,7 @@ fun 'a graphbuildj1 static_info =
                             if ok then
                               let
                                 val g = rescan_theory_deps
-                                    {diag = diagK, tgtfatal = tgtfatal,
+                                    {outs = outs,
                                      on_pending = HM_Progress.note_pending g}
                                     nI g
                                 val _ = Option.app
@@ -165,26 +165,13 @@ fun 'a graphbuildj1 static_info =
                       end
                     | NoCmd => k (upd1 n) true
               in
-                if recheck_mtime nI andalso not (#phony nI) andalso
-                   hm_target.tgtexists_readable target_d andalso
-                   #seqnum nI = 0
-                then
-                  let
-                    val _ = diagK ("May not need to rebuild "^target_s)
-                  in
-                    case List.find
-                           (fn (_, d) => depforces_update_of(d,#target nI))
-                           (#dependencies nI)
-                     of
-                        NONE => (diagK ("Can skip work on "^target_s);
-                                 k (upd1 n) true)
-                      | SOME (_,d) =>
-                        (diagK ("Dependency " ^ tgt_toString d ^
-                                " forces rebuild of "^target_s);
-                         stdprocess())
-                  end
-                else
-                  stdprocess()
+                case mtime_skip_nodes recheck_mtime g (n, nI) of
+                    [] => stdprocess()
+                  | nodes =>
+                    (diagK ("Can skip work on "^target_s);
+                     Option.app (fn marker => info (marker ^ " " ^ target_s))
+                                (HM_Progress.note_completion g nodes);
+                     k (updall nodes) true)
               end
       in
         recurse g

@@ -69,7 +69,7 @@ fun graphbuild optinfo g =
           keep_going, quiet, hmenv, jobs, time_limit, maxheap,
           relocbuild, thmsrc, retry_oos, strict_outputs, recheck_mtime,
           outs : Holmake_tools.output_functions } = optinfo
-    val {warn, info, tgtfatal, ...} = outs
+    val {warn, info, ...} = outs
     (* `info' is shadowed below by the monitor's two-column version *)
     val plain_info = info
     val _ = diag "Starting graphbuild"
@@ -416,6 +416,18 @@ fun graphbuild optinfo g =
             val tag = if OS.Path.dir target_s = dir then OS.Path.file target_s
                       else target_s
             val _ = acquire_target_lock nI
+            fun finish_skipped nodes g =
+                let
+                  val (thys, needed) = count_theories_needed g nodes
+                  val _ = Option.app
+                      (fn marker => info (marker ^ " " ^ tag, "up-to-date"))
+                      (HM_Progress.note_completion g nodes)
+                  val g = List.foldl (fn (m, g) => updnode (m, Succeeded) g)
+                                     g nodes
+                  val _ = tgtcomplete (#dir nI, needed, thys, true,
+                                       Time.zeroTime)
+                  val _ = release_target_lock nI
+                in genjob sctx (g, true) end
             fun stdprocess() =
               case #command nI of
                   NoCmd => k true g
@@ -503,8 +515,7 @@ fun graphbuild optinfo g =
                     val _ = diag ("Setting up for target >" ^ target_s ^
                                   "< with bic " ^ bic_toString bic)
                     fun rescan g = HM_DepGraph.rescan_theory_deps
-                        {diag = diag, tgtfatal = tgtfatal,
-                         on_pending = fn needed =>
+                        {outs = outs, on_pending = fn needed =>
                              (note_pending (#dir needed);
                               HM_Progress.note_pending g needed)} nI g
                     fun bresk bres g =
@@ -513,22 +524,9 @@ fun graphbuild optinfo g =
                         (case bic of
                              BIC_Compile => k true g
                            | BIC_BuildScript _ =>
-                             let
-                               val nodes =
-                                   find_nodes_by_command g
-                                     (#dir nI, #command nI)
-                               val (thys, needed) =
-                                   count_theories_needed g nodes
-                               val g = rescan g
-                               val _ =
-                                   ignore (HM_Progress.note_completion g nodes)
-                               val g = List.foldl
-                                   (fn (n, g) => updnode (n, Succeeded) g)
-                                   g nodes
-                               val _ = tgtcomplete (#dir nI, needed, thys,
-                                                   true, Time.zeroTime)
-                               val _ = release_target_lock nI
-                             in genjob sctx (g, true) end)
+                             finish_skipped
+                               (find_nodes_by_command g
+                                 (#dir nI, #command nI)) (rescan g))
                         | BR_Failed => k false g
                         | BR_ClineK{cline, job_kont, other_nodes, cache_dir, cachekey,
                                     search_dirs, prep_for_build} =>
@@ -642,27 +640,11 @@ fun graphbuild optinfo g =
                                 g
                   end
           in
-            if recheck_mtime nI andalso not (#phony nI) andalso
-               hm_target.tgtexists_readable (#target nI) andalso
-               #seqnum nI = 0
-               (* necessary to avoid dropping out of a multi-command execution
-                  part way through *)
-            then
-              let
-                val _ = diag ("May not need to rebuild "^target_s)
-              in
-                case List.find
-                       (fn (_, d) => depforces_update_of(d,#target nI))
-                       (#dependencies nI)
-                 of
-                    NONE => (diag ("Can skip work on "^target_s); k true g)
-                  | SOME (_,d) =>
-                    (diag ("Dependency " ^ tgt_toString d ^
-                           " forces rebuild of "^ target_s);
-                     stdprocess())
-              end
-            else
-              stdprocess()
+            case mtime_skip_nodes recheck_mtime g (n, nI) of
+                [] => stdprocess()
+              | nodes =>
+                (diag ("Can skip work on "^target_s);
+                 finish_skipped nodes g)
           end
       end
     val worklist =

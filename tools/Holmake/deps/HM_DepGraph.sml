@@ -301,6 +301,41 @@ fun find_best_runnable_pred (score : node -> real) P (g : 'a t) =
 
 fun target_node (g:'a t) t = Map.peek(#target_map g,t)
 
+(* Only skip at the start of a recipe, and settle all its remaining
+   lines or all products of a script in the same decision. *)
+fun mtime_skip_nodes recheck g (n, nI : 'a nodeInfo) =
+    if #seqnum nI <> 0 then []
+    else
+      let
+        fun chain m =
+            let val mi = valOf (peeknode g m)
+            in
+              if #seqnum mi = 0 then [m]
+              else m :: chain (#1 (hd (#dependencies mi)))
+            end
+        val nodes =
+            case #command nI of
+                cmd as BuiltInCmd (BIC_BuildScript _, _) =>
+                  find_nodes_by_command g (#dir nI, cmd)
+              | SomeCmd _ => chain (valOf (target_node g (#target nI)))
+              | _ => [n]
+        fun current m =
+            let val mi = valOf (peeknode g m)
+                val t = #target mi
+            in
+              (is_pending (#status mi) orelse #status mi = Succeeded) andalso
+              not (#phony mi) andalso recheck mi andalso
+              hm_target.tgtexists_readable t andalso
+              List.all (fn (d, dt) =>
+                           List.exists (fn k => k = d) nodes orelse
+                           (nodeStatus g d = Succeeded andalso
+                            not (depforces_update_of (dt, t))))
+                       (#dependencies mi)
+            end
+      in
+        if List.all current nodes then nodes else []
+      end
+
 (* Of [ns] -- the nodes a single command that exited successfully was
    taken to satisfy -- those naming a file it was supposed to have
    created and didn't.
@@ -493,7 +528,8 @@ fun no_prereqs_message target =
 
 (* Exported theory sources can mention modules (via add_ML_dependency)
    that the scheduler could not see when it first built the graph. *)
-fun rescan_theory_deps {diag, tgtfatal, on_pending} (nI : 'a nodeInfo) g =
+fun rescan_theory_deps {outs : output_functions, on_pending}
+                       (nI : 'a nodeInfo) g =
     let
       fun note_needed (needed : 'a nodeInfo) =
           case #status needed of
@@ -502,39 +538,69 @@ fun rescan_theory_deps {diag, tgtfatal, on_pending} (nI : 'a nodeInfo) g =
                 (* Only mk_dirneeded can fail an unneeded target that has
                    a command. Postmortem reports absent targets without one. *)
                 if #command needed = NoCmd then ()
-                else tgtfatal (no_prereqs_message (#target needed))
+                else #tgtfatal outs (no_prereqs_message (#target needed))
             | _ => ()
     in
       case #command nI of
-        BuiltInCmd (BIC_BuildScript thy, {preincludes, includes}) =>
+        BuiltInCmd (BIC_BuildScript thy, incinfo) =>
           let
+            val thy = OS.Path.file thy
             val dir = #dir nI
-            val resolve = hm_target.filestr_to_tgt_in_dir dir
-            fun scan uo g =
+            val depdir = HFS_NameMunge.depdir_for (hmdir.toAbsPath dir)
+            fun scan g =
                 let
-                  val files = assumed_files g dir
-                  val {deps, ...} = Holdep.main
-                    {assumes = fn file => Binaryset.member (files, file),
-                     includes = preincludes @ includes,
-                     diag = fn f => diag (f ()), fname = thy ^ "Theory.sml"}
-                  fun add (path, g) =
-                      let val target = resolve path
-                      in case target_node g target of
-                             NONE => g
-                           | SOME n =>
-                               add_dependency note_needed uo (n, target) g
+                  val scan_file = get_direct_dependencies
+                      {incinfo = incinfo, depdir = depdir,
+                       output_functions = outs,
+                       assumed_files = assumed_files g dir, refresh = true}
+                  val physical_dir = memoise hmdir.compare
+                      (fn d => hmdir.fromPath
+                         {origin = hmdir.toAbsPath dir,
+                          path = OS.FileSys.fullPath (hmdir.toAbsPath d)}
+                       handle OS.SysErr _ => d)
+                  fun lookup target =
+                      let
+                        val exact = target_node g target
+                        fun physical () =
+                            let val t = hm_target.mk
+                                   (physical_dir (hm_target.dirpart target),
+                                    hm_target.filepart target)
+                            in
+                              case target_node g t of
+                                  SOME n => SOME (n, t)
+                                | NONE => Option.map
+                                    (fn n => (n, target)) exact
+                            end
+                      in
+                        case exact of
+                            SOME n =>
+                              if #command (valOf (peeknode g n)) = NoCmd
+                              then physical () else SOME (n, target)
+                          | NONE => physical ()
                       end
+                  fun update (file, g) =
+                      case target_node g (hm_target.mk(dir, file)) of
+                          NONE => g
+                        | SOME n =>
+                          let
+                            val deps = scan_file file
+                                handle IO.Io _ => []
+                                     | OS.SysErr _ => []
+                                     | HolDepFailed => []
+                            fun add (target, g) =
+                                case lookup target of
+                                    NONE => g
+                                  | SOME dep =>
+                                      add_dependency note_needed n dep g
+                          in List.foldl add g deps
+                          end
                 in
-                  List.foldl add g deps
+                  List.foldl update g [UI (Theory thy), UO (Theory thy)]
                 end
           in
-            case target_node g (resolve (thy ^ "Theory.uo")) of
-                NONE => g
-              | SOME uo =>
-                  (pushdir (hmdir.toAbsPath dir) (scan uo) g
-                   handle IO.Io _ => g
-                        | OS.SysErr _ => g
-                        | Holdep.Holdep_Error _ => g)
+            pushdir (hmdir.toAbsPath dir)
+                    (fn g => with_dircache (fn () => scan g)) g
+              handle OS.SysErr _ => g
           end
       | _ => g
     end
@@ -548,7 +614,8 @@ fun mk_dirneeded report d g =
          the nodes that have no command -- so say it now, naming the
          target and why it cannot be made. *)
       fun upd_nI nI =
-          if hmdir.compare(#dir nI, d) <> EQUAL then
+          if hmdir.compare(#dir nI, d) <> EQUAL andalso
+             #command nI <> NoCmd then
             case (hm_target.tgtexists_readable (#target nI), #status nI) of
                 (true, Pending _) => setStatus Succeeded nI
               | (false, Pending {needed}) =>

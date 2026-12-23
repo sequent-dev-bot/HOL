@@ -287,7 +287,7 @@ sig
   val get_direct_dependencies :
       {incinfo : include_info, depdir : string,
        output_functions : output_functions,
-       assumed_files : string Binaryset.set } ->
+       assumed_files : string Binaryset.set, refresh : bool } ->
       File -> dep list
   exception HolDepFailed
 

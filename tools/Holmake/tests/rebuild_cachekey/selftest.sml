@@ -566,6 +566,7 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
       val cases =
           [("empty", "MLdepLib.sml: $(GEN)\n"),
            ("recipe", "MLdepLib.sml: template\n\tcp $< $@\n"),
+           ("alias", ""),
            ("prerequisites",
             "MLdepLib.sml: stamp\nstamp: template\n\
             \\tcp $< MLdepLib.sml\n\ttouch $@\n")]
@@ -579,9 +580,18 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                   val _ = OS.FileSys.mkDir work
                   val _ = HOLFileSys.chDir work
                   val _ = OS.FileSys.mkDir "lib"
-                  val _ = write_file "Holmakefile" ("INCLUDES = lib\n" ^ rule)
+                  val inc = if name = "alias" then
+                              (if OS.Process.isSuccess
+                                    (Systeml.systeml ["ln", "-s", "lib",
+                                                      "alias"])
+                               then "alias"
+                               else (die "Could not create include alias";
+                                     "alias"))
+                            else "lib"
+                  val _ = write_file "Holmakefile"
+                                     ("INCLUDES = " ^ inc ^ "\n" ^ rule)
                   val _ = write_file "addMLdep1Script.sml" script
-                  val _ = if name = "empty"
+                  val _ = if name = "empty" orelse name = "alias"
                           then write_file "lib/MLdepLib.sml" library
                           else write_file "template" library
                   val _ = write_file "read.sml"
@@ -625,9 +635,10 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
     let
       val _ = tprint "Compiled units follow a changed library resolution"
       val hol = Globals.HOLDIR ++ "bin" ++ "hol"
-      fun check jobs =
+      fun check strategy jobs =
           let
-            val dir = scratch ++ ("resolution-j" ^ Int.toString jobs)
+            val dir = scratch ++
+                ("resolution-" ^ strategy ^ "-j" ^ Int.toString jobs)
             val _ = OS.FileSys.mkDir dir
             val _ = HOLFileSys.chDir dir
             val _ = List.app OS.FileSys.mkDir ["src", "lib"]
@@ -636,7 +647,8 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                     then () else die "Could not create source alias"
             fun build args =
                 if OS.Process.isSuccess (run_holmake_out
-                     (["--no-cache", "-j" ^ Int.toString jobs] @ args))
+                     (["--no-cache", "--rebuild=" ^ strategy,
+                       "-j" ^ Int.toString jobs] @ args))
                 then () else die "Could not build library resolution fixture"
             val _ = write_file "Holmakefile" "INCLUDES = alias\n"
             val _ = write_file "src/Holmakefile"
@@ -647,38 +659,55 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                 "structure MLdepLib = struct val x = 7 end\n"
             val _ = write_file "src/Uses.sml"
                 "structure Uses = struct val x = MLdepLib.x end\n"
+            val _ = write_file "src/addMLdep1Script.sml"
+                "Theory addMLdep1[bare]\nLibs HolKernel Parse boolLib\n\
+                \val _ = add_ML_dependency \"MLdepLib\"\n\
+                \Theorem value = TRUTH\n"
+            val _ = write_file "src/staticScript.sml"
+                "Theory static[bare]\nAncestors bool\nLibs MLdepLib\n\
+                \Theorem value = Thm.REFL (if MLdepLib.x = 3 then\n\
+                \                         boolSyntax.F else boolSyntax.T)\n"
             val _ = write_file "probeScript.sml"
                 "Theory probe[bare]\nAncestors bool\nTheorem value = TRUTH\n"
-            fun load_value expected =
+            fun load_value expected (module, expr) =
                 let
                   val _ = HOLFileSys.chDir "src"
                   val _ = write_file "read.sml"
-                      ("val _ = load \"Uses\";\n" ^
-                       "val _ = if Uses.x = " ^ Int.toString expected ^
+                      ("val _ = load \"" ^ module ^ "\";\n" ^
+                       "val _ = if " ^ expr ^ " = " ^ Int.toString expected ^
                        " then () else raise Fail \"Unexpected value\"\n")
                   val status = Systeml.systeml_out {outfile = "loaded"}
                       ([hol, "run"] @ holstate_args @ ["read.sml"])
                   val _ = if OS.Process.isSuccess status then ()
                           else die (read_file "loaded")
                 in HOLFileSys.chDir dir end
+            val checks = [("Uses", "Uses.x"),
+                          ("addMLdep1Theory", "MLdepLib.x"),
+                          ("staticTheory",
+                           "(if Term.aconv (boolSyntax.lhs\
+                           \ (Thm.concl staticTheory.value)) boolSyntax.F\
+                           \ then 3 else 7)")]
+            val targets = map (fn (m, _) => m ^ ".uo") checks
             val _ = build ["lib/MLdepLib.uo"]
-            val _ = build ["Uses.uo"]
-            val _ = load_value 3
+            val _ = build targets
+            val _ = List.app (load_value 3) checks
             val _ = List.app HOLFileSys.remove
                 ["src/MLdepLib.sml", "src/MLdepLib.ui", "src/MLdepLib.uo"]
             (* The old record can be as new as the refreshed depfile. *)
-            val _ = HOLFileSys.setTime
-                ("src/Uses.uo",
-                 SOME (Time.+ (Time.now(), Time.fromSeconds 60)))
+            val _ = List.app (fn target =>
+                HOLFileSys.setTime
+                  ("src/" ^ target,
+                   SOME (Time.+ (Time.now(), Time.fromSeconds 60)))) targets
             val _ = write_file "src/Holmakefile"
                 "INCLUDES = ../lib\nMLdepLib.sml: $(GEN)\n"
             val _ = build ["--cachekey", "probeTheory"]
-            val _ = build ["Uses.uo"]
+            val _ = build targets
           in
-            load_value 7
+            List.app (load_value 7) checks
           end
     in
-      List.app check [1, 2];
+      List.app (fn strategy => List.app (check strategy) [1, 2])
+               ["mtime", "cachekey"];
       OK()
     end
 
@@ -748,14 +777,142 @@ val _ = if Systeml.ML_SYSNAME <> "poly" then () else
                 end
             val before_key = check_value "F" "T"
             val after_key = check_value "T" "F"
+            val _ = if before_key <> after_key then ()
+                    else die "Startup theory data did not change the key"
+            val _ = OS.FileSys.mkDir "rescan"
+            val _ = HOLFileSys.chDir "rescan"
+            val _ = write_theory "a" "F"
+            val _ = write_file "fastbuild.sml" "val _ = aTheory.value\n"
+            val _ = build ["fastbuild.uo"]
+            val _ = write_file "aScript.sml"
+                "Theory a[bare]\nAncestors bool\nLibs HolKernel\n\
+                \val _ = add_ML_dependency \"ALib\"\n\
+                \Theorem value = TRUTH\n"
+            val _ = write_file "ALib.sml"
+                "structure ALib = struct val x = lateTheory.value end\n"
+            val _ = write_theory "late" "T"
+            val _ = build ["--fast", "aTheory.uo"]
+            val _ = write_file "read.sml" "val _ = load \"aTheory\";\n"
           in
-            if before_key <> after_key then ()
-            else die "Startup theory data did not change the script key"
+            if OS.Process.isSuccess (Systeml.systeml_out {outfile = "loaded"}
+                 ([hol, "run"] @ holstate_args @ ["read.sml"]))
+            then () else die (read_file "loaded")
           end
     in
       List.app check [1, 2];
       OK()
     end
+
+val _ = if Systeml.ML_SYSNAME <> "poly" then () else
+    let
+      val _ = tprint "Live mtime rechecks settle complete command groups"
+      fun check jobs =
+          let
+            val dir = scratch ++ ("live-j" ^ Int.toString jobs)
+            val _ = OS.FileSys.mkDir dir
+            val _ = HOLFileSys.chDir dir
+            fun build args =
+                let
+                  val cmd = "COLUMNS=120 " ^ Holmake ^
+                            String.concatWith " "
+                              (""::holstate_args @
+                               ["--no-cache", "--rebuild=mtime",
+                                "-j" ^ Int.toString jobs] @ args) ^
+                            " < /dev/null > build.log 2>&1"
+                in
+                  if OS.Process.isSuccess (OS.Process.system cmd) then
+                    read_file "build.log"
+                  else (die (read_file "build.log"); "")
+                end
+            val _ = write_file "Holmakefile"
+                "out: libs\n\techo one > $@\n\techo two >> $@\n\
+                \libs: Lib.uo\n"
+            val _ = write_file "Lib.sml"
+                "structure Lib = struct val n = 1 end\n"
+            val _ = build ["out"]
+            val _ = write_file "Lib.sml"
+                "structure Lib = struct val n = 2 end\n"
+            val _ = HOLFileSys.setTime ("Lib.uo", SOME Time.zeroTime)
+            val _ = build ["out"]
+            val _ = if read_file "out" = "one\ntwo\n" then ()
+                    else die "Skipped first recipe line but ran the second"
+            val _ = HOLFileSys.setTime ("Lib.uo", SOME Time.zeroTime)
+            val _ = OS.FileSys.mkDir "foreign"
+            val _ = HOLFileSys.chDir "foreign"
+            val _ = write_file "Holmakefile"
+                "INCLUDES = ..\nout: ../libs\n\ttouch $@\n"
+            val _ = build ["--no_prereqs", "out"]
+            val _ = if OS.FileSys.access ("out", []) then ()
+                    else die "Foreign aggregate could not finish"
+            val _ = HOLFileSys.chDir dir
+            val _ = write_file "Holmakefile"
+                "bTheory.sml: data.sml\ndata.sml: template\n\
+                \\tcmp -s template $@ || cp template $@\n"
+            val _ = write_file "template" "structure Data = struct end\n"
+            val _ = write_file "bScript.sml"
+                "Theory b[bare]\nAncestors bool\n\
+                \Theorem value = TRUTH\n"
+            val _ = write_file "cScript.sml"
+                "Theory c[bare]\nAncestors b\n\
+                \Theorem value = bTheory.value\n"
+            val _ = write_file "dScript.sml"
+                "Theory d[bare]\nAncestors c\n\
+                \Theorem value = cTheory.value\n"
+            val _ = build ["dTheory.uo"]
+            val future = Time.+ (Time.now(), Time.fromSeconds 60)
+            val _ = List.app (fn f => HOLFileSys.setTime (f, SOME future))
+                             ["template", "dScript.sml"]
+            val log = build ["dTheory.uo"]
+          in
+            if List.all (fn mark => String.isSubstring mark log)
+                         ["[1/3]", "[2/3]", "[3/3]"] then ()
+            else die ("Incorrect live-skip progress:\n" ^ log)
+          end
+    in
+      List.app check [1, 2];
+      OK()
+    end
+
+val _ = if Systeml.ML_SYSNAME <> "mosml" then () else
+    let
+      val _ = tprint "Moscow ML stamps inputs as of script dispatch"
+      val dir = scratch ++ "mosml-input"
+      val _ = OS.FileSys.mkDir dir
+      val _ = HOLFileSys.chDir dir
+      val _ = write_file "Holmakefile"
+          "probeTheory.sml: parameters.txt\nread.exe: read.uo\n\
+          \\t$(HOLMOSMLC) -o $@ $<\n"
+      val _ = write_file "parameters.txt" "F\n"
+      val _ = write_file "probeScript.sml"
+          "Theory probe[bare]\nAncestors bool\n\
+          \val input = TextIO.openIn \"parameters.txt\"\n\
+          \val line = TextIO.inputLine input before TextIO.closeIn input\n\
+          \val out = TextIO.openOut \"parameters.txt\"\n\
+          \val _ = TextIO.output (out, \"T\\n\") before TextIO.closeOut out\n\
+          \Theorem observed = Thm.REFL (if line = SOME \"T\\n\" then\n\
+          \                             boolSyntax.T else boolSyntax.F)\n"
+      val _ = write_file "read.sml"
+          "val _ = if Term.aconv (boolSyntax.lhs\n\
+          \                (Thm.concl probeTheory.observed)) boolSyntax.T\n\
+          \        then () else raise Fail \"Stale parameter value\"\n"
+      fun build args =
+          if OS.Process.isSuccess (Systeml.systeml_out {outfile = "output"}
+                ([Holmake, "--no-cache", "--rebuild=cachekey"] @ args))
+          then () else die (read_file "output")
+      val _ = build ["--cachekey", "probeTheory"]
+      val first = read_file "output"
+      val _ = build ["probeTheory.uo"]
+      val _ = if read_stamp "probe" = first then ()
+              else die "Stamp describes a file edited during the script"
+      val _ = build ["--cachekey", "probeTheory"]
+      val second = read_file "output"
+      val _ = if first <> second then ()
+              else die "Changed parameter did not change the key"
+      val _ = build ["read.exe"]
+      val _ = if OS.Process.isSuccess (Systeml.systeml ["./read.exe"]) andalso
+                 read_stamp "probe" = second then ()
+              else die "Theory was not rebuilt after the parameter changed"
+    in OK() end
 
 val _ = HOLFileSys.chDir testRoot
 val _ = rm_rf scratch

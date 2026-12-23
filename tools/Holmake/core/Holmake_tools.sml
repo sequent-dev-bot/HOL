@@ -1316,9 +1316,14 @@ fun compilation_depfile t =
           in SOME (mk_depfile_name depdir (fromFile src))
           end
     in
-      case holdep_arg (hm_target.filepart t) of
-          SOME (src as SML (Other _)) => depfile src
-        | SOME (src as SIG (Other _)) => depfile src
+      case hm_target.filepart t of
+          UO (Other s) => depfile (SML (Other s))
+        | UI (Other s) => depfile (SIG (Other s))
+        | UO (Theory s) => depfile (SML (Theory s))
+        | UI (Theory s) => depfile (SIG (Theory s))
+        | SML (Theory s) => depfile (SML (Script s))
+        | SIG (Theory s) => depfile (SML (Script s))
+        | DAT s => depfile (SML (Script s))
         | _ => NONE
     end
 
@@ -1380,7 +1385,8 @@ fun (d1 cached_depforces_update_of d2) =
     tgt_toString d1 cached_forces_update_of tgt_toString d2
 
 
-fun get_direct_dependencies {incinfo,depdir,output_functions,assumed_files} =
+fun get_direct_dependencies
+    {incinfo,depdir,output_functions,assumed_files,refresh} =
 let val header = assumptions_header assumed_files
 in fn f => let
   open hm_target
@@ -1393,27 +1399,28 @@ in
     val depfile = mk_depfile_name depdir argname
     val allincs = preincludes @ includes
     val parse = dependencies_from_text (hmdir.curdir())
-    fun analyse old =
+    fun analyse old source_newer =
         let
           val contents = header ^
               runholdep {ofs = output_functions, assumed_files = assumed_files,
                          includes = allincs, arg = arg}
           val deps = parse contents
+          val same = Option.map parse old = SOME deps
           (* A rule edit can refresh the header without changing imports. *)
-          val mtime = case old of
-                          SOME saved =>
-                            if parse saved = deps then cached_modTime depfile
-                            else NONE
-                        | NONE => NONE
-          (* The new depfile must be newer than the old compilation, even
-             on systems where modTime has only whole-second precision.
-             Age a stale record before saving its new dependencies. *)
-          val target = fromFile f
-          val _ =
-              if isSome mtime orelse
-                 not (isSome (compilation_depfile (localFile f)))
-              then ()
-              else
+          val mtime = if same andalso not source_newer
+                      then cached_modTime depfile else NONE
+          (* All products using this changed resolution must see the
+             new depfile as newer, including on whole-second clocks. *)
+          val targets =
+              case arg of
+                  SML (Script s) =>
+                    if same orelse not (isSome old) then []
+                    else [SML (Theory s), SIG (Theory s), DAT s]
+                | _ => if isSome (compilation_depfile (localFile f))
+                       then [f] else []
+          fun age f =
+              let val target = fromFile f
+              in
                 case cached_modTime target of
                     SOME t =>
                       if Time.toSeconds t < Time.toSeconds (Time.now())
@@ -1421,22 +1428,28 @@ in
                       else (HOLFileSys.setTime (target, SOME Time.zeroTime);
                             record_modTime target)
                   | NONE => ()
+              end
+          val _ = if isSome mtime then () else List.app age targets
         in
           save_depfile depfile contents mtime;
           deps
         end
     val phase1 =
-        if argname cached_forces_update_of depfile then analyse NONE
-        else
-          case if exists_readable depfile then SOME (read_depfile depfile)
-               else NONE of
-              SOME saved =>
-                if String.isPrefix header saved then parse saved
-                else if isSome (cached_modTime argname)
-                then analyse (SOME saved)
-                else []
-            | NONE => if isSome (cached_modTime argname) then analyse NONE
-                      else []
+        let val source_newer = argname cached_forces_update_of depfile
+            val old = if exists_readable depfile
+                      then SOME (read_depfile depfile) else NONE
+        in
+          if source_newer orelse refresh then analyse old source_newer
+          else
+            case old of
+                SOME saved =>
+                  if String.isPrefix header saved then parse saved
+                  else if isSome (cached_modTime argname)
+                  then analyse old false
+                  else []
+              | NONE => if isSome (cached_modTime argname)
+                        then analyse NONE false else []
+        end
     fun sigcheck x =
         mapFind (fn tgt => cached_tgtexists tgt andalso
                            List.all (fn tgt' => tgt' <> tgt) phase1)
