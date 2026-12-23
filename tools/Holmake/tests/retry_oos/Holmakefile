@@ -10,4 +10,4 @@ selftest.exe: selftest.uo
 
 EXTRA_CLEANS = selftest.exe retry-oos-selftest.log \
                transient/.oos.count persistent/.oos.count \
-               otherfail/.oos.count
+               otherfail/.oos.count transient/one-line transient/multi-line

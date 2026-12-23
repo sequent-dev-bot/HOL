@@ -2,11 +2,10 @@ open testutils
 
 (* --retry-oos=<n>: a job that fails with Poly/ML's out-of-store message
    on stderr is handed back to the scheduler for up to n further
-   attempts.  Each subdirectory has one phony target whose recipe is
-   ../oos.sh, which counts its invocations in .oos.count, so the tests
-   can check not just the build's verdict but how many attempts it
-   took.  All runs use -j2 because the retry lives in the parallel
-   builder: it needs the per-job log that only that builder writes. *)
+   attempts.  The recipes use ../oos.sh, which counts its invocations
+   in .oos.count, so the tests can check how many attempts it took
+   as well as the build's verdict.  All runs use -j2 because the retry
+   needs the per-job log that only the parallel builder writes. *)
 
 val op++ = OS.Path.concat
 val Holmake = Globals.HOLDIR ++ "bin" ++ "Holmake"
@@ -14,16 +13,22 @@ val Holmake = Globals.HOLDIR ++ "bin" ++ "Holmake"
 val testdir = OS.FileSys.getDir()
 val countfile = ".oos.count"
 
-fun reset d = OS.FileSys.remove (d ++ countfile) handle OS.SysErr _ => ()
+fun reset d files =
+    List.app (fn f => OS.FileSys.remove (d ++ f) handle OS.SysErr _ => ())
+             files
+
+fun readfile p =
+    let
+      val strm = TextIO.openIn p
+    in
+      TextIO.inputAll strm before TextIO.closeIn strm
+    end
 
 fun attempts d =
-    let
-      val strm = TextIO.openIn (d ++ countfile)
-      val s = TextIO.inputAll strm
-      val _ = TextIO.closeIn strm
-    in
-      case Int.fromString s of SOME i => i | NONE => ~1
-    end handle IO.Io _ => 0
+    case Int.fromString (readfile (d ++ countfile)) of
+        SOME i => i
+      | NONE => ~1
+    handle IO.Io _ => 0
 
 (* Failing runs are expected here, and a failing Holmake prints its
    report; keep that out of the selftest's own output. *)
@@ -34,50 +39,85 @@ fun run_in dir args =
                   ["(cd ", dir, " && ", Holmake, " ",
                    String.concatWith " " args, ") > ", tmp, " 2>&1"]
       val r = Systeml.system_ps cmd
-      val strm = TextIO.openIn tmp
-      val output = TextIO.inputAll strm
-      val _ = TextIO.closeIn strm
+      val output = readfile tmp
       val _ = OS.FileSys.remove tmp handle OS.SysErr _ => ()
     in
       (r, output)
     end
 
-fun check nm {dir, args, succeeds, tries, wants} =
+fun check_run d {args, succeeds, tries, wants, file} =
     let
-      val d = testdir ++ dir
-      val _ = tprint nm
-      val _ = reset d
       val (result, output) = run_in d args
       val n = attempts d
-      val _ = reset d
+      val contents_ok =
+          case file of
+              NONE => true
+            | SOME (name, contents) =>
+                (readfile (d ++ name) = contents handle IO.Io _ => false)
       val ok = OS.Process.isSuccess result = succeeds andalso n = tries andalso
+               contents_ok andalso
                List.all (fn s => String.isSubstring s output) wants
     in
-      if ok then OK()
+      if ok then ()
       else die ("FAILED: success=" ^
                 Bool.toString (OS.Process.isSuccess result) ^
                 " (wanted " ^ Bool.toString succeeds ^ "), attempts=" ^
                 Int.toString n ^ " (wanted " ^ Int.toString tries ^
-                ")\n--- output ---\n" ^ output ^ "---")
+                "), contents match=" ^ Bool.toString contents_ok ^
+                "\n--- output ---\n" ^ output ^ "---")
+    end
+
+fun check nm {dir, args, succeeds, tries, wants, file} =
+    let
+      val d = testdir ++ dir
+      val files = countfile :: (case file of NONE => [] | SOME (f,_) => [f])
+      val _ = tprint nm
+      val _ = reset d files
+      val _ = check_run d {args = args, succeeds = succeeds, tries = tries,
+                           wants = wants, file = file}
+      (* An ordinary up-to-date invocation must not re-run the recipe. *)
+      val _ = if succeeds andalso Option.isSome file then
+                check_run d {args = args, succeeds = true, tries = tries,
+                             wants = [], file = file}
+              else ()
+      val _ = reset d files
+    in
+      OK()
     end
 
 val _ = check "transient out-of-store failure is retried"
               {dir = "transient", args = ["-j2", "--retry-oos=2"],
                succeeds = true, tries = 3,
-               wants = ["re-run after Poly/ML"]}
+               wants = ["re-run after Poly/ML"], file = NONE}
 
 val _ = check "no retry without the option"
               {dir = "transient", args = ["-j2"],
-               succeeds = false, tries = 1, wants = []}
+               succeeds = false, tries = 1, wants = [], file = NONE}
 
 val _ = check "--retry-oos=0 is the same as not asking"
               {dir = "transient", args = ["-j2", "--retry-oos=0"],
-               succeeds = false, tries = 1, wants = []}
+               succeeds = false, tries = 1, wants = [], file = NONE}
 
 val _ = check "retries are bounded by the count given"
               {dir = "persistent", args = ["-j2", "--retry-oos=2"],
-               succeeds = false, tries = 3, wants = []}
+               succeeds = false, tries = 3, wants = [], file = NONE}
 
 val _ = check "a failure without the message is not retried"
               {dir = "otherfail", args = ["-j2", "--retry-oos=2"],
-               succeeds = false, tries = 1, wants = []}
+               succeeds = false, tries = 1, wants = [], file = NONE}
+
+val _ = List.app
+    (fn (target, contents) =>
+        let
+          fun run nm flags succeeds tries expected =
+              check (target ^ ": " ^ nm)
+                    {dir = "transient", args = ["-j2"] @ flags @ [target],
+                     succeeds = succeeds, tries = tries, wants = [],
+                     file = SOME (target, expected)}
+        in
+          run "retried recipe completes" ["--retry-oos=2"] true 3 contents;
+          run "retry budget exhausted" ["--retry-oos=1"] false 2 "partial\n";
+          run "no retry" [] false 1 "partial\n";
+          run "zero retries" ["--retry-oos=0"] false 1 "partial\n"
+        end)
+    [("one-line", "complete\n"), ("multi-line", "first\ncomplete\n")]

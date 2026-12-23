@@ -168,8 +168,8 @@ fun graphbuild optinfo g =
                  | OS.SysErr _ => false
 
     (* Attempts still available for a node, counting down from retry_oos.
-       Keyed by node so that a target whose every attempt hits the same
-       problem gives up after retry_oos extra tries rather than looping. *)
+       All nodes sharing a failed job get the same remaining budget, so
+       choosing any of them for the next attempt respects the limit. *)
     val oos_budget : (node, int) Map.dict ref = ref (Map.mkDict node_compare)
     val oos_retried = ref 0
     fun oos_left n = case Map.peek(!oos_budget, n) of
@@ -182,14 +182,15 @@ fun graphbuild optinfo g =
        on memory is worth another attempt on the same grounds as one that
        exited by itself, and one killed because the build as a whole is
        giving up is never offered again whatever we say here. *)
-    fun oos_retry {node, tag, dir} =
+    fun oos_retry {node, nodes, tag, dir} =
         if retry_oos <= 0 orelse oos_left node <= 0 then false
         else if not (log_shows_oos (genLF {tag = tag, dir = dir})) then false
         else
           let
             val remaining = oos_left node - 1
           in
-            oos_budget := Map.insert(!oos_budget, node, remaining);
+            oos_budget := List.foldl
+              (fn (n, m) => Map.insert(m, n, remaining)) (!oos_budget) nodes;
             oos_retried := !oos_retried + 1;
             diag ("Out-of-store failure building " ^ tag ^ " in " ^ dir ^
                   "; retrying (" ^ Int.toString remaining ^
@@ -483,7 +484,8 @@ fun graphbuild optinfo g =
                                 val status = error_chk g (n::others) b
                               in
                                 if status <> Succeeded andalso
-                                   oos_retry {node = n, tag = tag, dir = dir}
+                                   oos_retry {node = n, nodes = others,
+                                              tag = tag, dir = dir}
                                 then
                                   (release_target_lock nI;
                                    ((updall (g, Pending{needed=true}), true),
@@ -586,16 +588,12 @@ fun graphbuild optinfo g =
                                 val ok2 = job_kont (fn s => ()) (b2res b)
                                 val _ = release_target_lock nI
                               in
-                                (* Returning the nodes to Pending is all a
-                                   retry takes: their dependencies are still
-                                   Succeeded, so the picker offers the target
-                                   again on a later cycle, and the failed
-                                   run's own prep_for_build has already
-                                   removed the products it was to write, so
-                                   the "can skip work" test cannot mistake
-                                   the target for done. *)
+                                (* The picker can offer the Pending nodes
+                                   again because their dependencies are still
+                                   Succeeded. *)
                                 if not ok2 andalso
-                                   oos_retry {node = n, tag = tag, dir = dir}
+                                   oos_retry {node = n, nodes = n::other_nodes,
+                                              tag = tag, dir = dir}
                                 then
                                   ((updall (Pending{needed=true}) g, true),
                                    retrying_result)
@@ -667,7 +665,10 @@ fun graphbuild optinfo g =
                                 g
                   end
           in
-            if not (#phony nI) andalso
+            (* A failed job may have left a readable but partial target.
+               All nodes sharing the retried job carry its retry budget. *)
+            if oos_left n = retry_oos andalso
+               not (#phony nI) andalso
                hm_target.tgtexists_readable (#target nI) andalso
                #seqnum nI = 0
                (* necessary to avoid dropping out of a multi-command execution

@@ -9,4 +9,11 @@ all: t1
 t1:
 	../oos.sh 2 oos
 
-EXTRA_CLEANS = .oos.count
+one-line:
+	printf 'partial\n' > $@; ../oos.sh 2 oos && printf 'complete\n' > $@
+
+multi-line:
+	printf 'partial\n' > $@; ../oos.sh 2 oos && printf 'first\n' > $@
+	printf 'complete\n' >> $@
+
+EXTRA_CLEANS = .oos.count one-line multi-line
