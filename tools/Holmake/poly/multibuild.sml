@@ -416,14 +416,14 @@ fun graphbuild optinfo g =
             val tag = if OS.Path.dir target_s = dir then OS.Path.file target_s
                       else target_s
             val _ = acquire_target_lock nI
-            fun finish_skipped nodes g =
+            fun finish_skipped (settled, nodes) g =
                 let
                   val (thys, needed) = count_theories_needed g nodes
                   val _ = Option.app
                       (fn marker => info (marker ^ " " ^ tag, "up-to-date"))
                       (HM_Progress.note_completion g nodes)
                   val g = List.foldl (fn (m, g) => updnode (m, Succeeded) g)
-                                     g nodes
+                                     g settled
                   val _ = tgtcomplete (#dir nI, needed, thys, true,
                                        Time.zeroTime)
                   val _ = release_target_lock nI
@@ -524,9 +524,9 @@ fun graphbuild optinfo g =
                         (case bic of
                              BIC_Compile => k true g
                            | BIC_BuildScript _ =>
-                             finish_skipped
-                               (find_nodes_by_command g
-                                 (#dir nI, #command nI)) (rescan g))
+                             let val nodes = find_nodes_by_command g
+                                               (#dir nI, #command nI)
+                             in finish_skipped (nodes, nodes) (rescan g) end)
                         | BR_Failed => k false g
                         | BR_ClineK{cline, job_kont, other_nodes, cache_dir, cachekey,
                                     search_dirs, prep_for_build} =>
@@ -641,10 +641,10 @@ fun graphbuild optinfo g =
                   end
           in
             case mtime_skip_nodes recheck_mtime g (n, nI) of
-                [] => stdprocess()
-              | nodes =>
+                NONE => stdprocess()
+              | SOME group =>
                 (diag ("Can skip work on "^target_s);
-                 finish_skipped nodes g)
+                 finish_skipped group g)
           end
       end
     val worklist =

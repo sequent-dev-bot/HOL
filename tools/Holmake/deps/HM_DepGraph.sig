@@ -102,7 +102,9 @@ sig
   val peeknode : 'a t -> node -> 'a nodeInfo option
   val target_node : 'a t -> dep -> node option
   val mtime_skip_nodes :
-      ('a nodeInfo -> bool) -> 'a t -> node * 'a nodeInfo -> node list
+      ('a nodeInfo -> bool) -> 'a t -> node * 'a nodeInfo ->
+      (node list * node list) option
+    (* Needed nodes to settle, and the full group for progress reporting. *)
   val missing_outputs : 'a t -> node list -> dep list
   val check_outputs : {outs : Holmake_tools.output_functions, strict : bool} ->
                       'a t -> node list -> bool

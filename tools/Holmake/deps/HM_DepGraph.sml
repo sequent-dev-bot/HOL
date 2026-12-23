@@ -301,10 +301,11 @@ fun find_best_runnable_pred (score : node -> real) P (g : 'a t) =
 
 fun target_node (g:'a t) t = Map.peek(#target_map g,t)
 
-(* Only skip at the start of a recipe, and settle all its remaining
-   lines or all products of a script in the same decision. *)
+(* A live check must settle every needed line of a recipe together.
+   A script can have unrequested, absent products. Its needed outputs
+   must still be current against the prerequisites of the whole group. *)
 fun mtime_skip_nodes recheck g (n, nI : 'a nodeInfo) =
-    if #seqnum nI <> 0 then []
+    if #seqnum nI <> 0 then NONE
     else
       let
         fun chain m =
@@ -319,21 +320,32 @@ fun mtime_skip_nodes recheck g (n, nI : 'a nodeInfo) =
                   find_nodes_by_command g (#dir nI, cmd)
               | SomeCmd _ => chain (valOf (target_node g (#target nI)))
               | _ => [n]
+        val needed = List.filter
+            (fn m => nodeStatus g m = Pending {needed=true}) nodes
+        val deps = outside_deps g nodes
+        val script_depfile =
+            case #command nI of
+                BuiltInCmd (BIC_BuildScript thy, _) =>
+                  compilation_depfile
+                    (hm_target.mk (#dir nI, DAT (OS.Path.file thy)))
+              | _ => NONE
+        fun resolution_current t =
+            case script_depfile of
+                SOME path => not (forces_update_of (path, tgt_toString t))
+              | NONE => true
         fun current m =
             let val mi = valOf (peeknode g m)
                 val t = #target mi
             in
-              (is_pending (#status mi) orelse #status mi = Succeeded) andalso
               not (#phony mi) andalso recheck mi andalso
               hm_target.tgtexists_readable t andalso
+              resolution_current t andalso
               List.all (fn (d, dt) =>
-                           List.exists (fn k => k = d) nodes orelse
-                           (nodeStatus g d = Succeeded andalso
-                            not (depforces_update_of (dt, t))))
-                       (#dependencies mi)
+                           nodeStatus g d = Succeeded andalso
+                           not (depforces_update_of (dt, t))) deps
             end
       in
-        if List.all current nodes then nodes else []
+        if List.all current needed then SOME (needed, nodes) else NONE
       end
 
 (* Of [ns] -- the nodes a single command that exited successfully was

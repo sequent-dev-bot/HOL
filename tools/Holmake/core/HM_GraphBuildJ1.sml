@@ -166,12 +166,12 @@ fun 'a graphbuildj1 static_info =
                     | NoCmd => k (upd1 n) true
               in
                 case mtime_skip_nodes recheck_mtime g (n, nI) of
-                    [] => stdprocess()
-                  | nodes =>
+                    NONE => stdprocess()
+                  | SOME (needed, nodes) =>
                     (diagK ("Can skip work on "^target_s);
                      Option.app (fn marker => info (marker ^ " " ^ target_s))
                                 (HM_Progress.note_completion g nodes);
-                     k (updall nodes) true)
+                     k (updall needed) true)
               end
       in
         recurse g
