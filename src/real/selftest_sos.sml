@@ -2,16 +2,7 @@ open HolKernel Parse boolLib bossLib;
 open realSyntax realTheory RealArith RealField SOSLib;
 open testutils;
 
-val csdp_available =
-  case OS.Process.getEnv "HOL4_CSDP_EXECUTABLE" of
-    SOME _ => true
-  | NONE =>
-      OS.Process.isSuccess (OS.Process.system "which csdp >/dev/null 2>&1")
-
-val _ =
-  if csdp_available then new_theory "scratch"
-  else (print "CSDP not available, skipping SOS selftests\n";
-        OS.Process.exit OS.Process.success)
+val _ = new_theory "scratch"
 
 val errc = ref 0
 val _ = diemode := Remember errc
@@ -117,7 +108,12 @@ val _ = List.app pure_sos_test [
 ];
 
 (* -- Tests requiring CSDP (non-obvious SOS decompositions) -- *)
-val _ =
+(* These only run if CSDP is available *)
+
+val csdp_available =
+    OS.Process.isSuccess (OS.Process.system "which csdp > /dev/null 2>&1");
+
+val _ = if csdp_available then
   List.app sos_conv_test [
     ("2*x^4+2*x^3*y-x^2*y^2+5*y^4 (CSDP)",
      ``&2 * (x:real) pow 4 + &2 * x pow 3 * y
@@ -134,14 +130,17 @@ val _ =
     ("x^4+y^4+z^4+1-4xyz (CSDP)",
      ``(x:real) pow 4 + y pow 4 + z pow 4 + &1
        - &4 * x * y * z``)
-  ];
+  ]
+else
+  print "  [CSDP not available — skipping CSDP tests]\n";
 
-val _ =
+val _ = if csdp_available then
   List.app pure_sos_test [
     ("0 <= 2*x^4+2*x^3*y-x^2*y^2+5*y^4 (CSDP)",
      ``&0 <= &2 * (x:real) pow 4 + &2 * x pow 3 * y
             - x pow 2 * y pow 2 + &5 * y pow 4``)
-  ];
+  ]
+else ();
 
 (* -- FAIL tests: should raise on non-SOS polynomials -- *)
 
@@ -174,12 +173,13 @@ val _ = List.app real_sos_test [
    ``!x y:real. x * x + y * y >= &2 * x * y``)
 ];
 
-val _ =
+val _ = if csdp_available then
   List.app real_sos_test [
     ("!x y. 0 <= 2x^4+2x^3y-x^2y^2+5y^4 (CSDP)",
      ``!x y:real. &0 <= &2 * x pow 4 + &2 * x pow 3 * y
                         - x pow 2 * y pow 2 + &5 * y pow 4``)
-  ];
+  ]
+else ();
 
 (* -- REAL_SOS_TAC tests -- *)
 
@@ -203,7 +203,7 @@ val _ = List.app sos_tac_test [
 
 (* -- REAL_SOS with hypotheses (Positivstellensatz, requires CSDP) -- *)
 
-val _ =
+val _ = if csdp_available then
   List.app real_sos_test [
     ("x>=5 /\\ y>=5 ==> x*y>=25",
      ``!x y:real. x >= &5 /\ y >= &5 ==> x * y >= &25``),
@@ -211,9 +211,10 @@ val _ =
      ``!x:real. x >= &1 ==> x * x >= x``),
     ("x>=0 /\\ y>=0 ==> x*x+y*y>=0 (hyps)",
      ``!x y:real. x >= &0 /\ y >= &0 ==> x * x + y * y >= &0``)
-  ];
+  ]
+else ();
 
-val _ =
+val _ = if csdp_available then
   let
     val goal = ``!x y:real. x >= &0 /\ y >= &0 /\ x + y <= &1
                              ==> x * y <= &1 / &4``
@@ -221,14 +222,10 @@ val _ =
     fun launch dir command =
       let
         val () = launches := !launches + 1
-        open Posix.Process
         val status = OS.Process.system ("cd " ^ dir ^ "; " ^ command)
       in
-        case fromStatus status of
-          W_EXITED => 0
-        | W_EXITSTATUS code => Word8.toInt code
-        | W_SIGNALED signal => 128 + SysWord.toInt (Posix.Signal.toWord signal)
-        | W_STOPPED signal => 128 + SysWord.toInt (Posix.Signal.toWord signal)
+        if OS.Process.isSuccess status then 0
+        else raise Fail "CSDP did not exit successfully"
       end
     val () = with_csdp_launcher launch real_sos_test
                                 ("with a custom CSDP launcher", goal)
@@ -240,9 +237,10 @@ val _ =
       (check_result (fn count => scoped_launches > 0 andalso
                                  count = scoped_launches))
       Int.toString (fn () => !launches) ()
-  end;
+  end
+else ();
 
-val _ =
+val _ = if csdp_available then
   List.app real_sos_test [
     ("x+y=1 /\\ x>=0 /\\ y>=0 ==> x*y<=1/4 (subst, CSDP)",
      ``!x y:real. x + y = &1 /\ x >= &0 /\ y >= &0
@@ -254,19 +252,21 @@ val _ =
          &0 <= x /\
          x pow 2 = d + &2 * h * d + h pow 2 * d + c /\
          y + z < x ==> F``)
-  ];
+  ]
+else ();
 
 (* -- REAL_SOS_TAC with hypotheses (requires CSDP) -- *)
 
-val _ =
+val _ = if csdp_available then
   List.app sos_tac_test [
     ("x>=5 /\\ y>=5 ==> x*y>=25 (tac)",
      ``!x y:real. x >= &5 /\ y >= &5 ==> x * y >= &25``)
-  ];
+  ]
+else ();
 
 (* -- REAL_SOS_ASM_TAC test (requires CSDP) -- *)
 
-val _ =
+val _ = if csdp_available then
   let
     val goal = ``!x:real. x >= &1 ==> x * x >= x``
     fun check res = concl res ~~ goal
@@ -274,11 +274,12 @@ val _ =
     tprint "REAL_SOS_ASM_TAC with assumption";
     require_msg (check_result check) (term_to_string o concl)
                 (fn t => prove(t, REAL_SOS_ASM_TAC)) goal
-  end;
+  end
+else ();
 
 (* -- REAL_SOS_DIRECT_TAC (requires CSDP) -- *)
 
-val _ =
+val _ = if csdp_available then
   let
     val expected_concl = ``x * y >= &25:real``
     val expected_hyps = HOLset.fromList Term.compare
@@ -292,7 +293,8 @@ val _ =
                   MAP_EVERY ASSUME_TAC
                     [ASSUME ``x >= &5:real``, ASSUME ``y >= &5:real``] THEN
                   REAL_SOS_DIRECT_TAC)) ()
-  end;
+  end
+else ();
 
 (* ===================================================================== *)
 (* A3: INT_SOS, NUM_SOS_RULE, REAL_SOSFIELD                             *)
@@ -309,19 +311,22 @@ fun prover_test prover_name prover (name, tm) =
 (* -- INT_SOS tests -- *)
 
 val _ =
-  List.app (prover_test "INT_SOS" INT_SOS) [
-    ("!x:int. x*x >= 0",
-     Parse.Term `!x:int. x * x >= &0`)
-  ];
+    if csdp_available then
+      List.app (prover_test "INT_SOS" INT_SOS) [
+        ("!x:int. x*x >= 0",
+         Parse.Term `!x:int. x * x >= &0`)
+      ]
+    else ();
 
 (* INT_SOS with hypotheses (requires CSDP) *)
-val _ =
+val _ = if csdp_available then
   List.app (prover_test "INT_SOS" INT_SOS) [
     ("x>=5 /\\ y>=5 ==> x*y>=25",
      Parse.Term `!x y:int. x >= &5 /\ y >= &5 ==> x * y >= &25`),
     ("x>=1 ==> x*x>=x",
      Parse.Term `!x:int. x >= &1 ==> x * x >= x`)
-  ];
+  ]
+else ();
 
 (* -- NUM_SOS_RULE tests -- *)
 
@@ -331,11 +336,12 @@ val _ = List.app (prover_test "NUM_SOS_RULE" NUM_SOS_RULE) [
 ];
 
 (* NUM_SOS_RULE with hypotheses (requires CSDP) *)
-val _ =
+val _ = if csdp_available then
   List.app (prover_test "NUM_SOS_RULE" NUM_SOS_RULE) [
     ("num: x>=5 /\\ y>=5 ==> x*y>=25",
      Parse.Term `!x y:num. x >= 5 /\ y >= 5 ==> x * y >= 25`)
-  ];
+  ]
+else ();
 
 (* -- REAL_SOSFIELD tests -- *)
 
@@ -345,11 +351,12 @@ val _ = List.app (prover_test "REAL_SOSFIELD" REAL_SOSFIELD) [
 ];
 
 (* REAL_SOSFIELD with hypotheses (requires CSDP) *)
-val _ =
+val _ = if csdp_available then
   List.app (prover_test "REAL_SOSFIELD" REAL_SOSFIELD) [
     ("x>0 ==> x + x/x >= x",
      Parse.Term `!x:real. x > &0 ==> x + x / x >= x`)
-  ];
+  ]
+else ();
 
 val _ = print "\n"
 val _ = exit_count0 errc
