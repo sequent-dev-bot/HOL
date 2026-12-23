@@ -92,6 +92,7 @@ DIRNAMES += buildheap_exe_linkfail \
             projfile_module \
             retry_oos \
             scan_order_staleness \
+            symlink_includes \
 	    target_times
 endif
 

@@ -1,0 +1,9 @@
+HOLHEAP = $(HOLDIR)/bin/hol.state0
+
+symlink_includes-selftest.log: selftest.exe
+	@$(tee ./$<, $@)
+
+selftest.exe: selftest.uo
+	$(HOLMOSMLC) -o $@ $<
+
+EXTRA_CLEANS = selftest.exe symlink_includes-selftest.log alias

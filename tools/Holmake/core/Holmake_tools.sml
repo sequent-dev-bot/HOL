@@ -1151,8 +1151,22 @@ local
            | OS.SysErr _            => empty_listing
   val stash : (string, string Binaryset.set) Binarymap.dict ref =
       ref (Binarymap.mkDict String.compare)
+  val physical_dirs : (string, string) Binarymap.dict ref =
+      ref (Binarymap.mkDict String.compare)
   fun clear_dir_cache () =
-      stash := Binarymap.mkDict String.compare
+      (stash := Binarymap.mkDict String.compare;
+       physical_dirs := Binarymap.mkDict String.compare)
+  fun physical_dir absdir =
+      case Binarymap.peek (!physical_dirs, absdir) of
+          SOME d => d
+        | NONE =>
+          let
+            val d = OS.FileSys.fullPath absdir
+                    handle OS.SysErr _ => absdir
+          in
+            physical_dirs := Binarymap.insert (!physical_dirs, absdir, d);
+            d
+          end
   fun dir_listing absdir =
       case Binarymap.peek (!stash, absdir) of
           SOME s => s
@@ -1176,6 +1190,27 @@ in
         Binaryset.member (dir_listing absdir, file)
       end
   fun cached_tgtexists d = cached_exists (hm_target.toString d)
+
+  (* Holdep selects a library using the include path's original spelling.
+     Its producer is scanned in the physical cwd, so use that directory
+     for the selected dependency as well. *)
+  fun library_producer (tgt as (dir, f, text)) =
+      let
+        fun resolve () =
+            let
+              val absdir = hmdir.toAbsPath dir
+              val physical = physical_dir absdir
+            in
+              if absdir = physical then tgt
+              else (hmdir.extendp {base = dir, extension = physical}, f, text)
+            end
+      in
+        case f of
+            UO (Other _) => resolve ()
+          | UI (Other _) => resolve ()
+          | _ => tgt
+      end
+
   fun with_dircache f =
       (clear_dir_cache (); clear_mtime_cache ();
        let val r = f ()
@@ -1332,7 +1367,7 @@ in
          compute dependencies for doesn't exist either.  In this case, we
          can only return the empty list *)
       if exists_readable depfile then
-        get_dependencies_from_file depfile
+        map library_producer (get_dependencies_from_file depfile)
       else
         []
     fun sigcheck x =
@@ -1345,7 +1380,9 @@ in
         UO (Theory s) => localFile (UI (Theory s)) :: localFile(DAT s) :: phase1
       | UO x => (case sigcheck x of
                      SOME tgt => (case filepart tgt of
-                                      SIG base => setFile (UI base) tgt :: phase1
+                                      SIG base =>
+                                        library_producer
+                                          (setFile (UI base) tgt) :: phase1
                                     | _ => phase1)
                    | _ => phase1)
       | _ => phase1
