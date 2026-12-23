@@ -5835,15 +5835,20 @@ val _ = block (fn () =>
     [([], ``SUB_BAG eq_int_f (BAG_INSERT (x:int) eq_int_f)``),
      ([], ``SUB_BAG b (BAG_INSERT (x:int) b)``)])
 
-val _ = block (fn () =>
-  List.app (fn goal => run_test (fn () => sat_Z3 goal))
-    [``let b = (EMPTY_BAG:int -> num) in test_raw_count (b j + 1)``,
-     ``!(b:int -> num). BAG_IN i b ==> test_raw_count (b j + 1)``,
-     ``BAG_IN (i:int) eq_int_f /\ test_raw_count (eq_int_f (x:int)) ==>
-       test_raw_count (eq_int_f (y:int))``])
+local
+  fun sat (name,configured,tac) goal =
+    if configured then expect_sat name tac goal else ()
+in
+  val _ = block (fn () =>
+    List.app (fn goal => run_test (fn () => sat z3o goal))
+      [``let b = (EMPTY_BAG:int -> num) in test_raw_count (b j + 1)``,
+       ``!(b:int -> num). BAG_IN i b ==> test_raw_count (b j + 1)``,
+       ``BAG_IN (i:int) eq_int_f /\ test_raw_count (eq_int_f (x:int)) ==>
+         test_raw_count (eq_int_f (y:int))``])
 
-val _ = block (fn () =>
-  sat_CVC ``let b = eq_int_f in let c = b in test_raw_count (c (j:int) + 1)``)
+  val _ = block (fn () =>
+    sat cvco ``let b = eq_int_f in let c = b in test_raw_count (c (j:int) + 1)``)
+end
 
 val _ = block (fn () =>
   List.app (fn goal => run_test (fn () => proves cvc goal))
