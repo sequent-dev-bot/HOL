@@ -9,6 +9,7 @@ struct
 
   datatype ('term, 'doc) annotation =
       Count of 'term
+    | NaturalCountView
     | Coercion of {operand : 'term option, symbol : string, domain : string,
                    apply : string -> 'doc}
     | OpaqueArguments of 'term * ('term * 'doc) list
@@ -22,6 +23,7 @@ struct
                    casts : unit -> (Term.term * Term.term list) list}
   datatype observation =
       SignedCount of Term.term * doc * scope
+    | NaturalView
     | OpaqueCast of (string * string) * Term.term option * doc * scope *
                     (string -> doc)
     | Arguments of Term.term * (Term.term * doc) list * scope
@@ -49,6 +51,7 @@ struct
         case mark of
           Count operand =>
             (found := SignedCount (operand, doc, scope) :: !found; scope)
+        | NaturalCountView => (found := NaturalView :: !found; scope)
         | Coercion {operand,symbol,domain,apply} =>
             (found := OpaqueCast ((symbol,domain), operand, doc, scope, apply) :: !found;
              scope)
@@ -60,6 +63,12 @@ struct
     in List.rev (!found) end
 
   val observations = observations_in []
+
+  fun natural_view_facts observations assumptions =
+    if List.exists (fn NaturalView => true | _ => false) observations then
+      List.filter (fn th => not (List.exists (Term.aconv (Thm.concl th))
+        assumptions)) [integerTheory.NUM_OF_INT, integerTheory.INT_OF_NUM]
+    else []
 
   fun bound_vars scope = List.concat (List.map
     (fn Binders bindings => List.map #1 bindings

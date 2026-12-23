@@ -25,6 +25,6 @@ sig
 
   (* Propagate seeds through the inventory and shared symbol positions. *)
   val close_indexed : operations -> (Term.term -> bool) ->
-    Term.term list -> Term.term list ->
+    Term.term list -> Term.term list list -> Term.term list ->
     Term.term list * (Term.term * int * Term.term) list
 end

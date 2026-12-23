@@ -7,6 +7,7 @@ sig
 
   datatype ('term, 'doc) annotation =
       Count of 'term
+    | NaturalCountView
     | Coercion of {operand : 'term option, symbol : string, domain : string,
                    apply : string -> 'doc}
     | OpaqueArguments of 'term * ('term * 'doc) list
@@ -24,6 +25,7 @@ sig
   val render : doc -> string
   val annotate : (Term.term, doc) annotation -> doc -> doc
   val observations : doc -> observation list
+  val natural_view_facts : observation list -> Term.term list -> Thm.thm list
   val arithmetic_inputs : (Term.term -> bool) -> observation list ->
     {arguments : argument list, casts : Term.term HOLset.set,
      lengths : Term.term HOLset.set}

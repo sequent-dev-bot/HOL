@@ -2000,27 +2000,51 @@ local
         else terms
       end)
 
-  fun close_query_collection roots inventory operations collect =
+  fun contract_eta_argument tm =
+    if Term.is_abs tm then
+      boolSyntax.rhs (Thm.concl (Conv.QCONV (Conv.DEPTH_CONV Drule.ETA_CONV) tm))
+    else tm
+
+  fun bag_eta_edge tm =
+    if Term.is_abs tm andalso is_bag_type tm then
+      let val contracted = contract_eta_argument tm
+          val (head, _) = boolSyntax.strip_comb contracted
+      in
+        if Term.is_const head andalso collection_symbol head andalso
+           not (TypeBase.is_constructor head)
+        then SOME (tm,contracted) else NONE
+      end
+    else NONE
+
+  fun close_query_collection eta roots inventory operations collect =
     case List.foldl (fn (term,acc) => collect term acc) [] roots of
       [] => ([],[])
-    | seeds => SmtLib_CollectionMarkers.close_indexed
-        operations collection_symbol (Susp.force inventory) seeds
+    | seeds =>
+        let
+          val terms = Susp.force inventory
+          val pairs = if eta then List.mapPartial bag_eta_edge (seeds @ terms)
+                      else []
+          val edges = List.map (fn (original,contracted) => [original,contracted]) pairs
+          val terms = if null pairs then terms
+                      else terms @ query_subterms (List.map #2 pairs)
+        in SmtLib_CollectionMarkers.close_indexed
+          operations collection_symbol terms edges seeds end
 
-  fun query_bag_closure dialect scoped roots inventory closure_inventory =
+  fun query_bag_closure eta dialect scoped roots inventory closure_inventory =
     let val operations = bag_marker_operations dialect
       (bag_literal_results false scoped inventory)
-    in close_query_collection roots closure_inventory operations
+    in close_query_collection eta roots closure_inventory operations
          (collect_bag_markers operations) end
 
-  fun query_collection_closure dialect scoped roots inventory =
+  fun query_collection_closure eta dialect scoped roots inventory =
     let
       val closure_inventory =
         collection_closure_inventory dialect roots inventory
       val set_ops = set_marker_operations dialect
     in
-      (close_query_collection roots closure_inventory set_ops
+      (close_query_collection false roots closure_inventory set_ops
          (collect_native_set_terms set_ops),
-       query_bag_closure dialect scoped roots inventory closure_inventory)
+       query_bag_closure eta dialect scoped roots inventory closure_inventory)
     end
 
   (* The parser represents String [seq.nth] with an explicit negative-index
@@ -4956,6 +4980,31 @@ local
               (document value))
         | NONE => value
       end
+    fun natural_bag_count (acc as (tydict,tmdict), (decls,count)) =
+      if !(current_bag_backend ()) <> Z3ArrayBag then (acc,(decls,count))
+      else
+        let
+          val key = (intSyntax.Num_tm,1)
+          val (acc, extra, declaration) =
+            case Redblackmap.peek (tmdict,key) of
+              SOME declaration => (acc,[],declaration)
+            | NONE =>
+                let
+                  val (tydict,(types,range)) = metadata_translate_type regime
+                    (tydict,numSyntax.num)
+                  val name = tm_prefix ^ Int.toString (Redblackmap.numItems tmdict)
+                  val sorts = (["Int"],range)
+                  val tmdict = Redblackmap.insert (tmdict,key,(name,sorts))
+                  val _ = record_emitted_term_sorts key sorts
+                in ((tydict,tmdict),
+                    types @ [output_term_declaration regime name ["Int"] range],
+                    (name,sorts)) end
+          val value = ranked (symbol declaration) (#1 declaration) [count]
+          val value = case annotate of
+              SOME mark => typed (sort_of value)
+                (mark Ranges.NaturalCountView (document value))
+            | NONE => value
+        in (acc,(decls @ extra,value)) end
     fun native_sequence_builtin (rator, rands) =
       let
         fun translate_args_from start args =
@@ -5066,7 +5115,7 @@ local
                      val result_type = Term.type_of application
                      val (acc, (arg_decls, arg)) =
                        translate (acc, (bounds, argument))
-                     val applied =
+                     val (acc,(extra,applied)) =
                        case sort_of function of
                          Sort ("Array", [domain, range]) =>
                            (reject_collection_index argument;
@@ -5081,15 +5130,16 @@ local
                                 reject_bag_count CVC5ArrayBag else ();
                               if count andalso
                                  !(current_bag_backend ()) = Z3ArrayBag then
-                                signed_bag_read (source, argument) function arg
-                              else rendered range "select" [function, arg]
+                                natural_bag_count
+                                  (acc,([],signed_bag_read (source, argument) function arg))
+                              else (acc,([],rendered range "select" [function, arg]))
                             end)
                        | Sort ("->", _) =>
                            if regime = HigherOrder Standard27 then
-                             explicit_apply function arg
+                             (acc,([],explicit_apply function arg))
                            else sort_error "application of non-function sort"
                        | _ => sort_error "application of non-function sort"
-                   in (acc, arg_decls :: decls, applied, application) end
+                   in (acc, extra :: arg_decls :: decls, applied, application) end
                  val (acc, decls, result, _) =
                    List.foldl apply (acc, [decls], prefix, source) rest
                in (acc, (List.concat (List.rev decls), result)) end
@@ -5937,7 +5987,7 @@ local
       | NativeBuiltin input => builtin_symbol input
       | NativeEquality input => builtin_equality input
       | NativeBagCount operands =>
-          (reject_raw_bag_count (); emit_bag_count operands)
+          (reject_raw_bag_count (); natural_bag_count (emit_bag_count operands))
     fun has_semantic_function_prefix head rands =
       let
         fun loop _ [] = false
@@ -6187,6 +6237,13 @@ local
                 translate (acc, (bounds, array))
               val (acc, (indexdecls, indexname)) =
                 translate (acc, (bounds, index))
+              val value =
+                if !(current_bag_backend ()) = Z3ArrayBag andalso
+                   Term.type_of value = numSyntax.num andalso
+                   (case sort_of arrayname of
+                      Sort ("Array", [_,range]) => range = int_sort
+                    | _ => false)
+                then bag_count_body value else value
               val (acc, (valuedecls, valuename)) =
                 translate (acc, (bounds, value))
             in
@@ -6301,17 +6358,18 @@ local
         val (acc, (argumentdecls, argumentname)) =
           translate (acc, (bounds, argument))
           handle DispatchFailure e => raise NestedTranslation e
+        val decls = functiondecls @ argumentdecls
+        fun result value = (acc,(decls,value))
       in
-        (acc, (functiondecls @ argumentdecls,
-          if native_collection_argument then
-            expression_application functionname [argumentname]
-          else if effective_set function andalso
-                  !(current_set_backend ()) = CVC5ArraySet then
-            sexpr "select" [functionname, argumentname]
-          else if effective_set function andalso
-                  !(current_set_backend ()) = CVC5NativeSet then
-            sexpr "set.member" [argumentname, functionname]
-          else if effective_bag function andalso
+        if native_collection_argument then
+          result (expression_application functionname [argumentname])
+        else if effective_set function andalso
+                !(current_set_backend ()) = CVC5ArraySet then
+          result (sexpr "select" [functionname, argumentname])
+        else if effective_set function andalso
+                !(current_set_backend ()) = CVC5NativeSet then
+          result (sexpr "set.member" [argumentname, functionname])
+        else if effective_bag function andalso
                   (case !(current_bag_backend ()) of
                      Z3ArrayBag =>
                        (case sort_of functionname of
@@ -6319,8 +6377,9 @@ local
                             count_sort = int_sort
                         | _ => false)
                    | _ => true) then
-            bag_count_expression (function,argument) functionname argumentname
-          else explicit_apply functionname argumentname))
+          natural_bag_count (acc,(decls,
+            bag_count_expression (function,argument) functionname argumentname))
+        else result (explicit_apply functionname argumentname)
       end
     handle DispatchFailure _ =>
 
@@ -6951,8 +7010,9 @@ local
     val _ = generated_array_definitions () := []
     val _ = emitted_datatypes () := []
     val roots = t :: original_ts
+    val cvc5 = case target of SOME {solver="cvc5",...} => true | _ => false
     val ((set_terms,set_parameters),(bag_terms,bag_parameters)) =
-      query_collection_closure dialect scoped roots inventory
+      query_collection_closure (not cvc5) dialect scoped roots inventory
     val marked_sets = Redblackset.addList (empty_marked_terms, set_terms)
     val marked_bags = Redblackset.addList (empty_marked_terms, bag_terms)
     val subterms = Susp.force inventory
@@ -6969,7 +7029,6 @@ local
         {check_marked_results=check_marked_results}
         (fn tm => Redblackset.member (marked, tm)) roots
     val bound_set = bound_collection_application false marked_sets
-    val cvc5 = case target of SOME {solver="cvc5",...} => true | _ => false
     val {choose_backends,card_refusal,finite_set_term,finite_bag_term,...} =
       if cvc5 then new_term_backend_selection ()
       else uncached_term_backend_selection
@@ -6999,21 +7058,6 @@ local
           Redblackset.addList (marked_bags, List.filter
             (fn tm => is_bag_type tm andalso literal_result tm) subterms)
         end
-      else if bag_backend = Z3ArrayBag then
-        let
-          fun add_eta_head (bag, bags) =
-            if Term.is_abs bag then
-              let
-                val contracted = boolSyntax.rhs (Thm.concl
-                  (Conv.QCONV (Conv.DEPTH_CONV Drule.ETA_CONV) bag))
-                val (head, _) = boolSyntax.strip_comb contracted
-              in
-                if Term.is_const head andalso collection_symbol head andalso
-                   not (TypeBase.is_constructor head)
-                then Redblackset.add (bags, contracted) else bags
-              end
-            else bags
-        in List.foldl add_eta_head marked_bags bag_terms end
       else marked_bags
     val bound_bag = bound_collection_application true marked_bags
     val _ = reject_bound bound_bag
@@ -7197,6 +7241,8 @@ local
     val denied = boolSyntax.mk_neg t
     val (acc, (negated, conclusion_uses, conclusion_decls)) =
       translate (acc, denied)
+    val observations = conclusion_uses @ conclusion_decls @
+      List.concat (List.map (fn (_,uses,decls) => uses @ decls) committed)
     val residual_facts =
       case residual of
         SOME preserve_bound_arith =>
@@ -7204,9 +7250,7 @@ local
           else
             let
               val {arguments, casts, lengths} = Ranges.arithmetic_inputs
-                opaque_arithmetic_head (conclusion_uses @ conclusion_decls @
-                  List.concat (List.map (fn (_,uses,decls) => uses @ decls)
-                    committed))
+                opaque_arithmetic_head observations
               fun bag_count tm =
                 Term.is_comb tm andalso
                 let val (head,args) = boolSyntax.strip_comb tm in
@@ -7220,6 +7264,8 @@ local
                 {assumptions=ts,arguments=arguments,casts=casts,lengths=lengths}
             in List.map (Conv.CONV_RULE HOL_STRING_TO_SMT_CONV) facts end
       | NONE => []
+    val residual_facts = residual_facts @ Ranges.natural_view_facts
+      observations (ts @ List.map Thm.concl residual_facts)
     val residual_terms = List.map Thm.concl residual_facts
     val _ = current_raw_num_terms () := Redblackset.union
       (!(current_raw_num_terms ()),

@@ -2474,6 +2474,7 @@ val _ = new_constant ("eq_int_f", ``:int -> num``)
 val _ = new_constant ("eq_int_g", ``:int -> num``)
 val _ = new_constant ("eq_int_h", ``:int -> num``)
 val _ = new_constant ("eq_word_bag", ``:word8 -> num``)
+val _ = new_constant ("eq_ranked_word_bag", ``:int -> word8 -> num``)
 val _ = new_constant ("eq_int_set", ``:int -> bool``)
 val _ = new_constant ("collection_function", Type.alpha)
 val _ = new_constant ("test_raw_count", ``:num -> bool``)
@@ -5667,6 +5668,22 @@ val _ = block (fn () =>
   List.app (fn goal => run_test (fn () => proves cvc goal))
     [([], ``SUB_BAG eq_int_f (BAG_INSERT (x:int) eq_int_f)``),
      ([], ``SUB_BAG b (BAG_INSERT (x:int) b)``)])
+
+val _ = block (fn () =>
+  List.app (fn goal => run_test (fn () => proves z3 goal))
+    [([``BAG_IN (i:word8) eq_word_bag``, ``eq_word_bag x = eq_word_bag y``,
+       ``test_raw_count (eq_word_bag x)``], ``test_raw_count (eq_word_bag y)``),
+     ([``BAG_IN (i:word8) eq_word_bag``, ``eq_word_bag x = n``,
+       ``eq_word_bag y = n``], ``eq_word_bag x = eq_word_bag y``),
+     ([``BAG_IN (i:word8) (\k. eq_ranked_word_bag x k)``,
+       ``eq_ranked_word_bag x j = eq_ranked_word_bag y j``,
+       ``eq_ranked_word_bag y j = eq_ranked_word_bag z j``],
+       ``eq_ranked_word_bag x j = eq_ranked_word_bag z j``),
+     ([``BAG_IN (i:word8) eq_word_bag``, ``eq_word_bag x = eq_word_bag y``],
+       ``&(eq_word_bag x) = (&(eq_word_bag y):int)``),
+     ([``BAG_IN (i:word8) eq_word_bag``,
+       ``&(eq_word_bag x) = (&(eq_word_bag y):int)``],
+       ``eq_word_bag x = eq_word_bag y``)])
 
 val _ = block (fn () =>
   List.app (fn goal => run_test (fn () => proves z3 goal))

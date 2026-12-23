@@ -124,10 +124,10 @@ struct
       case List.find (fn arg => Redblackset.member (marked,arg)) args of
         SOME arg => (head,index,arg) :: acc | NONE => acc) [] arguments
 
-  fun close_indexed operations share_symbol inventory seeds =
+  fun close_indexed operations share_symbol inventory extra_edges seeds =
     let
       val (arguments,results) = closure_groups share_symbol inventory
-      val edges = List.foldl (propagate operations) [] inventory
+      val edges = List.foldl (propagate operations) extra_edges inventory
       fun append (_,nodes,edges) = nodes :: edges
       val edges = Redblackmap.foldl append
         (Redblackmap.foldl append edges arguments) results
