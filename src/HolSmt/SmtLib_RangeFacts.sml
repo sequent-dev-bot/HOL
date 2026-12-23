@@ -27,7 +27,7 @@ struct
     | OpaqueCast of (string * string) * Term.term option * doc * scope *
                     (string -> doc)
     | Arguments of Term.term * (Term.term * doc) list * scope
-    | Length of Term.term
+    | Length of Term.term * scope
 
   val text = F.text
   val concat = F.concat
@@ -57,7 +57,7 @@ struct
              scope)
         | OpaqueArguments (head,arguments) =>
             (found := Arguments (head,arguments,scope) :: !found; scope)
-        | LengthView source => (found := Length source :: !found; scope)
+        | LengthView source => (found := Length (source,scope) :: !found; scope)
         | Scope frame => frame :: scope
       val () = F.visit_annotations enter initial doc
     in List.rev (!found) end
@@ -70,28 +70,60 @@ struct
         assumptions)) [integerTheory.NUM_OF_INT, integerTheory.INT_OF_NUM]
     else []
 
-  fun bound_vars scope = List.concat (List.map
-    (fn Binders bindings => List.map #1 bindings
-      | Let bindings => List.map #1 bindings
-      | Local vars => vars) (List.rev scope))
+  (* Abstract captured binders as we leave each frame, so an outer LET
+     substitutes only free occurrences, including through shadowing. *)
+  fun close_source matches_sort scope source =
+    let
+      fun reopen 0 term bound = SOME (term,List.rev bound)
+        | reopen count term bound =
+            let val (var,body) = Term.dest_abs term
+            in reopen (count - 1) body (var :: bound) end
+      fun close [] term count = reopen count term []
+        | close (frame :: outer) term count =
+            let
+              val free = Term.free_vars term
+              fun needed var = List.exists (Term.aconv var) free
+            in
+              case frame of
+                Binders bindings =>
+                  let val used = List.filter (needed o #1) bindings in
+                    if List.all (fn (var,_,sort) => matches_sort (var,sort)) used
+                    then close outer (Term.list_mk_abs (List.map #1 used,term))
+                      (count + length used)
+                    else NONE
+                  end
+              | Let bindings =>
+                  close outer (Term.subst (List.map (fn (var,_,rhs,_) =>
+                    {redex=var,residue=rhs}) (List.filter (needed o #1) bindings))
+                    term) count
+              | Local vars =>
+                  if List.exists needed vars then NONE else close outer term count
+            end
+    in close scope source 0 end
 
-  fun arithmetic_inputs opaque observations =
+  fun arithmetic_inputs matches_sort opaque observations =
     let
       fun operand (OpaqueCast (_,SOME source,_,scope,_)) =
-            SOME (source,bound_vars scope)
+            close_source matches_sort scope source
         | operand _ = NONE
       fun argument scope (source,doc) =
-        {source=source, bound=bound_vars scope,
-         casts=fn () => List.mapPartial operand (observations_in scope doc)}
+        Option.map (fn (source,bound) =>
+          {source=source, bound=bound,
+           casts=fn () => List.mapPartial operand (observations_in scope doc)})
+          (close_source matches_sort scope source)
+      fun include_source scope source seen =
+        case close_source matches_sort scope source of
+          SOME (closed,_) => HOLset.add (seen,closed)
+        | NONE => seen
       fun gather (Arguments (head,args,scope), state as (arguments,casts,lengths)) =
             if opaque head then
-              (List.revAppend (List.map (argument scope) args, arguments),
+              (List.revAppend (List.mapPartial (argument scope) args, arguments),
                casts,lengths)
             else state
-        | gather (OpaqueCast (_,SOME source,_,_,_), (args,casts,lengths)) =
-            (args,HOLset.add (casts,source),lengths)
-        | gather (Length source, (args,casts,lengths)) =
-            (args,casts,HOLset.add (lengths,source))
+        | gather (OpaqueCast (_,SOME source,_,scope,_), (args,casts,lengths)) =
+            (args,include_source scope source casts,lengths)
+        | gather (Length (source,scope), (args,casts,lengths)) =
+            (args,casts,include_source scope source lengths)
         | gather (_, state) = state
       val (arguments,casts,lengths) = List.foldl gather
         ([],Term.empty_tmset,Term.empty_tmset) observations
@@ -166,9 +198,9 @@ struct
           | (_,groups) => groups) (Redblackset.empty group_compare) uses
       fun initial ((source,wire,_), (sources,wires,groups,facts)) =
         (HOLset.add (sources,source), Redblackset.add (wires,wire), groups,facts)
-      fun add (thm,wire) (sources,wires,groups,facts) =
+      fun add same_source (thm,wire) (sources,wires,groups,facts) =
         let val source = Thm.concl thm in
-          if (not (Term.aconv source universal) andalso
+          if (same_source andalso not (Term.aconv source universal) andalso
               HOLset.member (sources,source)) orelse Redblackset.member (wires,wire)
           then (sources,wires,groups,facts)
           else (HOLset.add (sources,source), Redblackset.add (wires,wire),
@@ -176,7 +208,7 @@ struct
         end
       fun emit (SignedCount (operand,doc,scope), state) =
             (case close_count operations (operand,doc,scope) of
-               SOME fact => add fact state
+               SOME fact => add false fact state
              | NONE => state)
         | emit (OpaqueCast (key as (_,domain),operand,doc,_,apply),
                 state as (sources,wires,groups,facts)) =
@@ -184,12 +216,12 @@ struct
             else if Redblackset.member (captured,key) then
               let val binder = "range_n"
               in
-                add (int_pos, forall ["(" ^ binder ^ " " ^ domain ^ ")"]
+                add true (int_pos, forall ["(" ^ binder ^ " " ^ domain ^ ")"]
                   (lower_bound (apply binder)))
                   (sources,wires,Redblackset.add (groups,key),facts)
               end
             else (case operand of
-              SOME source => add (Thm.SPEC source int_pos, lower_bound doc) state
+              SOME source => add true (Thm.SPEC source int_pos, lower_bound doc) state
             | NONE => state)
         | emit (_, state) = state
       val (_,_,_,facts) = List.foldl emit

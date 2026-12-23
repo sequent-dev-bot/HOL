@@ -3,7 +3,8 @@
 signature SmtLib_ResidualNum =
 sig
   (* Prove integer-image equalities for arithmetic in opaque arguments.
-     Bag counts already have an integer representation in the solver. *)
+     The emitter closes LET bindings and retains only sort-preserving binders
+     in the inputs. Signed bag counts have a separate range-assertion path. *)
   val for_query :
     {preserve_bound_arith : bool,
      include_ranges : bool,

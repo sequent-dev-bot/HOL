@@ -26,7 +26,8 @@ sig
   val annotate : (Term.term, doc) annotation -> doc -> doc
   val observations : doc -> observation list
   val natural_view_facts : observation list -> Term.term list -> Thm.thm list
-  val arithmetic_inputs : (Term.term -> bool) -> observation list ->
+  val arithmetic_inputs : (Term.term * string -> bool) -> (Term.term -> bool) ->
+    observation list ->
     {arguments : argument list, casts : Term.term HOLset.set,
      lengths : Term.term HOLset.set}
 

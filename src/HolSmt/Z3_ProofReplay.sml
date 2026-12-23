@@ -2373,9 +2373,13 @@ local
         [simpLib.AC boolTheory.CONJ_ASSOC boolTheory.CONJ_COMM,
          simpLib.AC boolTheory.DISJ_ASSOC boolTheory.DISJ_COMM]
     in
-      Conv.THENC (SmtReplayCanon.z3_primary_rewrite_canon_conv,
-        Conv.THENC (SmtBagProve.count_echo_conv,
-          Conv.THENC (sums, connectives)))
+      Conv.EVERY_CONV [SmtReplayCanon.z3_primary_rewrite_canon_conv,
+        Rewrite.PURE_REWRITE_CONV [Conv.GSYM integerTheory.INT_ABS],
+        SmtBagProve.count_echo_conv,
+        Rewrite.PURE_REWRITE_CONV
+          [Conv.GSYM integerTheory.INT_OF_NUM_ADD, integerTheory.Num_EQ_ABS],
+        simpLib.SIMP_CONV intLib.int_ss [Conv.GSYM integerTheory.INT_ADD_ASSOC],
+        sums, connectives]
     end)
 
   fun z3_asserted (state : state, t) =
@@ -7273,15 +7277,25 @@ local
                   val _ = SmtResource.check_nodes "array-update"
                     SmtResource.term_nodes_up_to
                     SmtResource.max_bitblast_term_nodes target
-                  val convert = Conv.THENC (Conv.EVERY_CONV
+                  val prepare = Conv.EVERY_CONV
                     [Rewrite.PURE_REWRITE_CONV [integerTheory.INT_ABS,
                        integerTheory.INT_GE, Conv.GSYM integerTheory.INT_NOT_LT,
                        HolSmtTheory.COND_NEG,
                        Conv.GSYM integerTheory.INT_NEG_MINUS1],
                      Conv.DEPTH_CONV Thm.BETA_CONV,
-                     SmtReplayCanon.additive_canon_conv],
-                     SmtBagProve.count_echo_conv)
-                in Drule.EQT_ELIM (convert target) end) target
+                     SmtReplayCanon.additive_canon_conv]
+                  val prepared = prepare target
+                  fun prove normalized = Drule.EQT_ELIM (Thm.TRANS normalized
+                    (SmtBagProve.count_echo_conv
+                      (boolSyntax.rhs (Thm.concl normalized))))
+                  fun normalize_orders () = prove (Thm.TRANS prepared
+                    (Conv.THENC (SmtReplayCanon.z3_difference_conv,
+                      SmtReplayCanon.arith_poly_norm_conversion)
+                      (boolSyntax.rhs (Thm.concl prepared))))
+                in
+                  SmtResource.or_else_preserving_limit
+                    (fn () => prove prepared) normalize_orders
+                end) target
           else raise ERR "z3_rewrite" "no bag array update"
         val thm = rewrite_profile "arrays/set" name (fn target =>
           SmtResource.or_else_preserving_limit (fn () => bag_update target)

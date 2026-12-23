@@ -276,9 +276,17 @@ struct
     Tactical.TAC_PROOF (([], t),
       bossLib.SIMP_TAC boolSimps.bool_ss [])
 
+  (* Reads from constant arrays can be beta-redexes without any array
+     variable in the conclusion. Admit them to the bounded beta prover. *)
+  fun has_lambda_read t =
+    case Lib.total boolSyntax.dest_eq t of
+      SOME (left,right) => List.exists (fn tm =>
+        Term.is_comb tm andalso Term.is_abs (Term.rator tm)) [left,right]
+    | NONE => false
+
   fun has_array_family t =
-    is_array_goal t orelse has_array_variable t orelse has_set_term t orelse
-    has_set_variable t
+    is_array_goal t orelse has_lambda_read t orelse has_array_variable t orelse
+    has_set_term t orelse has_set_variable t
 
   fun admitted_array_prove t =
     if has_array_family t then

@@ -4930,7 +4930,8 @@ local
                 NONE => []
               | SOME body =>
                   let
-                    val rhs = body (atom element_sort binder)
+                    val index = Term.genvar element_type
+                    val rhs = body (index, atom element_sort binder)
                     val _ = require "incompatible array definition sort"
                       (checked_sort range_sort) (sort_of rhs)
                     (* Dependencies may contain signed Int arrays. Derive
@@ -4951,9 +4952,9 @@ local
                          (output_concat
                            [output_text "(= (select ", document application,
                             output_text (" " ^ binder ^ ") "),
-                            scoped (Ranges.Binders (List.map
-                              (fn (var,(name,sort)) => (var,name,sort))
-                              dependencies))
+                            scoped (Ranges.Binders ((index,binder,element_sort) ::
+                              List.map (fn (var,(name,sort)) => (var,name,sort))
+                                dependencies))
                               (document rhs), output_text ")"]),
                        output_text ")\n"]]
                   end
@@ -4969,7 +4970,7 @@ local
        quantified definition, rather than cvc5's finite set operators. *)
     fun fallback_set_definition acc set args body =
       fallback_array_definition "set" "Bool" (set_element_type set)
-        acc set (SOME (fn binder => body binder args))
+        acc set (SOME (fn (_,binder) => body binder args))
     fun signed_bag_read (source_bag,source_element) bag element =
       let
         val value = sexpr "select" [bag,element]
@@ -5493,9 +5494,6 @@ local
         ((tydict, Lib.snd acc),
          (element_decls @ count_decls @ type_decls, text))
       end
-    fun fallback_bag_definition acc bag args body =
-      fallback_array_definition "bag" "Int" (bag_element_type bag)
-        acc bag (SOME (fn binder => body binder args))
     fun z3_bag_helper name body () =
       let val helpers = current_bag_helpers () in
         if List.exists (fn saved => saved = name) (!helpers) then ([], name)
@@ -5575,13 +5573,8 @@ local
         val (acc, declnames) = Lib.foldl_map translate_bag_arg (acc, rands)
         val (declss, names) = Lib.split declnames
         val decls = List.concat declss
-        fun fallback body =
-          let
-            val (acc, (defs, name)) =
-              fallback_bag_definition acc tm names body
-          in (acc, (decls @ defs, name)) end
         fun binary native z3 fallback_body =
-          case names of [left, right] =>
+          case (rands,names) of ([source_left,source_right],[left,right]) =>
             (case !(current_bag_backend ()) of
                CVC5NativeBag => (acc, (decls, sexpr native [left, right]))
              | Z3ArrayBag =>
@@ -5591,7 +5584,14 @@ local
                        [output_text ("((_ map " ^ map_name ^ ") "), document left,
                         output_text " ", document right, output_text ")"])))
                  end
-             | CVC5ArrayBag => fallback fallback_body)
+             | CVC5ArrayBag =>
+                 let
+                   fun definition (index,x) = fallback_body
+                     (signed_bag_read (source_left,index) left x,
+                      signed_bag_read (source_right,index) right x)
+                   val (acc, (defs,name)) = fallback_array_definition "bag"
+                     "Int" (bag_element_type tm) acc tm (SOME definition)
+                 in (acc, (decls @ defs, name)) end)
           | _ => raise ERR "native_bag_builtin" "wrong binary bag arity"
       in
         if same_const rator bag_in_tm then
@@ -5615,35 +5615,21 @@ local
         else if same_const rator bagSyntax.BAG_UNION_tm then
           binary "bag.union_disjoint"
             (fn () => ([], "(+ (Int Int) Int)"))
-            (fn x => fn [left, right] =>
-              sexpr "+" [sexpr "select" [left, x],
-                sexpr "select" [right, x]]
-              | _ => raise ERR "native_bag_builtin" "wrong fallback arity")
+            (fn (left,right) => sexpr "+" [left,right])
         else if same_const rator bagSyntax.BAG_DIFF_tm then
           binary "bag.difference_subtract"
             (z3_bag_helper "holsmt_bag_nat_sub" "(ite (< x y) 0 (- x y))")
-            (fn x => fn [left, right] =>
-              sexpr "ite" [sexpr "<" [sexpr "select" [left, x],
-                sexpr "select" [right, x]], atom "Int" "0",
-                sexpr "-" [sexpr "select" [left, x],
-                  sexpr "select" [right, x]]]
-              | _ => raise ERR "native_bag_builtin" "wrong fallback arity")
+            (fn (left,right) =>
+              sexpr "ite" [sexpr "<" [left,right], atom "Int" "0",
+                sexpr "-" [left,right]])
         else if same_const rator bag_merge_tm then
           binary "bag.union_max"
             (z3_bag_helper "holsmt_bag_max" "(ite (< x y) y x)")
-            (fn x => fn [left, right] =>
-              sexpr "ite" [sexpr "<" [sexpr "select" [left, x],
-                sexpr "select" [right, x]], sexpr "select" [right, x],
-                sexpr "select" [left, x]]
-              | _ => raise ERR "native_bag_builtin" "wrong fallback arity")
+            (fn (left,right) => sexpr "ite" [sexpr "<" [left,right], right, left])
         else if same_const rator bag_inter_tm then
           binary "bag.inter_min"
             (z3_bag_helper "holsmt_bag_min" "(ite (< x y) x y)")
-            (fn x => fn [left, right] =>
-              sexpr "ite" [sexpr "<" [sexpr "select" [left, x],
-                sexpr "select" [right, x]], sexpr "select" [left, x],
-                sexpr "select" [right, x]]
-              | _ => raise ERR "native_bag_builtin" "wrong fallback arity")
+            (fn (left,right) => sexpr "ite" [sexpr "<" [left,right], left, right])
         else if same_const rator bagSyntax.SUB_BAG_tm then
           (case names of [left, right] =>
              (case !(current_bag_backend ()) of
@@ -5777,7 +5763,7 @@ local
             val body = if is_set then body else bag_count_body body
             val (acc, (body_decls, body_name)) =
               translate (acc, (body_bounds, body))
-            fun definition binder =
+            fun definition (_,binder) =
               (require "incompatible array binder sort" (checked_sort varsort)
                  (sort_of binder);
                typed (sort_of body_name) (output_concat
@@ -7250,6 +7236,7 @@ local
           else
             let
               val {arguments, casts, lengths} = Ranges.arithmetic_inputs
+                (range_binder_matches target (Lib.fst acc))
                 opaque_arithmetic_head observations
               fun bag_count tm =
                 Term.is_comb tm andalso
@@ -7264,8 +7251,10 @@ local
                 {assumptions=ts,arguments=arguments,casts=casts,lengths=lengths}
             in List.map (Conv.CONV_RULE HOL_STRING_TO_SMT_CONV) facts end
       | NONE => []
-    val residual_facts = residual_facts @ Ranges.natural_view_facts
-      observations (ts @ List.map Thm.concl residual_facts)
+    val residual_facts =
+      if emit_ranges then residual_facts @ Ranges.natural_view_facts
+        observations (ts @ List.map Thm.concl residual_facts)
+      else residual_facts
     val residual_terms = List.map Thm.concl residual_facts
     val _ = current_raw_num_terms () := Redblackset.union
       (!(current_raw_num_terms ()),

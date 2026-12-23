@@ -5670,6 +5670,31 @@ val _ = block (fn () =>
      ([], ``SUB_BAG b (BAG_INSERT (x:int) b)``)])
 
 val _ = block (fn () =>
+  List.app (fn goal => run_test (fn () => sat_Z3 goal))
+    [``let b = (EMPTY_BAG:int -> num) in test_raw_count (b j + 1)``,
+     ``!(b:int -> num). BAG_IN i b ==> test_raw_count (b j + 1)``,
+     ``BAG_IN (i:int) eq_int_f /\ test_raw_count (eq_int_f (x:int)) ==>
+       test_raw_count (eq_int_f (y:int))``])
+
+val _ = block (fn () =>
+  sat_CVC ``let b = eq_int_f in let c = b in test_raw_count (c (j:int) + 1)``)
+
+val _ = block (fn () =>
+  List.app (fn goal => run_test (fn () => proves cvc goal))
+    [([``BAG_IN (x:int) eq_int_f``],
+      ``BAG_IN (x:int) (BAG_UNION eq_int_f eq_int_g)``),
+     ([], ``&(eq_int_f (x:int)) <= (&(BAG_UNION eq_int_f eq_int_g x):int)``)])
+
+val _ = block (fn () =>
+  List.app (fn goal => run_test (fn () => proves z3 goal))
+    [([``(0:int) <= &(smt_seq_nth [BAG_INSERT (k:word8) a] 0 j)``,
+       ``BAG_IN (j:word8) b``],
+      ``BAG_IN (j:word8) (BAG_UNION (BAG_INSERT k a) b)``),
+     ([], ``&(b (y:int)) <= (&(BAG_INSERT z b y):int)``),
+     ([], ``&(b (y:int)) <= (&(BAG_INSERT x (BAG_INSERT z b) y):int)``),
+     ([], ``BAG_INSERT (x:int) (BAG_INSERT z EMPTY_BAG) y <= 2``)])
+
+val _ = block (fn () =>
   List.app (fn goal => run_test (fn () => proves z3 goal))
     [([``BAG_IN (i:word8) eq_word_bag``, ``eq_word_bag x = eq_word_bag y``,
        ``test_raw_count (eq_word_bag x)``], ``test_raw_count (eq_word_bag y)``),

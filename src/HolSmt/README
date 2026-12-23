@@ -758,10 +758,13 @@ addition, subtraction, multiplication, division and modulus in those
 positions, preprocessing supplies a proved equality to `Num` of the
 corresponding integer expression. The original arguments remain available
 for congruence with other occurrences. The image facts link `Num`
-operands to their absolute-value images and give any remaining casts
-the nonnegative range of naturals. Bag counts keep the solver's integer
-representation without a round trip through the opaque natural sort.
-The same transfer covers squares
+operands to their absolute-value images. The emitter supplies nonnegative
+range assertions for visible counts and casts when background theorems
+are enabled. Bag counts use the integer representation at arithmetic
+positions and a natural-number view where a consumer requires the natural
+sort. The view's round-trip laws are emitted with background theorems.
+Residual inputs substitute LET bindings and generalize only over binders
+whose emitted sorts preserve their HOL types. The same transfer covers squares
 and cubes exposed by simplification, arithmetic in natural conditional
 arguments, and literals at those positions in an active goal. It preserves
 saturated subtraction and the HOL zero-divisor cases. The cvc5 path retains
