@@ -8254,10 +8254,13 @@ local
      themselves, is an instance of the law.  A premise of another shape,
      or over copies of the arguments, may relate to them only through
      their structure: the tautology checker sees that. *)
-  fun replay_ite_neg_branch args prems =
+  fun replay_ite_neg_branch (args : located_term list) prems =
     case args of
-      [condition, then_term, else_term] =>
+      [condition_arg, then_arg, else_arg] =>
         let
+          val condition = #term condition_arg
+          val then_term = #term then_arg
+          val else_term = #term else_arg
           val premise = expect_one_premise "ite-neg-branch" prems
           val rule_premise =
             case Lib.total boolSyntax.dest_eq (Thm.concl premise) of
@@ -8267,20 +8270,28 @@ local
                    SOME negated => Portable.pointer_eq (negated, else_term)
                  | NONE => false)
             | NONE => false
+          val theorem =
+            if rule_premise then
+              Thm.MP (Library.law_specl ite_neg_branch_law
+                [condition, then_term, else_term]) premise
+            else
+              let
+                val target = boolSyntax.mk_eq
+                  (boolSyntax.mk_cond (condition, then_term, else_term),
+                   boolSyntax.mk_eq (condition, then_term))
+              in
+                tautological_consequence premise target
+                handle Feedback.HOL_ERR _ =>
+                  raise ERR "ite-neg-branch"
+                    "premise does not establish complementary Boolean branches"
+              end
+          val c = #provenance condition_arg
+          val x = #provenance then_arg
+          val y = #provenance else_arg
         in
-          if rule_premise then
-            Thm.MP (Library.law_specl ite_neg_branch_law args) premise
-          else
-            let
-              val target = boolSyntax.mk_eq
-                (boolSyntax.mk_cond (condition, then_term, else_term),
-                 boolSyntax.mk_eq (condition, then_term))
-            in
-              tautological_consequence premise target
-              handle Feedback.HOL_ERR _ =>
-                raise ERR "ite-neg-branch"
-                  "premise does not establish complementary Boolean branches"
-            end
+          exact_result
+            (EqualityProvenance (ApplicationProvenance ("ite", [c, x, y]),
+               EqualityProvenance (c, x))) theorem
         end
     | _ => raise ERR "ite-neg-branch"
         "expected condition, then-branch, and else-branch arguments"
@@ -10564,62 +10575,71 @@ local
       prove_from_prems SmtArrayProve.array_steered prems target
     end
 
-  (* Conditional laws of the ite rewrites, specialised once *)
-  val cond_clauses = Drule.CONJUNCTS (Drule.SPEC_ALL boolTheory.COND_CLAUSES)
-  val cond_true_law = List.nth (cond_clauses, 0)
-  val cond_false_law = List.nth (cond_clauses, 1)
-  val cond_bool_clauses = Drule.CONJUNCTS boolTheory.COND_BOOL_CLAUSES
-  (* (if b then T else e) = b \/ e *)
-  val cond_then_true_law = Drule.SPEC_ALL (List.nth (cond_bool_clauses, 0))
-  (* (if b then F else e) = ~b /\ e *)
-  val cond_then_false_law = Drule.SPEC_ALL (List.nth (cond_bool_clauses, 2))
+  val ite_rewrite_laws =
+    let
+      fun generalize law =
+        Thm.GENL (Term.free_vars_lr (Thm.concl law)) law
+      val cond_clauses =
+        Drule.CONJUNCTS (Drule.SPEC_ALL boolTheory.COND_CLAUSES)
+      val bool_clauses = Drule.CONJUNCTS boolTheory.COND_BOOL_CLAUSES
+      val else_true = Conv.RIGHT_CONV_RULE
+        (Conv.REWR_CONV boolTheory.IMP_DISJ_THM)
+        (Drule.SPEC_ALL (List.nth (bool_clauses, 1)))
+    in
+      List.map (fn (name, law) => (name, Library.specialised_law law))
+        [("ite-true-cond", generalize (List.nth (cond_clauses, 0))),
+         ("ite-false-cond", generalize (List.nth (cond_clauses, 1))),
+         ("ite-not-cond", generalize HolSmtTheory.COND_NEG),
+         ("ite-eq-branch", boolTheory.COND_ID),
+         ("ite-then-lookahead", HolSmtTheory.cond_then_lookahead),
+         ("ite-else-lookahead", generalize HolSmtTheory.r024),
+         ("ite-then-neg-lookahead", HolSmtTheory.cond_then_neg_lookahead),
+         ("ite-else-neg-lookahead", HolSmtTheory.cond_else_neg_lookahead),
+         ("ite-then-true", List.nth (bool_clauses, 0)),
+         ("ite-then-false", List.nth (bool_clauses, 2)),
+         ("ite-else-false", List.nth (bool_clauses, 3)),
+         ("ite-else-true", generalize else_true),
+         ("ite-then-lookahead-self", HolSmtTheory.cond_then_lookahead_self),
+         ("ite-else-lookahead-self", HolSmtTheory.cond_else_lookahead_self),
+         ("ite-then-lookahead-not-self",
+          HolSmtTheory.cond_then_lookahead_not_self),
+         ("ite-else-lookahead-not-self",
+          HolSmtTheory.cond_else_lookahead_not_self),
+         ("ite-expand", boolTheory.COND_EXPAND)]
+    end
 
-  fun replay_ite_not_cond args =
-    case args of
-      [condition, then_tm, else_tm] =>
-        let val target = boolSyntax.mk_eq
-          (boolSyntax.mk_cond (boolSyntax.mk_neg condition, then_tm, else_tm),
-           boolSyntax.mk_cond (condition, else_tm, then_tm))
-        in law_instance HolSmtTheory.COND_NEG target end
-    | _ => raise ERR "ite-not-cond" "expected condition and two branches"
-
-  fun replay_ite_true_cond args =
-    case args of
-      [then_tm, else_tm] =>
-        let
-          val target = boolSyntax.mk_eq
-            (boolSyntax.mk_cond (boolSyntax.T, then_tm, else_tm), then_tm)
-        in law_instance cond_true_law target end
-    | _ => raise ERR "ite-true-cond" "expected two branches"
-
-  fun replay_ite_then_true args =
-    case args of
-      [condition, else_tm] =>
-        let
-          val target = boolSyntax.mk_eq
-            (boolSyntax.mk_cond (condition, boolSyntax.T, else_tm),
-             boolSyntax.mk_disj (condition, else_tm))
-        in law_instance cond_then_true_law target end
-    | _ => raise ERR "ite-then-true" "expected condition and else branch"
-
-  fun replay_ite_then_false args =
-    case args of
-      [condition, else_tm] =>
-        let
-          val target = boolSyntax.mk_eq
-            (boolSyntax.mk_cond (condition, boolSyntax.F, else_tm),
-             boolSyntax.mk_conj (boolSyntax.mk_neg condition, else_tm))
-        in law_instance cond_then_false_law target end
-    | _ => raise ERR "ite-then-false" "expected condition and else branch"
-
-  fun replay_ite_false_cond args =
-    case args of
-      [then_tm, else_tm] =>
-        let
-          val target = boolSyntax.mk_eq
-            (boolSyntax.mk_cond (boolSyntax.F, then_tm, else_tm), else_tm)
-        in law_instance cond_false_law target end
-    | _ => raise ERR "ite-false-cond" "expected two branches"
+  fun replay_ite_rewrite name prems (args : located_term list) =
+    let
+      val law as (variables, schematic) = Lib.assoc name ite_rewrite_laws
+      val _ = if null prems andalso length args = length variables then ()
+        else raise ERR name
+          ("expected no premises and " ^ Int.toString (length variables) ^
+           " arguments")
+      val equality = Library.law_specl law (List.map #term args)
+      val (_, _, operand_type) = boolSyntax.dest_eq_ty (Thm.concl equality)
+      val theorem = if operand_type = reglan_ty
+        then Drule.MATCH_MP smtstringTheory.reglan_eq_imp_equiv equality
+        else equality
+      val slots = ListPair.zip (variables, List.map #provenance args)
+      (* Recover the fixed law's constructors and reuse the parsed
+         occurrences at its holes. HOL terms erase binder-block boundaries. *)
+      fun provenance term =
+        case List.find (fn (variable, _) => Term.aconv variable term) slots of
+          SOME (_, source) => source
+        | NONE =>
+            case boolSyntax.strip_comb term of
+              (_, []) => AtomicProvenance
+            | (head, operands) =>
+                case (#Name (Term.dest_thy_const head),
+                      List.map provenance operands) of
+                  ("=", [left, right]) => EqualityProvenance (left, right)
+                | ("COND", parts) => ApplicationProvenance ("ite", parts)
+                | ("~", parts) => ApplicationProvenance ("not", parts)
+                | ("\\/", parts) => ApplicationProvenance ("or", parts)
+                | ("/\\", parts) =>
+                    ConjunctionProvenance (ParsedConjunction, parts)
+                | _ => raise ERR name "unexpected conditional law constructor"
+    in exact_result (provenance (Thm.concl schematic)) theorem end
 
   (* cvc5 can emit a TRUST_THEORY_REWRITE equating its unconstrained
      division-by-zero term with HOL's total division.  That equality is not
@@ -22785,6 +22805,7 @@ local
             (case handler of
                HScope => (profile_event "CPC(cache:scope_bypass)"; NONE)
              | HSplit => (profile_event "CPC(cache:split_bypass)"; NONE)
+             | HIteRewrite => NONE
              | _ => (SOME (cached_thm state target)
                  handle Feedback.HOL_ERR _ => NONE))
       val (state, result) =
@@ -23263,12 +23284,9 @@ local
            | HArraysSelectConst => opaque ( replay_arrays_select_const args)
            | HArraysReadOverWrite => opaque (
                replay_arrays_read_over_write (#name rule) prems conclusion args)
-           | HIteNotCond => opaque ( replay_ite_not_cond args)
-           | HIteTrueCond => opaque ( replay_ite_true_cond args)
-           | HIteThenTrue => opaque ( replay_ite_then_true args)
-           | HIteThenFalse => opaque ( replay_ite_then_false args)
-           | HIteFalseCond => opaque ( replay_ite_false_cond args)
-           | HIteNegBranch => opaque ( replay_ite_neg_branch args prems)
+           | HIteNegBranch => replay_ite_neg_branch located_args prems
+           | HIteRewrite =>
+               replay_ite_rewrite (#name rule) prems located_args
            | HTrust => opaque
                (replay_trust_admitted native_bag datatype_admit
                   false state prems args)

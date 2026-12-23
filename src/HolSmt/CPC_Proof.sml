@@ -23,8 +23,7 @@ struct
       | HEqResolve | HEquivElim1 | HEquivElim2 | HEvaluate | HExistsElim
       | HFactoring | HFalseElim | HFalseIntro | HHoCong | HImpliesElim
       | HInstantiate | HIntTightLb | HIntTightUb | HIteElim1 | HIteElim2
-      | HIteEq | HIteFalseCond | HIteNegBranch | HIteNotCond
-      | HIteThenFalse | HIteThenTrue | HIteTrueCond | HLambdaElim
+      | HIteEq | HIteNegBranch | HIteRewrite | HLambdaElim
       | HModusPonens | HNotAnd | HNotEquivElim1 | HNotEquivElim2
       | HNotImpliesElim1 | HNotImpliesElim2 | HNotIteElim1 | HNotIteElim2
       | HNotNotElim | HNotOrElim | HProcessScope | HQuantDtSplit
@@ -95,12 +94,8 @@ struct
     | HIteElim1 => "ite_elim1"
     | HIteElim2 => "ite_elim2"
     | HIteEq => "ite_eq"
-    | HIteFalseCond => "ite_false_cond"
     | HIteNegBranch => "ite_neg_branch"
-    | HIteNotCond => "ite_not_cond"
-    | HIteThenFalse => "ite_then_false"
-    | HIteThenTrue => "ite_then_true"
-    | HIteTrueCond => "ite_true_cond"
+    | HIteRewrite => "ite_rewrite"
     | HLambdaElim => "lambda_elim"
     | HModusPonens => "modus_ponens"
     | HNotAnd => "not_and"
@@ -1909,11 +1904,23 @@ struct
     mk_rule RareRewrite ("arith-max-geq1", HArithMaxGeq1),
     mk_rule RareRewrite ("arith-max-geq2", HArithMaxGeq2),
     mk_rule RareRewrite ("arith-min-lt2", HArithMinLt2),
-    mk_rule RareRewrite ("ite-not-cond", HIteNotCond),
-    mk_rule RareRewrite ("ite-true-cond", HIteTrueCond),
-    mk_rule RareRewrite ("ite-then-true", HIteThenTrue),
-    mk_rule RareRewrite ("ite-then-false", HIteThenFalse),
-    mk_rule RareRewrite ("ite-false-cond", HIteFalseCond),
+    mk_rule RareRewrite ("ite-not-cond", HIteRewrite),
+    mk_rule RareRewrite ("ite-true-cond", HIteRewrite),
+    mk_rule RareRewrite ("ite-then-true", HIteRewrite),
+    mk_rule RareRewrite ("ite-then-false", HIteRewrite),
+    mk_rule RareRewrite ("ite-false-cond", HIteRewrite),
+    mk_rule RareRewrite ("ite-eq-branch", HIteRewrite),
+    mk_rule RareRewrite ("ite-then-lookahead", HIteRewrite),
+    mk_rule RareRewrite ("ite-else-lookahead", HIteRewrite),
+    mk_rule RareRewrite ("ite-then-neg-lookahead", HIteRewrite),
+    mk_rule RareRewrite ("ite-else-neg-lookahead", HIteRewrite),
+    mk_rule RareRewrite ("ite-else-false", HIteRewrite),
+    mk_rule RareRewrite ("ite-else-true", HIteRewrite),
+    mk_rule RareRewrite ("ite-then-lookahead-self", HIteRewrite),
+    mk_rule RareRewrite ("ite-else-lookahead-self", HIteRewrite),
+    mk_rule RareRewrite ("ite-then-lookahead-not-self", HIteRewrite),
+    mk_rule RareRewrite ("ite-else-lookahead-not-self", HIteRewrite),
+    mk_rule RareRewrite ("ite-expand", HIteRewrite),
     mk_rule RareRewrite ("bv-nego-eliminate", HRewrite),
     mk_rule RareRewrite ("bv-sdivo-eliminate", HRewrite),
     mk_rule RareRewrite ("bv-sge-eliminate", HRewrite),

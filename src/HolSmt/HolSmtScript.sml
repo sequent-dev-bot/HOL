@@ -46,6 +46,48 @@ Proof
   Cases_on `p` >> simp []
 QED
 
+Theorem cond_then_lookahead:
+  !p x y z. (if p then (if p then x else y) else z) = (if p then x else z)
+Proof
+  Cases >> simp []
+QED
+
+Theorem cond_then_neg_lookahead:
+  !p x y z. (if p then (if ~p then x else y) else z) = (if p then y else z)
+Proof
+  Cases >> simp []
+QED
+
+Theorem cond_else_neg_lookahead:
+  !p x y z. (if p then x else (if ~p then y else z)) = (if p then x else y)
+Proof
+  Cases >> simp []
+QED
+
+Theorem cond_then_lookahead_self:
+  !p x. (if p then p else x) = (if p then T else x)
+Proof
+  Cases >> simp []
+QED
+
+Theorem cond_else_lookahead_self:
+  !p x. (if p then x else p) = (if p then x else F)
+Proof
+  Cases >> simp []
+QED
+
+Theorem cond_then_lookahead_not_self:
+  !p x. (if p then ~p else x) = (if p then F else x)
+Proof
+  Cases >> simp []
+QED
+
+Theorem cond_else_lookahead_not_self:
+  !p x. (if p then x else ~p) = (if p then x else T)
+Proof
+  Cases >> simp []
+QED
+
   (* constants used by Z3 *)
 
   (* real division -- in SMT-LIB, division by zero is not defined,

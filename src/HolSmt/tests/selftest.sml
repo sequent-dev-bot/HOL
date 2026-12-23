@@ -4263,6 +4263,172 @@ fun replay_cpc_fixture (assumptions, goal) make_steps =
 
 val _ = block (fn () =>
   let
+    fun check (rule, goal, expression, args) =
+      let
+        val _ = testutils.tprint ("CPC " ^ rule)
+        fun replay declared =
+          let
+            val steps = "(assume @p1 (not " ^ expression ^ "))" ^
+              "(step @p2 " ^ declared ^ " :rule " ^ rule ^
+              " :args (" ^ args ^ "))" ^
+              "(step @p3 false :rule contra :premises (@p2 @p1))"
+            val th = replay_cpc_fixture ([], goal) (Lib.K steps)
+            val _ = check_oracle_tags rule th
+          in
+            if Term.aconv goal (Thm.concl th) andalso null (Thm.hyp th)
+            then () else die ("unexpected CPC sequent for " ^ rule)
+          end
+      in
+        replay "";
+        replay expression;
+        testutils.OK ()
+      end
+  in
+    List.app check
+      [("ite-true-cond", ``(if T then (x:int) else y) = x``,
+        "(= (ite true v0 v1) v0)", "v0 v1"),
+       ("ite-false-cond", ``(if F then (x:int) else y) = y``,
+        "(= (ite false v0 v1) v1)", "v0 v1"),
+       ("ite-not-cond", ``(if ~p then (x:int) else y) = (if p then y else x)``,
+        "(= (ite (not v0) v1 v2) (ite v0 v2 v1))", "v0 v1 v2"),
+       ("ite-eq-branch", ``(if p then (x:word8) else x) = x``,
+        "(= (ite v0 v1 v1) v1)", "v0 v1"),
+       ("ite-then-lookahead",
+        ``(if p then (if p then (x:int) else y) else z) =
+          (if p then x else z)``,
+        "(= (ite v0 (ite v0 v1 v2) v3) (ite v0 v1 v3))", "v0 v1 v2 v3"),
+       ("ite-else-lookahead",
+        ``(if p then (x:int) else (if p then y else z)) =
+          (if p then x else z)``,
+        "(= (ite v0 v1 (ite v0 v2 v3)) (ite v0 v1 v3))", "v0 v1 v2 v3"),
+       ("ite-then-neg-lookahead",
+        ``(if p then (if ~p then (x:int) else y) else z) =
+          (if p then y else z)``,
+        "(= (ite v0 (ite (not v0) v1 v2) v3) (ite v0 v2 v3))",
+        "v0 v1 v2 v3"),
+       ("ite-else-neg-lookahead",
+        ``(if p then (x:int) else (if ~p then y else z)) =
+          (if p then x else y)``,
+        "(= (ite v0 v1 (ite (not v0) v2 v3)) (ite v0 v1 v2))",
+        "v0 v1 v2 v3"),
+       ("ite-then-true", ``(if p then T else x) <=> (p \/ x)``,
+        "(= (ite v0 true v1) (or v0 v1))", "v0 v1"),
+       ("ite-then-false", ``(if p then F else x) <=> (~p /\ x)``,
+        "(= (ite v0 false v1) (and (not v0) v1))", "v0 v1"),
+       ("ite-else-false", ``(if p then x else F) <=> (p /\ x)``,
+        "(= (ite v0 v1 false) (and v0 v1))", "v0 v1"),
+       ("ite-else-true", ``(if p then x else T) <=> (~p \/ x)``,
+        "(= (ite v0 v1 true) (or (not v0) v1))", "v0 v1"),
+       ("ite-then-lookahead-self",
+        ``(if p then p else x) <=> (if p then T else x)``,
+        "(= (ite v0 v0 v1) (ite v0 true v1))", "v0 v1"),
+       ("ite-else-lookahead-self",
+        ``(if p then x else p) <=> (if p then x else F)``,
+        "(= (ite v0 v1 v0) (ite v0 v1 false))", "v0 v1"),
+       ("ite-then-lookahead-not-self",
+        ``(if p then ~p else x) <=> (if p then F else x)``,
+        "(= (ite v0 (not v0) v1) (ite v0 false v1))", "v0 v1"),
+       ("ite-else-lookahead-not-self",
+        ``(if p then x else ~p) <=> (if p then x else T)``,
+        "(= (ite v0 v1 (not v0)) (ite v0 v1 true))", "v0 v1"),
+       ("ite-expand", ``(if p then x else y) <=> ((~p \/ x) /\ (p \/ y))``,
+        "(= (ite v0 v1 v2) (and (or (not v0) v1) (or v0 v2)))", "v0 v1 v2")]
+  end)
+
+val _ = block (fn () =>
+  let
+    fun check label assumptions middle =
+      let
+        val _ = testutils.tprint label
+        fun steps translation =
+          let
+            val (_, names) = SmtLib.translation_dicts translation
+            fun name term = Redblackmap.find (names, (term, 0))
+          in
+            String.concat
+              (["(define @q () (forall ((x Int)) (= x x)))",
+                "(define @n () (not @q))"] @ middle name @
+               ["(step @sk :rule skolemize :premises (@negated))",
+                "(step @refl :rule refl :args ((@quantifiers_skolemize @q 0)))",
+                "(step @contra false :rule contra :premises (@sk @refl))"])
+          end
+        val goal = boolSyntax.F
+        val th = replay_cpc_fixture (assumptions, goal) steps
+        val _ = check_oracle_tags label th
+      in
+        if Term.aconv goal (Thm.concl th) andalso
+           HOLset.equal (Thm.hypset th,
+             HOLset.addList (Term.empty_tmset, assumptions))
+        then testutils.OK () else die ("unexpected CPC sequent for " ^ label)
+      end
+    val c = ``c:bool``
+    val d = ``d:bool``
+    val inner = ``if c then ~(!x:int. x = x) else (!x:int. x = x)``
+  in
+    check "CPC omitted conditional rewrites retain FORALL provenance"
+      [``if T then
+          (if p then ~(!x:int. x = x) else ~(!x:int. x = x))
+        else F``]
+      (Lib.K
+        ["(define @r () (ite v0 @n @n))",
+         "(assume @a (ite true @r false))",
+         "(step @p1 :rule ite-true-cond :args (@r false))",
+         "(step @p2 :rule ite-eq-branch :args (v0 @n))",
+         "(step @p3 :rule trans :premises (@p1 @p2))",
+         "(step @negated :rule eq_resolve :premises (@a @p3))"]);
+    check "CPC omitted ite-neg-branch retains FORALL provenance"
+      [boolSyntax.mk_cond (d, inner, inner), c]
+      (fn name =>
+        ["(define @r () (ite " ^ name c ^ " @n @q))",
+         "(assume @a (ite " ^ name d ^ " @r @r))",
+         "(assume @c " ^ name c ^ ")",
+         "(step @p1 :rule ite-eq-branch :args (" ^ name d ^ " @r))",
+         "(step @p2 :rule refl :args (@n))",
+         "(step @p3 :rule ite-neg-branch :premises (@p2) :args (" ^
+           name c ^ " @n @q))",
+         "(step @p4 :rule trans :premises (@p1 @p3))",
+         "(step @p5 :rule eq_resolve :premises (@a @p4))",
+         "(step @negated :rule eq_resolve :premises (@c @p5))"])
+  end)
+
+val _ = block (fn () =>
+  let
+    val label = "CPC conditional RegLan rewrite composes by transitivity"
+    val _ = testutils.tprint label
+    val goal = ``smtstring$smt_in_re s
+        (if T then smtstring$reglan_star
+          (smtstring$reglan_star (smtstring$reglan_to_re s))
+         else smtstring$reglan_none) <=>
+      smtstring$smt_in_re s (smtstring$reglan_star (smtstring$reglan_to_re s))``
+    fun check declared =
+      let
+        val steps = String.concat
+          ["(define @r () (str.to_re v0))",
+           "(define @s () (re.* @r))",
+           "(define @ss () (re.* @s))",
+           "(define @i () (ite true @ss re.none))",
+           "(define @left () (str.in_re v0 @i))",
+           "(define @right () (str.in_re v0 @s))",
+           "(assume @a (not (= @left @right)))",
+           "(step @p1 ", declared, " :rule ite-true-cond :args (@ss re.none))",
+           "(step @p2 :rule re-star-star :args (@r))",
+           "(step @p3 (= @i @s) :rule trans :premises (@p1 @p2))",
+           "(step @p4 (= @left @right) :rule cong :premises (@p3))",
+           "(step @p5 false :rule contra :premises (@a @p4))"]
+        val th = replay_cpc_fixture ([], goal) (Lib.K steps)
+        val _ = check_oracle_tags label th
+      in
+        if Term.aconv goal (Thm.concl th) andalso null (Thm.hyp th)
+        then () else die "unexpected conditional RegLan sequent"
+      end
+  in
+    check "";
+    check "(= @i @ss)";
+    testutils.OK ()
+  end)
+
+val _ = block (fn () =>
+  let
     val _ = testutils.tprint "CPC arithmetic endpoint equalities"
     fun check assumptions goal steps =
       let
