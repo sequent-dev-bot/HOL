@@ -167,14 +167,13 @@ fun graphbuild optinfo g =
         end handle IO.Io _ => false
                  | OS.SysErr _ => false
 
-    (* Attempts still available for a node, counting down from retry_oos.
-       All nodes sharing a failed job get the same remaining budget, so
-       choosing any of them for the next attempt respects the limit. *)
-    val oos_budget : (node, int) Map.dict ref = ref (Map.mkDict node_compare)
+    (* A recipe can have several command nodes but only one allowance. *)
+    val oos_budget : (hm_target.t, int) Map.dict ref =
+        ref (Map.mkDict hm_target.compare)
     val oos_retried = ref 0
-    fun oos_left n = case Map.peek(!oos_budget, n) of
-                         NONE => retry_oos
-                       | SOME k => k
+    fun oos_left target = case Map.peek(!oos_budget, target) of
+                             NONE => retry_oos
+                           | SOME k => k
     (* Called with a job that has just failed; true means its targets have
        been handed back for another attempt.  A job the scheduler killed
        comes through here too, since ProcessMultiplexor runs `update' for
@@ -182,21 +181,62 @@ fun graphbuild optinfo g =
        on memory is worth another attempt on the same grounds as one that
        exited by itself, and one killed because the build as a whole is
        giving up is never offered again whatever we say here. *)
-    fun oos_retry {node, nodes, tag, dir} =
-        if retry_oos <= 0 orelse oos_left node <= 0 then false
-        else if not (log_shows_oos (genLF {tag = tag, dir = dir})) then false
+    fun oos_retry g {nodes, tag, dir} =
+        if retry_oos <= 0 then false
         else
           let
-            val remaining = oos_left node - 1
+            val targets = Binaryset.listItems
+              (Binaryset.addList
+                 (hm_target.empty_tgtset,
+                  map (fn n => #target (valOf (peeknode g n))) nodes))
+            val remaining =
+                List.foldl (fn (t, k) => Int.min (oos_left t, k))
+                           retry_oos targets - 1
           in
-            oos_budget := List.foldl
-              (fn (n, m) => Map.insert(m, n, remaining)) (!oos_budget) nodes;
-            oos_retried := !oos_retried + 1;
-            diag ("Out-of-store failure building " ^ tag ^ " in " ^ dir ^
-                  "; retrying (" ^ Int.toString remaining ^
-                  " further attempt(s) available)");
-            true
+            if remaining < 0 orelse
+               not (log_shows_oos (genLF {tag = tag, dir = dir}))
+            then false
+            else
+              (oos_budget := List.foldl
+                 (fn (t, m) => Map.insert(m, t, oos_left t - 1))
+                 (!oos_budget) targets;
+               oos_retried := !oos_retried + 1;
+               diag ("Out-of-store failure building " ^ tag ^ " in " ^ dir ^
+                     "; retrying (" ^ Int.toString remaining ^
+                     " further attempt(s) available)");
+               true)
           end
+
+    (* Re-run the preceding lines of a failed recipe so that a later
+       command does not append to the partial output of its first try. *)
+    (* Completed predecessors must not count twice in directory progress. *)
+    val replayed = ref (Binaryset.empty node_compare)
+    fun rewind_recipe g nodes =
+        let
+          fun predecessors n =
+              let
+                val {target, seqnum, dependencies, ...} =
+                    valOf (peeknode g n)
+              in
+                if seqnum = 0 then []
+                else
+                  let
+                    val (prev, _) = valOf
+                      (List.find
+                         (fn (_, t) => hm_target.compare(t, target) = EQUAL)
+                         dependencies)
+                  in
+                    prev :: predecessors prev
+                  end
+              end
+          val earlier = List.filter (fn n => nodeStatus g n = Succeeded)
+                                    (List.concat (map predecessors nodes))
+          val _ = replayed := Binaryset.addList(!replayed, earlier)
+        in
+          List.foldl
+            (fn (n, g) => updnode_tgtstatus (n, Pending{needed=true}) g)
+            g (earlier @ nodes)
+        end
     fun oos_report () =
         if !oos_retried = 0 then ()
         else plain_info (Int.toString (!oos_retried) ^
@@ -478,17 +518,21 @@ fun graphbuild optinfo g =
                             List.foldl (fn (n, g) => updnode (n, st) g)
                                        g
                                        others
-                          val (thycount,neededi) = count_theories_needed others
+                          val (thycount,neededi) =
+                              count_theories_needed
+                                (List.filter
+                                   (fn n => not (Binaryset.member(!replayed,n)))
+                                   others)
                           fun update ((g,ok), b, t) =
                               let
                                 val status = error_chk g (n::others) b
                               in
                                 if status <> Succeeded andalso
-                                   oos_retry {node = n, nodes = others,
-                                              tag = tag, dir = dir}
+                                   oos_retry g {nodes = others,
+                                                tag = tag, dir = dir}
                                 then
                                   (release_target_lock nI;
-                                   ((updall (g, Pending{needed=true}), true),
+                                   ((rewind_recipe g others, true),
                                     retrying_result))
                                 else
                                   let
@@ -592,8 +636,8 @@ fun graphbuild optinfo g =
                                    again because their dependencies are still
                                    Succeeded. *)
                                 if not ok2 andalso
-                                   oos_retry {node = n, nodes = n::other_nodes,
-                                              tag = tag, dir = dir}
+                                   oos_retry g {nodes = n::other_nodes,
+                                                tag = tag, dir = dir}
                                 then
                                   ((updall (Pending{needed=true}) g, true),
                                    retrying_result)
@@ -665,9 +709,8 @@ fun graphbuild optinfo g =
                                 g
                   end
           in
-            (* A failed job may have left a readable but partial target.
-               All nodes sharing the retried job carry its retry budget. *)
-            if oos_left n = retry_oos andalso
+            (* A failed job may have left a readable but partial target. *)
+            if oos_left (#target nI) = retry_oos andalso
                not (#phony nI) andalso
                hm_target.tgtexists_readable (#target nI) andalso
                #seqnum nI = 0

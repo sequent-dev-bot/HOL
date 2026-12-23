@@ -16,4 +16,12 @@ multi-line:
 	printf 'partial\n' > $@; ../oos.sh 2 oos && printf 'first\n' > $@
 	printf 'complete\n' >> $@
 
-EXTRA_CLEANS = .oos.count one-line multi-line
+late-line:
+	printf 'first\n' > $@
+	printf 'partial\n' >> $@; ../oos.sh 1 oos && printf 'complete\n' >> $@
+
+two-failures:
+	printf 'partial\n' > $@; ../oos.sh 1 oos && printf 'first\n' > $@
+	printf 'partial\n' >> $@; ../oos.sh 3 oos && printf 'complete\n' >> $@
+
+EXTRA_CLEANS = .oos.count one-line multi-line late-line two-failures

@@ -25,9 +25,9 @@ fun readfile p =
     end
 
 fun attempts d =
-    case Int.fromString (readfile (d ++ countfile)) of
-        SOME i => i
-      | NONE => ~1
+    (case Int.fromString (readfile (d ++ countfile)) of
+         SOME i => i
+       | NONE => ~1)
     handle IO.Io _ => 0
 
 (* Failing runs are expected here, and a failing Holmake prints its
@@ -121,3 +121,20 @@ val _ = List.app
           run "zero retries" ["--retry-oos=0"] false 1 "partial\n"
         end)
     [("one-line", "complete\n"), ("multi-line", "first\ncomplete\n")]
+
+val _ = check "a later failed line restarts the recipe"
+              {dir = "transient", args = ["-j2", "--retry-oos=1", "late-line"],
+               succeeds = true, tries = 2, wants = [],
+               file = SOME ("late-line", "first\npartial\ncomplete\n")}
+
+val _ = check "two failing lines share one retry allowance"
+              {dir = "transient",
+               args = ["-j2", "--retry-oos=1", "two-failures"],
+               succeeds = false, tries = 3, wants = [],
+               file = SOME ("two-failures", "first\npartial\n")}
+
+val _ = check "two failing lines recover with enough retries"
+              {dir = "transient",
+               args = ["-j2", "--retry-oos=2", "two-failures"],
+               succeeds = true, tries = 5, wants = [],
+               file = SOME ("two-failures", "first\npartial\ncomplete\n")}
