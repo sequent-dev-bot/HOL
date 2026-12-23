@@ -129,6 +129,7 @@ Theorem NUM_NORMALIZE_CONV_sth =
   MATCH_MP SEMIRING_PTHS NUM_NORMALIZE_CONV_sth;
 
 Theorem RING_FINAL_pth = TAUT `(p ==> F) ==> (~q <=> p) ==> q`;
+Theorem INTEGER_SCRUB_NEQ = TAUT `~(x = y :'a) ==> x = y \/ p ==> p`;
 Theorem NOT_EVEN = GSYM ODD_EVEN;
 Theorem NOT_ODD  = GSYM EVEN_ODD;
 Theorem PRE_ELIM_THM'' =

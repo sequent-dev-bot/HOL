@@ -14,7 +14,7 @@ struct
 
 open HolKernel Parse boolLib bossLib;
 
-open prim_recTheory arithmeticTheory numLib reduceLib tautLib liteLib;
+open prim_recTheory arithmeticTheory numLib reduceLib liteLib;
 open realaxTheory realTheory realSyntax RealArith jrhUtils normalForms;
 open realSimps
 
@@ -534,7 +534,8 @@ val REAL_FIELD = let
   val easy_nz_conv = QCONV
      (LAND_CONV (GEN_REWRITE_CONV TRY_CONV empty_rewrites [pth]) THENC
       TRY_CONV(LAND_CONV REAL_RAT_REDUCE_CONV THENC
-               GEN_REWRITE_CONV I empty_rewrites [TAUT ‘(T ==> p) <=> p’]));
+               GEN_REWRITE_CONV I empty_rewrites
+                 [CONJUNCT1 (SPEC_ALL boolTheory.IMP_CLAUSES)]));
 
   val and_tm = boolSyntax.conjunction;
   val prenex_conv =

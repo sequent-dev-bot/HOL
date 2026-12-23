@@ -185,6 +185,9 @@ New features
 Bugs fixed
 ----------
 
+-   Loading `intLib` and `RealField` no longer invokes the SAT solver
+    to prove fixed propositional rewrites.
+
 -   Theory export now rejects out-of-date theorems stored in theory data
     and reports which kind of theory data contains them.
 

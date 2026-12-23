@@ -4,7 +4,7 @@ struct
 open HolKernel boolLib bossLib liteLib;
 
 open integerTheory intSimps Omega Cooper intSyntax intReduce Canon hurdUtils
-     tautLib Normalizer Grobner hurdUtils mesonLib normalizerTheory;
+     Normalizer Grobner hurdUtils mesonLib normalizerTheory;
 
 structure Parse = struct
   open Parse
@@ -232,8 +232,7 @@ local
      (* NOTE: EQT_INTRO must be added in HOL4 to make INT_RING conv-like *)
         CONV_TAC (EQT_INTRO o INT_RING)) gl
     end;
-  val SCRUB_NEQ_TAC = MATCH_MP_TAC o MATCH_MP (TAUT
-     ‘~(x = y :'a) ==> x = y \/ p ==> p’);
+  val SCRUB_NEQ_TAC = MATCH_MP_TAC o MATCH_MP INTEGER_SCRUB_NEQ;
   (* |- !P Q. P /\ (?x. Q x) <=> ?x. P /\ Q x *)
   val RIGHT_AND_EXISTS_THM = GSYM RIGHT_EXISTS_AND_THM;
   (* |- !P Q. (?x. P x) /\ Q <=> ?x. P x /\ Q *)
@@ -252,8 +251,7 @@ val INTEGER_TAC =
               LEFT_OR_EXISTS_THM, RIGHT_OR_EXISTS_THM] THEN
   REPEAT(FIRST_X_ASSUM(MP_TAC o SYM)) THEN
   CONV_TAC(ONCE_DEPTH_CONV INT_POLYEQ_CONV) THEN
-  REWRITE_TAC[GSYM INT_ENTIRE,
-              TAUT `a \/ (b /\ c) <=> (a \/ b) /\ (a \/ c)`] THEN
+  REWRITE_TAC[GSYM INT_ENTIRE, boolTheory.LEFT_OR_OVER_AND] THEN
   POP_ASSUM_LIST(K ALL_TAC) THEN
   REPEAT DISCH_TAC THEN CONV_TAC GENVAR_EXISTS_CONV THEN
   CONV_TAC(ONCE_DEPTH_CONV INT_POLYEQ_CONV) THEN EXISTS_POLY_TAC;
