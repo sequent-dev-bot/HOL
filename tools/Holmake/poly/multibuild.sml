@@ -174,15 +174,15 @@ fun graphbuild optinfo g =
     fun oos_left target = case Map.peek(!oos_budget, target) of
                              NONE => retry_oos
                            | SOME k => k
-    (* Called with a job that has just failed; true means its targets have
+    (* Called with a job that has just failed; SOME means its targets have
        been handed back for another attempt.  A job the scheduler killed
        comes through here too, since ProcessMultiplexor runs `update' for
        those as well: one killed by --time_limit while Poly was thrashing
        on memory is worth another attempt on the same grounds as one that
        exited by itself, and one killed because the build as a whole is
        giving up is never offered again whatever we say here. *)
-    fun oos_retry g {nodes, tag, dir} =
-        if retry_oos <= 0 then false
+    fun oos_retry g {nodes, tag, dir} prepare =
+        if retry_oos <= 0 then NONE
         else
           let
             val targets = Binaryset.listItems
@@ -195,8 +195,12 @@ fun graphbuild optinfo g =
           in
             if remaining < 0 orelse
                not (log_shows_oos (genLF {tag = tag, dir = dir}))
-            then false
-            else
+            then NONE
+            else case prepare () of
+              NONE => (warn ("Cannot safely retry shared recipe for " ^ tag ^
+                             ": conflicting commands or dependencies");
+                       NONE)
+            | SOME next =>
               (oos_budget := List.foldl
                  (fn (t, m) => Map.insert(m, t, oos_left t - 1))
                  (!oos_budget) targets;
@@ -204,19 +208,39 @@ fun graphbuild optinfo g =
                diag ("Out-of-store failure building " ^ tag ^ " in " ^ dir ^
                      "; retrying (" ^ Int.toString remaining ^
                      " further attempt(s) available)");
-               true)
+               SOME next)
           end
 
     (* Re-run the preceding lines of a failed recipe so that a later
        command does not append to the partial output of its first try. *)
     (* Completed predecessors must not count twice in directory progress. *)
     val replayed = ref (Binaryset.empty node_compare)
-    fun rewind_recipe g nodes =
-        let
-          fun predecessors n =
+    val waiting = ref (Binaryset.empty node_compare)
+    fun countable n = not (Binaryset.member(!replayed, n))
+    fun active g n = nodeStatus g n = Pending{needed=true}
+    fun ready g (n, _) = nodeStatus g n = Succeeded
+
+    (* A shared command completes every member at once. On replay the
+       picker must wait for all the active recipes to reach that line. *)
+    fun group_ready g (info : GraphExtra.t nodeInfo) =
+        case #command info of
+            SomeCmd cmd =>
+              Binaryset.isEmpty (!waiting) orelse
               let
-                val {target, seqnum, dependencies, ...} =
-                    valOf (peeknode g n)
+                fun available n =
+                    not (Binaryset.member(!waiting, n)) orelse
+                    List.all (ready g) (#dependencies (valOf (peeknode g n)))
+              in
+                List.all available
+                  (find_nodes_by_command g (#dir info, SomeCmd cmd))
+              end
+          | _ => true
+
+    fun rewind_recipe g nodes inactive =
+        let
+          fun info n = valOf (peeknode g n)
+          fun predecessors n =
+              let val {target, seqnum, dependencies, ...} = info n
               in
                 if seqnum = 0 then []
                 else
@@ -229,13 +253,30 @@ fun graphbuild optinfo g =
                     prev :: predecessors prev
                   end
               end
-          val earlier = List.filter (fn n => nodeStatus g n = Succeeded)
-                                    (List.concat (map predecessors nodes))
-          val _ = replayed := Binaryset.addList(!replayed, earlier)
+          val earlier = List.concat (map predecessors nodes)
+          fun prefix n = List.exists (fn m => n = m) earlier
+          (* A shared prefix could overwrite a finished or running sibling.
+             A dependency on the failed group itself would stall replay. *)
+          fun safe n =
+              let
+                val {command, dir, seqnum, dependencies, ...} = info n
+                fun same_stage m = prefix m andalso #seqnum (info m) = seqnum
+              in
+                List.all (fn d => ready g d orelse prefix (#1 d)) dependencies
+                andalso (not (prefix n) orelse
+                         (nodeStatus g n = Succeeded andalso
+                          List.all same_stage
+                            (find_nodes_by_command g (dir, command))))
+              end
         in
-          List.foldl
-            (fn (n, g) => updnode_tgtstatus (n, Pending{needed=true}) g)
-            g (earlier @ nodes)
+          if not (List.all safe (earlier @ nodes)) then NONE
+          else
+            (waiting := Binaryset.addList(!waiting, earlier @ nodes);
+             replayed := Binaryset.addList(!replayed, earlier);
+             SOME (List.foldl
+               (fn (s, g) => updnode_tgtstatus s g) g
+               (inactive @ map (fn n => (n, Pending{needed=true}))
+                               (earlier @ nodes))))
         end
     fun oos_report () =
         if !oos_retried = 0 then ()
@@ -425,9 +466,9 @@ fun graphbuild optinfo g =
     fun genjob (sctx as {jobs_running}) (g,ok) =
       let
         fun has_capacity (nI : GraphExtra.t nodeInfo) =
-            case #local_parallelism_limit nI of
-                NONE => true
-              | SOME n => jobs_running < n
+            (case #local_parallelism_limit nI of
+                 NONE => true
+               | SOME n => jobs_running < n) andalso group_ready g nI
       in
       case (ok,find_best_runnable_pred cp_weight has_capacity g) of
           (false, _) => (release_all_locks(); GiveUpAndDie (g, false))
@@ -448,6 +489,11 @@ fun graphbuild optinfo g =
             val _ = diag ("Found runnable node "^node_toString n)
             val extra = #extra nI
             val needed = #status nI = Pending{needed=true}
+            fun dispatched ns =
+                if Binaryset.isEmpty (!waiting) then ()
+                else waiting := Binaryset.difference
+                       (!waiting, Binaryset.addList
+                                    (Binaryset.empty node_compare, ns))
             fun eCompile ds = Compile(ds, extra)
             fun eBuildScript (s,deps) = BuildScript(s,deps,extra)
             fun eBuildArticle (s,deps) = BuildArticle(s,deps,extra)
@@ -455,7 +501,9 @@ fun graphbuild optinfo g =
             val dir = Holmake_tools.hmdir.toAbsPath (#dir nI)
             val updnode = updnode_tgtstatus
             fun k b g =
-                (if needed then tgtcomplete (#dir nI, 1, 0, b, Time.zeroTime)
+                (dispatched [n];
+                 if needed andalso countable n then
+                   tgtcomplete (#dir nI, 1, 0, b, Time.zeroTime)
                  else ();
                  release_target_lock nI;
                  if b orelse keep_going then
@@ -518,23 +566,29 @@ fun graphbuild optinfo g =
                             List.foldl (fn (n, g) => updnode (n, st) g)
                                        g
                                        others
+                          val _ = dispatched others
+                          val (members, skipped) =
+                              List.partition (active g) others
+                          val inactive =
+                              map (fn m => (m, nodeStatus g m)) skipped
                           val (thycount,neededi) =
                               count_theories_needed
-                                (List.filter
-                                   (fn n => not (Binaryset.member(!replayed,n)))
-                                   others)
+                                (List.filter countable others)
                           fun update ((g,ok), b, t) =
                               let
                                 val status = error_chk g (n::others) b
+                                val retry =
+                                    if status = Succeeded then NONE
+                                    else oos_retry g
+                                      {nodes = members, tag = tag, dir = dir}
+                                      (fn () =>
+                                         rewind_recipe g members inactive)
                               in
-                                if status <> Succeeded andalso
-                                   oos_retry g {nodes = others,
-                                                tag = tag, dir = dir}
-                                then
-                                  (release_target_lock nI;
-                                   ((rewind_recipe g others, true),
-                                    retrying_result))
-                                else
+                                case retry of
+                                  SOME next =>
+                                    (release_target_lock nI;
+                                     ((next, true), retrying_result))
+                                | NONE =>
                                   let
                                     val g' = updall (g, status)
                                     val ok' = status = Succeeded orelse
@@ -635,13 +689,15 @@ fun graphbuild optinfo g =
                                 (* The picker can offer the Pending nodes
                                    again because their dependencies are still
                                    Succeeded. *)
-                                if not ok2 andalso
-                                   oos_retry g {nodes = n::other_nodes,
-                                                tag = tag, dir = dir}
-                                then
-                                  ((updall (Pending{needed=true}) g, true),
-                                   retrying_result)
-                                else
+                                case if ok2 then NONE
+                                     else oos_retry g
+                                       {nodes = n::other_nodes,
+                                        tag = tag, dir = dir}
+                                       (fn () => SOME
+                                         (updall (Pending{needed=true}) g))
+                                 of
+                                  SOME next => ((next, true), retrying_result)
+                                | NONE =>
                                   let
                                     val g' =
                                         if ok2 then

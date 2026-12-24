@@ -138,3 +138,40 @@ val _ = check "two failing lines recover with enough retries"
                args = ["-j2", "--retry-oos=2", "two-failures"],
                succeeds = true, tries = 5, wants = [],
                file = SOME ("two-failures", "first\npartial\ncomplete\n")}
+
+val _ = check "a shared command leaves an unrequested recipe alone"
+              {dir = "transient", args = ["-j2", "--retry-oos=1", "shared-a"],
+               succeeds = true, tries = 2, wants = [],
+               file = SOME ("shared-a", "start\nend\n")}
+
+val _ =
+    let
+      val d = testdir ++ "transient"
+      val files = [countfile, "slow-a", "slow-b"]
+      val _ = reset d files
+      val _ = tprint "a shared retry waits for both first lines"
+      val _ = check_run d
+                {args = ["-j2", "--retry-oos=1", "slow-a", "slow-b"],
+                 succeeds = true, tries = 2, wants = [],
+                 file = SOME ("slow-b", "start\nend\n")}
+    in
+      reset d files;
+      OK()
+    end
+
+val _ = List.app
+    (fn name =>
+        let
+          val a = name ^ "-a"
+          val b = name ^ "-b"
+          val d = testdir ++ "transient"
+          val _ = reset d [a,b]
+          val _ = check (name ^ ": unsafe shared replay fails before retry")
+                        {dir = "transient",
+                         args = ["-j2", "--retry-oos=1", a, b],
+                         succeeds = false, tries = 1,
+                         wants = ["Cannot safely retry"], file = NONE}
+        in
+          reset d [a,b]
+        end)
+    ["prefix", "cycle"]

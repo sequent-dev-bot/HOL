@@ -24,4 +24,26 @@ two-failures:
 	printf 'partial\n' > $@; ../oos.sh 1 oos && printf 'first\n' > $@
 	printf 'partial\n' >> $@; ../oos.sh 3 oos && printf 'complete\n' >> $@
 
-EXTRA_CLEANS = .oos.count one-line multi-line late-line two-failures
+shared-a shared-b:
+	echo start > $@
+	../oos.sh 1 oos
+	echo end >> $@
+
+slow-a slow-b:
+	if test $@ = slow-b && test -f .oos.count; then sleep 1; fi; echo start > $@
+	test -f .oos.count || sleep 1; ../oos.sh 1 oos && echo end >> slow-b
+
+prefix-a prefix-b:
+	echo start | tee prefix-a prefix-b > /dev/null
+	if test $@ = prefix-a; then ../oos.sh 1 oos; else echo end >> $@; fi
+
+cycle-a:
+	echo start > $@
+	../oos.sh 1 oos && echo end | tee -a cycle-a cycle-b > /dev/null
+
+cycle-b: cycle-a
+	echo start > $@
+	../oos.sh 1 oos && echo end | tee -a cycle-a cycle-b > /dev/null
+
+EXTRA_CLEANS = slow-a slow-b shared-a shared-b prefix-a prefix-b cycle-a cycle-b
+EXTRA_CLEANS += .oos.count one-line multi-line late-line two-failures
