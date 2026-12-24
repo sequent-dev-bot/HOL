@@ -5870,7 +5870,9 @@ val _ = block (fn () =>
     val partial = ``let x = (1:int) in BAG_IN (0:int) (test_bag_family x) /\
       test_raw_count (test_bag_family x j + 1)``
   in
-    run_test (fn () => thm_Z3_v4 nth);
+    if Z3.is_configured () then
+      run_test (fn () => expect_thm false "Z3" HolSmtLib.Z3_ORACLE_TAC nth)
+    else ();
     List.app (fn solver => run_test (fn () => proves solver ([alias],``F``)))
       [z3,cvc];
     List.app (fn goal => run_test (fn () => proves z3 goal))
