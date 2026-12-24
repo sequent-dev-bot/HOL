@@ -1191,24 +1191,31 @@ in
       end
   fun cached_tgtexists d = cached_exists (hm_target.toString d)
 
-  (* Holdep selects a library using the include path's original spelling.
-     Its producer is scanned in the physical cwd, so use that directory
-     for the selected dependency as well. *)
-  fun library_producer (tgt as (dir, f, text)) =
+  fun physical_library_target (tgt as (dir, f, text)) =
       let
         fun resolve () =
             let
               val absdir = hmdir.toAbsPath dir
               val physical = physical_dir absdir
             in
-              if absdir = physical then tgt
-              else (hmdir.extendp {base = dir, extension = physical}, f, text)
+              if absdir = physical then NONE
+              else
+                let
+                  val producer_dir =
+                      hmdir.extendp {base = dir, extension = physical}
+                  val producer = (producer_dir, f, text)
+                  (* A flat sigobj directory depends on its alias spelling. *)
+                  fun mapped t = isSome (HFS_NameMunge.HOLtoFS (tgt_toString t))
+                in
+                  if mapped tgt = mapped producer then SOME producer
+                  else NONE
+                end
             end
       in
         case f of
             UO (Other _) => resolve ()
           | UI (Other _) => resolve ()
-          | _ => tgt
+          | _ => NONE
       end
 
   fun with_dircache f =
@@ -1367,7 +1374,7 @@ in
          compute dependencies for doesn't exist either.  In this case, we
          can only return the empty list *)
       if exists_readable depfile then
-        map library_producer (get_dependencies_from_file depfile)
+        get_dependencies_from_file depfile
       else
         []
     fun sigcheck x =
@@ -1380,9 +1387,7 @@ in
         UO (Theory s) => localFile (UI (Theory s)) :: localFile(DAT s) :: phase1
       | UO x => (case sigcheck x of
                      SOME tgt => (case filepart tgt of
-                                      SIG base =>
-                                        library_producer
-                                          (setFile (UI base) tgt) :: phase1
+                                      SIG base => setFile (UI base) tgt :: phase1
                                     | _ => phase1)
                    | _ => phase1)
       | _ => phase1

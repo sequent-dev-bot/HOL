@@ -311,6 +311,9 @@ sig
   val cached_exists    : string -> bool
   val cached_tgtexists : dep -> bool
   val cached_modTime   : string -> Time.time option
+  (* A physical graph target for an ordinary library path through a
+     directory symlink, provided the artifact layout agrees. *)
+  val physical_library_target : dep -> dep option
   val with_dircache    : (unit -> 'a) -> 'a
 
 end

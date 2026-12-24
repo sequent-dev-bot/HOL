@@ -1617,6 +1617,26 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
        else Succeeded)
     end
 
+(* INCLUDES directories have already been scanned in their physical
+   cwd. Link to that producer, retaining the selected spelling on
+   the edge for loading and staleness checks. *)
+fun build_secondary build implicit (d, (g, secnodes)) =
+    let
+      val producer =
+          if set_member implicit d then
+            Option.mapPartial (target_node g) (physical_library_target d)
+          else NONE
+      val (g', n) =
+          case producer of
+              SOME n =>
+                if isSome (target_node g d) orelse
+                   isSome (extra_rule_for d) then build d g
+                else (g, n)
+            | NONE => build d g
+    in
+      (g', (n, d) :: secnodes)
+    end
+
 fun build_depgraph cdset incinfo (tgt:dep) g0:(g * node) =
 let
   val dir = hm_target.dirpart tgt and target = hm_target.filepart tgt
@@ -1638,7 +1658,6 @@ let
   val target_s = tgt_toString tgt
   fun fp d s = hmdir.extendp {base = d, extension = s}
   fun fps d = hmdir.toAbsPath d
-  fun addF tgt n = (n,tgt)
   fun build (tgt':dep) g =
     build_depgraph (cdset_add cdset (dir, target_s)) incinfo tgt' g
 
@@ -1683,20 +1702,15 @@ let
           val (g1, pnode) = build pdep g0
           val _ = diag (fn _ => "Extended graph with primary dependency for " ^
                                 target_s)
+          val implicit = get_implicit_dependencies incinfo target
           val secondaries =
-              set_addList (get_explicit_dependencies target)
-                          (get_implicit_dependencies incinfo target)
-                          |> set_addList extra_deps
+              implicit |> set_addList (get_explicit_dependencies target)
+                       |> set_addList extra_deps
           val _ = diag (fn _ => target_s ^ " -secondaries-> " ^
                                 set_concatWith tgt_toString ", " secondaries)
-          fun foldthis (d, (g, secnodes)) =
-              let
-                val (g', n) = build d g
-              in
-                (g', addF d n::secnodes)
-              end
           val (g2, depnodes : (HM_DepGraph.node * dep) list) =
-              Binaryset.foldl foldthis (g1, [addF pdep pnode]) secondaries
+              Binaryset.foldl (build_secondary build implicit)
+                              (g1, [(pnode, pdep)]) secondaries
           val bic = case toFile target_s of
                         SML (Theory s) => BIC_BuildScript s
                       | SIG (Theory s) => BIC_BuildScript s
@@ -1736,12 +1750,6 @@ let
           | SOME {dependencies, commands, ...} =>
             let
               val _ = diag (fn _ => target_s ^ " has rule")
-              fun foldthis (d, (g, secnodes)) =
-                let
-                  val (g, n) = build d g
-                in
-                  (g, addF d n::secnodes)
-                end
               fun depfoldthis (dep, (starp, deps)) =
                   let
                     open hm_target
@@ -1791,7 +1799,7 @@ let
                                      )
 
               val (g1, depnodes) =
-                  Binaryset.foldl foldthis (g0, [])
+                  Binaryset.foldl (build_secondary build more_deps) (g0, [])
                                   (more_deps |> set_addList dependencies
                                              |> set_addList extra_deps)
 
