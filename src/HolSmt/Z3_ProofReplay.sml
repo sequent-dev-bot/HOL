@@ -2373,7 +2373,8 @@ local
         [simpLib.AC boolTheory.CONJ_ASSOC boolTheory.CONJ_COMM,
          simpLib.AC boolTheory.DISJ_ASSOC boolTheory.DISJ_COMM]
     in
-      Conv.EVERY_CONV [SmtReplayCanon.z3_primary_rewrite_canon_conv,
+      List.foldr (op Conv.THENC) Conv.ALL_CONV
+        [SmtReplayCanon.z3_primary_rewrite_canon_conv,
         Rewrite.PURE_REWRITE_CONV [Conv.GSYM integerTheory.INT_ABS],
         SmtBagProve.count_echo_conv,
         Rewrite.PURE_REWRITE_CONV
@@ -5344,11 +5345,9 @@ local
     val residue = Term.list_mk_abs (vars, term)
     val def = boolSyntax.mk_eq (name, residue)
     val def_thm = Thm.ASSUME def
-    val applied = List.foldl (fn (var, thm) => Thm.AP_THM thm var)
+    val pointwise = List.foldl (fn (var, thm) =>
+      Conv.CONV_RULE (Conv.RAND_CONV Thm.BETA_CONV) (Thm.AP_THM thm var))
       def_thm vars
-    val applied_rhs = Lib.snd (boolSyntax.dest_eq (Thm.concl applied))
-    val beta = Conv.TOP_DEPTH_CONV Thm.BETA_CONV applied_rhs
-    val pointwise = Thm.TRANS applied beta
     val pointwise = if name_on_left then pointwise else Thm.SYM pointwise
     val inst_thm = List.foldr (fn (var, thm) => Thm.GEN var thm)
       pointwise vars

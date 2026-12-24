@@ -70,6 +70,24 @@ struct
         assumptions)) [integerTheory.NUM_OF_INT, integerTheory.INT_OF_NUM]
     else []
 
+  (* Re-emitting a substituted read can change a function's arity or
+     lose the signed sort of a marked array. Even a scalar binding can
+     rebuild a bag under a lambda or a partial application. *)
+  fun sensitive_binding body (var,rhs) =
+    let
+      fun bag tm = bagSyntax.is_bag_ty (Term.type_of tm)
+      fun shadows tm = Term.is_abs tm andalso Term.aconv var (Term.bvar tm)
+      exception Dependent
+      fun check tm =
+        if bag tm andalso Term.free_in var tm then raise Dependent else ()
+      fun depends () =
+        (SmtResource.app_dag_with_pruning shadows check body; false)
+        handle Dependent => true
+    in
+      Lib.can Type.dom_rng (Term.type_of var) orelse
+      SmtResource.exists_dag bag rhs orelse depends ()
+    end
+
   (* Abstract captured binders as we leave each frame, so an outer LET
      substitutes only free occurrences, including through shadowing. *)
   fun close_source matches_sort scope source =
@@ -93,9 +111,14 @@ struct
                     else NONE
                   end
               | Let bindings =>
-                  close outer (Term.subst (List.map (fn (var,_,rhs,_) =>
-                    {redex=var,residue=rhs}) (List.filter (needed o #1) bindings))
-                    term) count
+                  let
+                    val used = List.mapPartial (fn (var,_,rhs,_) =>
+                      if needed var then SOME (var,rhs) else NONE) bindings
+                  in
+                    if List.exists (sensitive_binding term) used then NONE
+                    else close outer (Term.subst (List.map (fn (var,rhs) =>
+                      {redex=var,residue=rhs}) used) term) count
+                  end
               | Local vars =>
                   if List.exists needed vars then NONE else close outer term count
             end

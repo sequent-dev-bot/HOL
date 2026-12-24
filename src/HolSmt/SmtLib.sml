@@ -5006,6 +5006,8 @@ local
                 (mark Ranges.NaturalCountView (document value))
             | NONE => value
         in (acc,(decls @ extra,value)) end
+    fun signed_count range application =
+      range = int_sort andalso Term.type_of application = numSyntax.num
     fun native_sequence_builtin (rator, rands) =
       let
         fun translate_args_from start args =
@@ -5113,7 +5115,6 @@ local
                  fun apply (argument, (acc, decls, function, source)) =
                    let
                      val application = Term.mk_comb (source, argument)
-                     val result_type = Term.type_of application
                      val (acc, (arg_decls, arg)) =
                        translate (acc, (bounds, argument))
                      val (acc,(extra,applied)) =
@@ -5124,8 +5125,7 @@ local
                               sort_error "incompatible array index sort"
                             else ();
                             let
-                              val count = range = int_sort andalso
-                                Type.compare (result_type, numSyntax.num) = EQUAL
+                              val count = signed_count range application
                             in
                               if cvc_array_bags andalso count then
                                 reject_bag_count CVC5ArrayBag else ();
@@ -5273,8 +5273,14 @@ local
                        mk_nil (Term.type_of element))]
                 | _ => raise ERR "native_sequence_builtin"
                     "wrong LUPDATE arity")
-             else if same_const rator seq_map_tm then emit "seq.map"
-               rands
+             else if same_const rator seq_map_tm then
+               (* Eta-apply a signed callback to expose the natural view. *)
+               (case rands of
+                  f :: _ =>
+                    if !(current_bag_backend ()) = Z3ArrayBag andalso
+                       effective_bag f then emit_indexed "seq.map" 1 rands
+                    else emit "seq.map" rands
+                | [] => emit "seq.map" rands)
              else if same_const rator seq_foldl_tm then emit_foldl
                rands
              else if same_const rator smt_seq_mapi_tm then
@@ -6355,14 +6361,12 @@ local
         else if effective_set function andalso
                 !(current_set_backend ()) = CVC5NativeSet then
           result (sexpr "set.member" [argumentname, functionname])
-        else if effective_bag function andalso
-                  (case !(current_bag_backend ()) of
-                     Z3ArrayBag =>
-                       (case sort_of functionname of
-                          Sort ("Array", [_, count_sort]) =>
-                            count_sort = int_sort
-                        | _ => false)
-                   | _ => true) then
+        else if (case !(current_bag_backend ()) of
+                   Z3ArrayBag =>
+                     (case sort_of functionname of
+                        Sort ("Array", [_, range]) => signed_count range tm
+                      | _ => false)
+                 | _ => effective_bag function) then
           natural_bag_count (acc,(decls,
             bag_count_expression (function,argument) functionname argumentname))
         else result (explicit_apply functionname argumentname)
@@ -9356,6 +9360,24 @@ end
     cvc5_native_bags goal bag_terms
   end
 
+  (* Decide which reads need a count view after exposing their sources.
+     This must precede num transfer on assumptions and the conclusion. *)
+  fun collection_let_conv tm =
+    let
+      fun reduce term =
+        if boolSyntax.is_let term then
+          let val (bindings,body) = dest_carrier_let term in
+            if List.exists (Ranges.sensitive_binding body) bindings then
+              PairedLambda.GEN_LET_CONV term
+            else raise Conv.UNCHANGED
+          end
+        else raise Conv.UNCHANGED
+    in
+      if SmtResource.exists_dag boolSyntax.is_let tm then
+        Conv.DEPTH_CONV reduce tm
+      else raise Conv.UNCHANGED
+    end
+
   (* Eliminates some HOL terms that are not supported by the SMT-LIB
      translation. It also adds some useful theorems to the list of assumptions
      so that SMT solvers can reason about some symbols defined in HOL4 theories. *)
@@ -9367,6 +9389,8 @@ end
         NUM_TO_INT_TAC_EXCEPT is_bag_type g
       else NUM_TO_INT_TAC g
   in
+    Tactic.RULE_ASSUM_TAC (Conv.CONV_RULE collection_let_conv) THEN
+    Tactic.CONV_TAC collection_let_conv THEN
     HOL_STRING_TO_SMT_TAC THEN
     NATIVE_FLOAT_TO_SMT_TAC THEN
     (* This must precede num transfer: the native real numeral form lets the

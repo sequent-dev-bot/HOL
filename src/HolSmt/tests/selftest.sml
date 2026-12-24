@@ -2478,6 +2478,7 @@ val _ = new_constant ("eq_ranked_word_bag", ``:int -> word8 -> num``)
 val _ = new_constant ("eq_int_set", ``:int -> bool``)
 val _ = new_constant ("collection_function", Type.alpha)
 val _ = new_constant ("test_raw_count", ``:num -> bool``)
+val _ = new_constant ("test_bag_family", ``:int -> int -> num``)
 val bag_string_index = SmtLib_String_Literal.mk_string_term "x"
 val _ = new_constant ("eq_string_bag",
   Type.--> (Term.type_of bag_string_index, numSyntax.num))
@@ -5849,6 +5850,64 @@ in
   val _ = block (fn () =>
     sat cvco ``let b = eq_int_f in let c = b in test_raw_count (c (j:int) + 1)``)
 end
+
+val _ = block (fn () =>
+  let
+    val nth = ``(j:word8) <> k ==>
+      (let b = smt_seq_nth [BAG_INSERT k a] 0 in b j = a j)``
+    val member = ``BAG_IN (j:word8) a``
+    val opaque = ``Tseq:num list -> bool``
+    val alias = ``let b = eq_int_f in
+      test_raw_count (b j + b k) /\ ~test_raw_count (b k + b j)``
+    val paired = ``let (b,k) = (eq_int_f,z:int) in
+      test_raw_count (b j + b k) /\ ~test_raw_count (b k + b j)``
+    val arithmetic = ``m < (n:num)``
+    val weaker = ``m <= (n:num)``
+    val conditional = ``let b = (EMPTY_BAG:int -> num) in
+      test_raw_count ((if p then b else BAG_INSERT k b) j + 1)``
+    val scalar = ``let x = (1:int) in
+      test_raw_count ((if p then EMPTY_BAG else (\k. eq_int_f (k+x))) j + 1)``
+    val partial = ``let x = (1:int) in BAG_IN (0:int) (test_bag_family x) /\
+      test_raw_count (test_bag_family x j + 1)``
+  in
+    run_test (fn () => thm_Z3_v4 nth);
+    List.app (fn solver => run_test (fn () => proves solver ([alias],``F``)))
+      [z3,cvc];
+    List.app (fn goal => run_test (fn () => proves z3 goal))
+      [([conditional,arithmetic],weaker), ([scalar,arithmetic],weaker),
+       ([partial,arithmetic],weaker), ([paired],``F``), ([],nth),
+       ([member], ``MAP a [j:word8] = [a j:num]``),
+       ([member, ``^opaque (MAP a [j:word8])``], ``^opaque [a (j:word8)]``)]
+  end)
+
+val _ = block (fn () =>
+  List.app (fn goal => run_test (fn () => proves z3 goal))
+    [([], ``&(eq_int_f y) <= (&(BAG_INSERT z eq_int_f y):int)``),
+     ([], ``&(eq_int_f y) <= (&(BAG_INSERT z (BAG_INSERT w eq_int_f) y):int)``),
+     ([``BAG_IN y eq_int_f``], ``BAG_IN y (BAG_INSERT z eq_int_f)``),
+     ([], ``eq_int_f j <= BAG_INSERT z eq_int_f j``),
+     ([``BAG_IN y eq_int_f``],
+      ``BAG_IN y (BAG_UNION (BAG_INSERT z eq_int_f) eq_int_g)``),
+     ([], ``SUB_BAG eq_int_f (BAG_INSERT z eq_int_f)``)])
+
+val _ = block (fn () =>
+  let
+    val _ = testutils.tprint "Z3 asserted bag echo retains node limit"
+    open Z3_Proof
+    fun double 0 tm = tm
+      | double n tm = double (n-1) (intSyntax.mk_plus (tm,tm))
+    val index = double 20 ``j:int``
+    val big = ``BAG_IN ^index (m:int -> num)``
+    val proof = empty_proof "4.15.3"
+    val steps = Redblackmap.insert (proof_steps proof, 0,
+      ASSERTED boolSyntax.F)
+    val _ = Z3_ProofReplay.check_proof_with_arrays true []
+      ([big],boolSyntax.F,update_proof_steps proof steps)
+  in die "accepted an unrelated assertion" end
+  handle Feedback.HOL_ERR err =>
+    if String.isSubstring "limit exceeded: bag echo exceeds"
+         (Feedback.message_of err) then testutils.OK ()
+    else raise Feedback.HOL_ERR err)
 
 val _ = block (fn () =>
   List.app (fn goal => run_test (fn () => proves cvc goal))
