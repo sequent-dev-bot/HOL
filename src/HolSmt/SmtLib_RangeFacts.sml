@@ -114,8 +114,10 @@ struct
                   let
                     val used = List.mapPartial (fn (var,_,rhs,_) =>
                       if needed var then SOME (var,rhs) else NONE) bindings
+                    (* Ignore the abstractions added by Binders above. *)
+                    val body = Lib.funpow count Term.body term
                   in
-                    if List.exists (sensitive_binding term) used then NONE
+                    if List.exists (sensitive_binding body) used then NONE
                     else close outer (Term.subst (List.map (fn (var,rhs) =>
                       {redex=var,residue=rhs}) used) term) count
                   end

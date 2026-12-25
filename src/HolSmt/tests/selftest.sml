@@ -5832,9 +5832,16 @@ val _ = block (fn () =>
   end)
 
 val _ = block (fn () =>
-  List.app (fn goal => run_test (fn () => proves cvc goal))
-    [([], ``SUB_BAG eq_int_f (BAG_INSERT (x:int) eq_int_f)``),
-     ([], ``SUB_BAG b (BAG_INSERT (x:int) b)``)])
+  let
+    val empty = [``SUB_BAG EMPTY_BAG eq_int_f``,
+                 ``SUB_BAG EMPTY_BAG (BAG_INSERT (x:int) eq_int_f)``]
+    fun check solver tm = run_test (fn () => proves solver ([],tm))
+  in
+    List.app (check z3) empty;
+    List.app (check cvc) (empty @
+      [``SUB_BAG eq_int_f (BAG_INSERT (x:int) eq_int_f)``,
+       ``SUB_BAG b (BAG_INSERT (x:int) b)``])
+  end)
 
 local
   fun sat (name,configured,tac) goal =
@@ -5855,6 +5862,9 @@ val _ = block (fn () =>
   let
     val nth = ``(j:word8) <> k ==>
       (let b = smt_seq_nth [BAG_INSERT k a] 0 in b j = a j)``
+    val nested = ``let x = eq_int_g j in p \/
+      (let y = x in test_raw_count (eq_int_f k + y) =
+                    test_raw_count (eq_int_g j + eq_int_f k))``
     val member = ``BAG_IN (j:word8) a``
     val opaque = ``Tseq:num list -> bool``
     val alias = ``let b = eq_int_f in
@@ -5871,13 +5881,25 @@ val _ = block (fn () =>
       test_raw_count (test_bag_family x j + 1)``
   in
     if Z3.is_configured () then
-      run_test (fn () => expect_thm false "Z3" HolSmtLib.Z3_ORACLE_TAC nth)
+      List.app (fn tm => run_test (fn () =>
+        expect_thm false "Z3" HolSmtLib.Z3_ORACLE_TAC tm)) [nth,nested]
     else ();
     List.app (fn solver => run_test (fn () => proves solver ([alias],``F``)))
       [z3,cvc];
     List.app (fn goal => run_test (fn () => proves z3 goal))
       [([conditional,arithmetic],weaker), ([scalar,arithmetic],weaker),
        ([partial,arithmetic],weaker), ([paired],``F``), ([],nth),
+       ([``let x = (k:int) in
+             !i:int. test_raw_count (eq_int_f i + eq_int_f x)``,
+         ``eq_int_f k = a + 1``], ``test_raw_count (eq_int_f j + a + 1)``),
+       ([], ``let x = (k:int) in !i:int.
+               test_raw_count (eq_int_f i + eq_int_f x) =
+               test_raw_count (eq_int_f k + eq_int_f i)``),
+       ([], ``MAP (f:int -> num) [j] = [f j]``),
+       ([``(j:word8) <> k``],
+        ``MAP (smt_seq_nth [BAG_INSERT k a] 0) [j:word8] = [a j:num]``),
+       ([], ``let b = smt_seq_nth [BAG_INSERT (k:word8) a] 0 in
+               MAP b [j:word8] = [b j:num]``),
        ([member], ``MAP a [j:word8] = [a j:num]``),
        ([member, ``^opaque (MAP a [j:word8])``], ``^opaque [a (j:word8)]``)]
   end)

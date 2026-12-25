@@ -5274,11 +5274,12 @@ local
                 | _ => raise ERR "native_sequence_builtin"
                     "wrong LUPDATE arity")
              else if same_const rator seq_map_tm then
-               (* Eta-apply a signed callback to expose the natural view. *)
+               (* A computed array may lack a bag mark. Eta-apply so the
+                  read uses the emitted range to choose its count view. *)
                (case rands of
                   f :: _ =>
                     if !(current_bag_backend ()) = Z3ArrayBag andalso
-                       effective_bag f then emit_indexed "seq.map" 1 rands
+                       is_bag_type f then emit_indexed "seq.map" 1 rands
                     else emit "seq.map" rands
                 | [] => emit "seq.map" rands)
              else if same_const rator seq_foldl_tm then emit_foldl
@@ -5637,24 +5638,28 @@ local
             (z3_bag_helper "holsmt_bag_min" "(ite (< x y) x y)")
             (fn (left,right) => sexpr "ite" [sexpr "<" [left,right], left, right])
         else if same_const rator bagSyntax.SUB_BAG_tm then
-          (case names of [left, right] =>
+          (case (rands,names) of ([lhs,rhs],[left,right]) =>
              (case !(current_bag_backend ()) of
                 CVC5NativeBag =>
                   (acc, (decls, sexpr "bag.subbag" [left, right]))
               | _ =>
                   let
-                    val element_ty = bag_element_type (List.hd rands)
+                    val element_ty = bag_element_type lhs
                     val (tydict, (typedecls, element_sort)) =
                       metadata_translate_type regime (Lib.fst acc, element_ty)
                     val binder = "bag_x" ^ Int.toString
                       (Redblackmap.numItems (Lib.snd acc))
+                    val index = Term.genvar element_ty
+                    val x = atom element_sort binder
+                    val comparison = sexpr "<="
+                      [signed_bag_read (lhs,index) left x,
+                       signed_bag_read (rhs,index) right x]
                   in
                     ((tydict, Lib.snd acc), (decls @ typedecls,
-                      let val x = atom element_sort binder
-                      in typed bool_sort (output_generated_forall
+                      typed bool_sort (output_generated_forall
                         ["(" ^ binder ^ " " ^ element_sort ^ ")"]
-                        (document (sexpr "<=" [sexpr "select" [left,x],
-                          sexpr "select" [right,x]]))) end))
+                        (scoped (Ranges.Binders [(index,binder,element_sort)])
+                          (document comparison)))))
                   end)
            | _ => raise ERR "native_bag_builtin" "wrong subbag arity")
         else if bagSyntax.is_empty tm then
@@ -9374,7 +9379,7 @@ end
         else raise Conv.UNCHANGED
     in
       if SmtResource.exists_dag boolSyntax.is_let tm then
-        Conv.DEPTH_CONV reduce tm
+        Conv.REPEATC (Conv.DEPTH_CONV reduce) tm
       else raise Conv.UNCHANGED
     end
 
