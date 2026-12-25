@@ -180,3 +180,25 @@ val _ = check "identical in-process links retry independently"
               {dir = "transient", args = ["-j2", "--retry-oos=1", "link-a"],
                succeeds = true, tries = 2, wants = [],
                file = SOME ("link-a", "link-a\n")}
+
+val _ =
+    let
+      val d = testdir ++ "transient"
+      val _ = reset d ["pair-b", "stage"]
+      val _ = check "a shared move can follow a retried generator"
+                    {dir = "transient",
+                     args = ["-j2", "--retry-oos=1", "pair-a", "pair-b"],
+                     succeeds = true, tries = 2, wants = [],
+                     file = SOME ("pair-a", "complete\n")}
+      val _ = reset d ["pair-b"]
+      val _ = reset d ["middle-a", "middle-b", "reader"]
+      val out = TextIO.openOut (d ++ "middle-b")
+      val _ = TextIO.closeOut out
+      val _ = check "a shared middle line protects sibling consumers"
+                    {dir = "transient",
+                     args = ["-j2", "--retry-oos=1", "middle-a", "reader"],
+                     succeeds = false, tries = 1,
+                     wants = ["Cannot safely retry"], file = NONE}
+    in
+      reset d ["middle-a", "middle-b", "reader"]
+    end

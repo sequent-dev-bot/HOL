@@ -29,6 +29,20 @@ shared-a shared-b:
 	../oos.sh 1 oos
 	echo end >> $@
 
+pair-a pair-b:
+	../oos.sh 1 oos && echo complete > stage
+	mv stage pair-a && cp pair-a pair-b
+
+middle-a middle-b:
+	echo start > $@
+	echo partial > middle-b; ../oos.sh 1 oos && echo complete > middle-b
+	chmod 644 $@
+
+reader: middle-b
+	cp middle-b reader
+
+EXTRA_CLEANS = pair-a pair-b stage middle-a middle-b reader
+
 link-a link-b: helper.uo
 	$(HOLMOSMLC) -o helper.exe helper.uo
 	$(HOLMOSMLC) -o helper.exe helper.uo
@@ -50,6 +64,6 @@ cycle-b: cycle-a
 	echo start > $@
 	../oos.sh 1 oos && echo end | tee -a cycle-a cycle-b > /dev/null
 
-EXTRA_CLEANS = helper.exe link-a link-b slow-a slow-b
+EXTRA_CLEANS += helper.exe link-a link-b slow-a slow-b
 EXTRA_CLEANS += shared-a shared-b prefix-a prefix-b cycle-a cycle-b
 EXTRA_CLEANS += .oos.count one-line multi-line late-line two-failures

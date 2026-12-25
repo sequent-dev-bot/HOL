@@ -539,7 +539,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     end handle CompileFailed => BR_Failed
              | FileNotFound  => BR_Failed
   end
-  fun mosml_build_command hm_env extra {noecho, ignore_error, command = c} deps=
+  fun mosml_kind hm_env c =
     let
       open Holmake_types
       val isHolmosmlcc =
@@ -551,10 +551,16 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       val isMosmlc =
           String.isPrefix (perform_substitution internal_functions.default_diags
                                                 hm_env [VREF "MOSMLC"]) c
+    in
+      (isHolmosmlcc, isHolmosmlcc orelse isHolmosmlc orelse isMosmlc)
+    end
+  fun mosml_build_command hm_env extra {noecho, ignore_error, command = c} deps=
+    let
+      val (isHolmosmlcc, internal) = mosml_kind hm_env c
       val {diag,...} = outs
       val diag = diag "mosml_build"
     in
-      if isHolmosmlcc orelse isHolmosmlc orelse isMosmlc then let
+      if internal then let
         val _ = diag (fn _ => "Processing mosml build command: "^c)
       in
         case process_mosml_args outs (if isHolmosmlcc then " -c " ^ c else c) of
@@ -640,6 +646,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       else
         (fn g =>
             multibuild.graphbuild { build_command = build_command,
+                                    internal = #2 o mosml_kind hmenv,
                                     relocbuild = relocbuild,
                                     thmsrc = thmsrc,
                                     mosml_build_command = mosml_build_command,

@@ -63,7 +63,7 @@ fun is_multitree gdi =
 
 fun graphbuild optinfo g =
   let
-    val { build_command,
+    val { build_command, internal,
           mosml_build_command : GraphExtra.t mosml_build_command,
           diag,
           keep_going, quiet, hmenv, jobs, time_limit, maxheap,
@@ -257,6 +257,19 @@ fun graphbuild optinfo g =
               else let val prev = previous n in prev :: predecessors prev end
           (* A sibling can dispatch a shared later line even before this
              recipe reaches it. Replaying a prefix could erase its work. *)
+          fun final n = valOf (target_node g (#target (info n)))
+          fun owned m =
+              let
+                fun later n =
+                    hm_target.compare (#target (info m), #target (info n))
+                    = EQUAL andalso #seqnum (info m) > #seqnum (info n)
+              in
+                nodeStatus g m = Pending{needed=false} orelse
+                (active g m andalso List.exists later nodes)
+              end
+          fun independent (SomeCmd c) =
+                internal (#command (process_hypat_options c))
+            | independent _ = false
           fun untouched n =
               let
                 fun check m =
@@ -264,11 +277,20 @@ fun graphbuild optinfo g =
                     let val {dir, command, ...} = info m
                     in
                       active g m andalso
-                      find_nodes_by_command g (dir, command) = [m] andalso
+                      (independent command orelse
+                       List.all owned
+                         (find_nodes_by_command g (dir, command))) andalso
                       check (previous m)
                     end
               in
-                check (valOf (target_node g (#target (info n))))
+                check (final n)
+              end
+          (* Holding a middle line cannot block a reader of the last. *)
+          fun exposed (m, _) =
+              let val last = final m
+              in
+                m <> last andalso nodeStatus g last = Succeeded andalso
+                Option.isSome (Binarymap.peek (successor_map g, last))
               end
           val earlier = List.concat (map predecessors nodes)
           fun prefix n = List.exists (fn m => n = m) earlier
@@ -287,7 +309,8 @@ fun graphbuild optinfo g =
                              (find_nodes_by_command g (dir, command)))))
               end
         in
-          if not (List.all untouched nodes andalso
+          if List.exists exposed inactive orelse
+             not (List.all untouched nodes andalso
                   List.all safe (earlier @ nodes)) then NONE
           else
             (waiting := Binaryset.addList(!waiting, earlier @ nodes);
