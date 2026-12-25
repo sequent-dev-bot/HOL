@@ -4,7 +4,8 @@ struct
 open Holmake_tools HOLFileSys
 
 type 'a build_command =
-     'a HM_DepGraph.t -> include_info -> (dep,'a) buildcmds -> File -> bool
+     'a HM_DepGraph.t -> HM_DepGraph.node -> include_info ->
+     (dep,'a) buildcmds -> File -> bool
 type 'a mosml_build_command =
      Holmake_types.env -> 'a ->
      {noecho : bool, ignore_error : bool, command : string} ->
@@ -44,7 +45,6 @@ fun 'a graphbuildj1 static_info =
       let
         open HM_DepGraph
         val _ = diagK "Entering HMGBJ1.build_graph"
-        val bc = build_command g
         fun lock_key_for (nI : 'a nodeInfo) =
             case #command nI of
                 BuiltInCmd (BIC_BuildScript thyname, _) =>
@@ -68,6 +68,7 @@ fun 'a graphbuildj1 static_info =
                 val target_d = #target nI
                 val target_s = tgt_toString target_d
                 val extra = #extra nI
+                val bc = build_command g n
                 fun eCompile ds = Compile(ds,extra)
                 fun eBuildArticle (s,deps) = BuildArticle(s,deps,extra)
                 fun eProcessArticle s = ProcessArticle(s,extra)

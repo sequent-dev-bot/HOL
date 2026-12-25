@@ -1617,6 +1617,18 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
        else Succeeded)
     end
 
+(* A pattern match can leave a built-in command in the wrong directory. *)
+fun producing_node g d =
+    case target_node g d of
+        NONE => NONE
+      | SOME n =>
+        case peeknode g n of
+            SOME {command = SomeCmd _, ...} => SOME n
+          | SOME {command = BuiltInCmd _, dir, target, ...} =>
+              if hmdir.eqdir dir (hm_target.dirpart target) then SOME n
+              else NONE
+          | _ => NONE
+
 (* INCLUDES directories have already been scanned in their physical
    cwd. Link to that producer, retaining the selected spelling on
    the edge for loading and staleness checks. *)
@@ -1624,13 +1636,13 @@ fun build_secondary build implicit (d, (g, secnodes)) =
     let
       val producer =
           if set_member implicit d then
-            Option.mapPartial (target_node g) (physical_library_target d)
+            Option.mapPartial (producing_node g) (physical_library_target d)
           else NONE
       val (g', n) =
           case producer of
               SOME n =>
-                if isSome (target_node g d) orelse
-                   isSome (extra_rule_for d) then build d g
+                if isSome (producing_node g d) orelse
+                   not (no_full_extra_rule (SOME d)) then build d g
                 else (g, n)
             | NONE => build d g
     in

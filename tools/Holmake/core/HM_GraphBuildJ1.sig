@@ -3,7 +3,8 @@ sig
 
   type File = Holmake_tools.File
   type dep = Holmake_tools.dep
-  type 'a build_command = 'a HM_DepGraph.t -> Holmake_tools.include_info ->
+  type 'a build_command = 'a HM_DepGraph.t -> HM_DepGraph.node ->
+                          Holmake_tools.include_info ->
                           (dep,'a) Holmake_tools.buildcmds -> File -> bool
   type 'a mosml_build_command =
        Holmake_types.env ->

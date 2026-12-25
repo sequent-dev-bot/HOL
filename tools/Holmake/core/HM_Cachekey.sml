@@ -69,7 +69,7 @@ fun resolve_dat_path dep holpath =
           | _ => fspath
     end
 
-fun compute_for_deps g raw_deps =
+fun compute_for_deps g edges =
     let
       val deps0 =
           let
@@ -82,7 +82,7 @@ fun compute_for_deps g raw_deps =
                cross into a library's source dir to find the theory
                parents that library brings in. *)
             val depset = ref hm_target.empty_tgtset
-            val visited = ref hm_target.empty_tgtset
+            val visited = ref (Binaryset.empty HM_DepGraph.node_compare)
             fun is_theory_filepart fp =
                 case fp of
                     UO (Theory _) => true
@@ -91,24 +91,18 @@ fun compute_for_deps g raw_deps =
                   | SIG (Theory _) => true
                   | DAT _ => true
                   | _ => false
-            fun visit d =
-                if Binaryset.member (!visited, d) then ()
-                else
-                  (visited := Binaryset.add (!visited, d);
-                   (case dep_to_hashable d of
-                        SOME d' => depset := Binaryset.add (!depset, d')
-                      | NONE => ());
-                   if is_theory_filepart (hm_target.filepart d) then ()
-                   else
-                     case HM_DepGraph.target_node g d of
-                         NONE => ()
-                       | SOME n =>
-                         (case HM_DepGraph.peeknode g n of
-                              NONE => ()
-                            | SOME nI =>
-                              List.app (fn (_, d') => visit d')
-                                       (#dependencies nI)))
-            val _ = List.app visit raw_deps
+            (* The path may use a symlink spelling unknown to target_node. *)
+            fun visit (n, d) =
+                (Option.app (fn dep => depset := Binaryset.add (!depset, dep))
+                            (dep_to_hashable d);
+                 if is_theory_filepart (hm_target.filepart d) orelse
+                    Binaryset.member (!visited, n) then ()
+                 else
+                   (visited := Binaryset.add (!visited, n);
+                    case HM_DepGraph.peeknode g n of
+                        NONE => ()
+                      | SOME nI => List.app visit (#dependencies nI)))
+            val _ = List.app visit edges
           in
             map (fn dep =>
                     let val p = tgt_toString dep
@@ -225,7 +219,7 @@ fun compute_for_node depgraph node =
     case HM_DepGraph.peeknode depgraph node of
         NONE => raise Fail "HM_Cachekey.compute_for_node: node not found"
       | SOME nodeinfo =>
-          compute_for_deps depgraph (map #2 (#dependencies nodeinfo))
+          compute_for_deps depgraph (#dependencies nodeinfo)
 
 (* --------------------------------------------------------------------
    Stamp files.  For a theory-target foo, the stamp sits next to the

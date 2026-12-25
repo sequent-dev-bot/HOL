@@ -216,7 +216,7 @@ end
 fun list_delete x [] = []
   | list_delete x (y::ys) = if x = y then ys else y :: list_delete x ys
 
-type 'a build_command = 'a HM_DepGraph.t ->
+type 'a build_command = 'a HM_DepGraph.t -> HM_DepGraph.node ->
                         {preincludes : string list, includes : string list} ->
                         (dep,'a) Holmake_tools.buildcmds ->
                         File -> bool
@@ -286,7 +286,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
     OS.Process.success
   end handle IO.Io _ => OS.Process.failure
 
-  fun build_command g (ii as {preincludes,includes}) c arg = let
+  fun build_command g n (ii as {preincludes,includes}) c arg = let
     val diag = diag "build_command"
     val _ = diag (fn _ => "build_command on "^fromFile arg)
     val include_flags = preincludes @ includes
@@ -302,7 +302,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       val scriptui = script^".ui"
       (* first thing to do is to create the Script.uo file *)
       val b =
-          case build_command g ii (Compile depinfo) scriptsml_file of
+          case build_command g n ii (Compile depinfo) scriptsml_file of
               BR_OK => true
             | BR_Failed => false
             | BR_ClineK _ => raise Fail "Compilation resulted in commandline"
@@ -467,7 +467,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             (* Discard the cache-updated graph: this code runs inside
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)
-            val ck = #1 (HM_Cachekey.compute_for_deps g deps)
+            val ck = #1 (HM_Cachekey.compute_for_node g n)
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
@@ -628,8 +628,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       if jobs = 1 then
         (fn g =>
             graphbuildj1 {
-              build_command = (fn g => fn ii => fn cmds => fn f =>
-                                  build_command g ii cmds f |> interpret_bres),
+              build_command = (fn g => fn n => fn ii => fn cmds =>
+                                  interpret_bres o build_command g n ii cmds),
               mosml_build_command = mosml_build_command,
               outs = outs,
               keep_going = keep_going,

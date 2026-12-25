@@ -643,7 +643,7 @@ fun graphbuild optinfo g =
                                     ignore_error = false},
                                    (updall Running g, true))
                           end
-                    fun bc c f = pushdir dir (build_command g incinfo c) f
+                    fun bc c f = pushdir dir (build_command g n incinfo c) f
                     val _ = diag ("Handling builtin command " ^
                                   bic_toString bic ^ " for "^target_s)
                   in
