@@ -244,19 +244,31 @@ fun graphbuild optinfo g =
     fun rewind_recipe g nodes inactive =
         let
           fun info n = valOf (peeknode g n)
-          fun predecessors n =
-              let val {target, seqnum, dependencies, ...} = info n
+          fun previous n =
+              let
+                val {target, dependencies, ...} = info n
               in
-                if seqnum = 0 then []
-                else
-                  let
-                    val (prev, _) = valOf
-                      (List.find
-                         (fn (_, t) => hm_target.compare(t, target) = EQUAL)
-                         dependencies)
-                  in
-                    prev :: predecessors prev
-                  end
+                #1 (valOf (List.find
+                      (fn (_, t) => hm_target.compare(t, target) = EQUAL)
+                      dependencies))
+              end
+          fun predecessors n =
+              if #seqnum (info n) = 0 then []
+              else let val prev = previous n in prev :: predecessors prev end
+          (* A sibling can dispatch a shared later line even before this
+             recipe reaches it. Replaying a prefix could erase its work. *)
+          fun untouched n =
+              let
+                fun check m =
+                    m = n orelse
+                    let val {dir, command, ...} = info m
+                    in
+                      active g m andalso
+                      find_nodes_by_command g (dir, command) = [m] andalso
+                      check (previous m)
+                    end
+              in
+                check (valOf (target_node g (#target (info n))))
               end
           val earlier = List.concat (map predecessors nodes)
           fun prefix n = List.exists (fn m => n = m) earlier
@@ -275,7 +287,8 @@ fun graphbuild optinfo g =
                              (find_nodes_by_command g (dir, command)))))
               end
         in
-          if not (List.all safe (earlier @ nodes)) then NONE
+          if not (List.all untouched nodes andalso
+                  List.all safe (earlier @ nodes)) then NONE
           else
             (waiting := Binaryset.addList(!waiting, earlier @ nodes);
              replayed := Binaryset.addList(!replayed, earlier);
@@ -578,7 +591,8 @@ fun graphbuild optinfo g =
                           val (members, skipped) =
                               List.partition (active g) others
                           val inactive =
-                              map (fn m => (m, nodeStatus g m)) skipped
+                              (* Hold consumers until retry succeeds. *)
+                              map (fn m => (m, Pending{needed=false})) skipped
                           val (thycount,neededi) =
                               count_theories_needed
                                 (List.filter countable others)
