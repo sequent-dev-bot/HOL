@@ -175,3 +175,8 @@ val _ = List.app
           reset d [a,b]
         end)
     ["prefix", "cycle"]
+
+val _ = check "identical in-process links retry independently"
+              {dir = "transient", args = ["-j2", "--retry-oos=1", "link-a"],
+               succeeds = true, tries = 2, wants = [],
+               file = SOME ("link-a", "link-a\n")}

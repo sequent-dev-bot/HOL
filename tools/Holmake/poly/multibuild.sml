@@ -216,6 +216,10 @@ fun graphbuild optinfo g =
     (* Completed predecessors must not count twice in directory progress. *)
     val replayed = ref (Binaryset.empty node_compare)
     val waiting = ref (Binaryset.empty node_compare)
+    (* In-process commands finish only their own node. A skipped line
+       has not yet established how it will run on replay. *)
+    val in_process = ref (Binaryset.empty node_compare)
+    fun local_line n = Binaryset.member(!in_process, n)
     fun countable n = not (Binaryset.member(!replayed, n))
     fun active g n = nodeStatus g n = Pending{needed=true}
     fun ready g (n, _) = nodeStatus g n = Succeeded
@@ -228,6 +232,7 @@ fun graphbuild optinfo g =
               Binaryset.isEmpty (!waiting) orelse
               let
                 fun available n =
+                    local_line n orelse
                     not (Binaryset.member(!waiting, n)) orelse
                     List.all (ready g) (#dependencies (valOf (peeknode g n)))
               in
@@ -265,8 +270,9 @@ fun graphbuild optinfo g =
                 List.all (fn d => ready g d orelse prefix (#1 d)) dependencies
                 andalso (not (prefix n) orelse
                          (nodeStatus g n = Succeeded andalso
-                          List.all same_stage
-                            (find_nodes_by_command g (dir, command))))
+                          (local_line n orelse
+                           List.all same_stage
+                             (find_nodes_by_command g (dir, command)))))
               end
         in
           if not (List.all safe (earlier @ nodes)) then NONE
@@ -551,9 +557,11 @@ fun graphbuild optinfo g =
                                  (mosml_build_command hmenv extra hypargs) deps
                      of
                         SOME r =>
-                          k (error_chk g [n] (OS.Process.isSuccess r) =
-                             Succeeded)
-                            g
+                          (if retry_oos > 0 then
+                             in_process := Binaryset.add(!in_process, n)
+                           else ();
+                           k (error_chk g [n] (OS.Process.isSuccess r) =
+                              Succeeded) g)
                           (* lock released via k *)
                       | NONE =>
                         let

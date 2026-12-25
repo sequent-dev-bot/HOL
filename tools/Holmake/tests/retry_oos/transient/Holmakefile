@@ -29,6 +29,11 @@ shared-a shared-b:
 	../oos.sh 1 oos
 	echo end >> $@
 
+link-a link-b: helper.uo
+	$(HOLMOSMLC) -o helper.exe helper.uo
+	$(HOLMOSMLC) -o helper.exe helper.uo
+	../oos.sh 1 oos && echo $@ > $@
+
 slow-a slow-b:
 	if test $@ = slow-b && test -f .oos.count; then sleep 1; fi; echo start > $@
 	test -f .oos.count || sleep 1; ../oos.sh 1 oos && echo end >> slow-b
@@ -45,5 +50,6 @@ cycle-b: cycle-a
 	echo start > $@
 	../oos.sh 1 oos && echo end | tee -a cycle-a cycle-b > /dev/null
 
-EXTRA_CLEANS = slow-a slow-b shared-a shared-b prefix-a prefix-b cycle-a cycle-b
+EXTRA_CLEANS = helper.exe link-a link-b slow-a slow-b
+EXTRA_CLEANS += shared-a shared-b prefix-a prefix-b cycle-a cycle-b
 EXTRA_CLEANS += .oos.count one-line multi-line late-line two-failures
