@@ -17,10 +17,39 @@ fun output ruleset =
   in (file, PFTWriter.openOut {file=file,version="0.1.0",ruleset=ruleset}) end
 fun finish out = PFTWriter.closeOut out
   {n_ty=4,n_tm=4,n_th=32}
-fun merged inputs targets =
+(* The optional native merger must write the same bytes. Only an explicit
+   `Holmake pft-merge` builds it, so it can be missing or out of date. *)
+val native = OS.Path.concat(OS.FileSys.getDir(), "pft-merge")
+val have_native =
+  OS.FileSys.access(native, [OS.FileSys.A_EXEC]) andalso
+  (Time.>=(OS.FileSys.modTime native, OS.FileSys.modTime (native ^ ".c"))
+   orelse
+   (print "pft-merge is older than pft-merge.c: not compared\n"; false))
+fun check_native ruleset inputs targets save_defs expected =
   let val file = temp ()
-  in PFTMerge.merge
-       {inputs=inputs,targets=targets,output=file,binary=true}; file end
+      fun target (PFTMerge.ThyThm(thy,name,_)) = ["--target",thy ^ "$" ^ name]
+        | target (PFTMerge.ThyAll(thy,_)) = ["--all",thy]
+      fun quote arg = "'" ^ arg ^ "'"
+      val status = OS.Process.system (String.concatWith " " (map quote
+        ([native,"--ruleset",ruleset,"--output",file] @
+         List.concat (map (fn input => ["--input",input]) inputs) @
+         List.concat (map target targets) @
+         (if save_defs then ["--save-defs"] else []))))
+  in check "native merger writes the same bytes"
+       (OS.Process.isSuccess status andalso bytes file = bytes expected) end
+fun saves_defs (PFTMerge.ThyThm(_,_,save_defs)) = save_defs
+  | saves_defs (PFTMerge.ThyAll(_,save_defs)) = save_defs
+fun merged ruleset inputs targets =
+  let val file = temp ()
+      val () = PFTMerge.merge
+        {inputs=inputs,targets=targets,output=file,binary=true}
+      val save_defs = List.exists saves_defs targets
+      (* --save-defs covers every target of a command *)
+      val expressible = not save_defs orelse List.all saves_defs targets
+  in if have_native andalso expressible then
+       check_native ruleset inputs targets save_defs file
+     else ();
+     file end
 fun merge_test name f = check name (f ())
 val names = ref ([] : string list)
 val fh : PFTReader.format_handler =
@@ -52,7 +81,7 @@ val () = PFTWriter.HOL4.conj out 1 0 0
 val () = PFTWriter.save out "conj$RESULT" 1
 val () = finish out
 val () = names := []
-val () = read_commands (merged [conj] [PFTMerge.ThyAll("conj",false)])
+val () = read_commands (merged "hol4" [conj] [PFTMerge.ThyAll("conj",false)])
                       (fn _ => ())
 val () = check "merge retains the implicit conjunction declaration"
                (List.exists (fn name => name = "bool$/\\") (!names))
@@ -85,7 +114,8 @@ val () = PFTWriter.save out "rebind$RESULT" 1
 val () = finish out
 val () = names := []
 val () = read_commands
-  (merged [rebind] [PFTMerge.ThyThm("rebind","RESULT",false)]) (fn _ => ())
+  (merged "hol4" [rebind] [PFTMerge.ThyThm("rebind","RESULT",false)])
+  (fn _ => ())
 val () = check "merge keeps the preceding SAVE binding"
   (List.exists (fn name => name = "rebind$RESULT") (!names))
 
@@ -109,9 +139,33 @@ val () = PFTWriter.save out "defs$A" 1
 val () = PFTWriter.save out "defs$B" 3
 val () = PFTWriter.closeOut out {n_ty=4,n_tm=9,n_th=4}
 val () = names := []
-val () = read_commands (merged [defs]
+val () = read_commands (merged "hol4" [defs]
   [PFTMerge.ThyThm("defs","A",true),PFTMerge.ThyThm("defs","B",false)])
   (fn _ => ())
 val () = check "merge saves only the flagged target's definitions"
   (length (List.filter (String.isPrefix "def:") (!names)) = 1)
+val () = names := []
+val () = read_commands (merged "hol4" [defs] [PFTMerge.ThyAll("defs",true)])
+                       (fn _ => ())
+val () = check "merge saves every target's definitions"
+  (length (List.filter (String.isPrefix "def:") (!names)) = 2)
+
+(* A type definition's two theorems keep adjacent IDs. When it is reached
+   0, 3 and 4 are free, so the lowest free ID has no free neighbour. *)
+val (tydef,out) = output "candle"
+val () = PFTWriter.tyop out 0 "bool" []
+val () = PFTWriter.var out 0 "p" 0
+val () = List.app (fn th => PFTWriter.Candle.refl out th 0) [0,1,2,3]
+val () = PFTWriter.Candle.trans out 4 2 3
+val () = PFTWriter.Candle.trans out 5 4 0
+val () = PFTWriter.Candle.new_type_definition out 6 1 "t" "abs" "rep"
+val () = PFTWriter.Candle.trans out 8 5 6
+val () = PFTWriter.Candle.trans out 9 8 7
+val () = PFTWriter.save out "tydef$RESULT" 9
+val () = finish out
+val ids = ref ([] : int list)
+val () = read_commands
+  (merged "candle" [tydef] [PFTMerge.ThyThm("tydef","RESULT",false)])
+  (fn (0x31,id,_) => ids := id :: !ids | _ => ())
+val () = check "merge keeps a type definition's results adjacent" (!ids = [3])
 val () = List.app OS.FileSys.remove (!files)

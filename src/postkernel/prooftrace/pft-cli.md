@@ -92,6 +92,17 @@ tables are released at EOF. Theorem mappings remain for later LOAD aliases
 and final SAVEs. Emission tables use bounded dense storage plus sparse maps
 so large input ID gaps do not determine their allocation.
 
+Large merges can use a native merger instead: a POSIX C11 program that takes
+the same options and writes the same bytes. It keeps no command graphs, so it
+needs far less time and memory. It is optional and never built by default:
+
+```sh
+cd src/postkernel/prooftrace && Holmake --poly_not_hol pft-merge
+```
+
+Once it is built, `pft.sh merge` runs it, and its errors are final: there is
+no fallback to the SML merger. Set `PFT_NO_NATIVE=1` to use the SML merger.
+
 ## Limits
 
 The raw parser follows the current producer's kernel identifier and proof
@@ -145,3 +156,5 @@ src/postkernel/prooftrace/tests/run.sh all /path/to/tracing/bin/hol /scratch/pft
 
 The merger regressions in `merge-selftest.exe` check the missing implicit
 conjunction declaration and output aliases that previously truncated inputs.
+Run after `Holmake pft-merge`, `./merge-selftest.exe` also compares the native
+merger's output with the SML merger's.

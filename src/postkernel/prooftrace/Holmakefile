@@ -66,6 +66,10 @@ endif
 
 all: PFTCandleComputePreamble.uo
 
+# Optional native merger, never built by default: pft.sh uses it once built.
+pft-merge: pft-merge.c
+	cc -std=c11 -O3 -o $@ $<
+
 all: merge-selftest.exe
 
 merge-selftest.exe: merge-selftest.uo
@@ -78,4 +82,4 @@ merge-selftest.log: merge-selftest.exe
 	$(tee ./$<, $@)
 endif
 
-EXTRA_CLEANS += merge-selftest.exe merge-selftest.log
+EXTRA_CLEANS += merge-selftest.exe merge-selftest.log pft-merge
