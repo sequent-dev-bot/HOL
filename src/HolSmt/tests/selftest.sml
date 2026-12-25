@@ -2686,13 +2686,21 @@ local
         String.concatWith ", " (List.map term_with_types (Thm.hyp thm)) ^
         " |- " ^ term_with_types (Thm.concl thm))
     end)
+  fun check_fraction (label, divisor) =
+    check ("CVC_TAC division by " ^ label)
+      [``(a:real) / ^divisor < x``] ``(a:real) / ^divisor <= x``
 in
+  val _ = List.app check_fraction
+    [("1/3", ``(1:real) / 3``), ("2/3", ``(2:real) / 3``),
+     ("1/2", ``(1:real) / 2``), ("~(1/3)", ``~((1:real) / 3)``)]
   val _ = check "CVC_TAC nested inline lambda"
     [``(i:int) < j``, ``(f:(int -> int) -> int) (\b:int. i + 1) = y``]
     ``(i:int) <= j``
   val _ = check "CVC_TAC nested lambda with free source name"
     [``(f:(int -> int) -> int) (\b:int. b0 + 1) = y``]
     ``(f:(int -> int) -> int) (\b:int. b0 + 1) <= y``
+  val _ = check "CVC_TAC real division with a symbolic divisor"
+    [``(a:real) / b < x``] ``(a:real) / b <= x``
 end
 
 (* The oracle tactic reports the goal's negation satisfiable. *)
@@ -4441,6 +4449,23 @@ val _ = block (fn () =>
              HOLset.addList (Term.empty_tmset, assumptions))
         then () else die "wrong arithmetic endpoint sequent"
       end
+    fun evaluation argument value =
+      let val equation = "(= " ^ argument ^ " " ^ value ^ ")" in
+        "(assume @p1 (not " ^ equation ^ "))" ^
+        "(step @p2 " ^ equation ^ " :rule evaluate :args (" ^ argument ^ "))" ^
+        "(step @p3 false :rule contra :premises (@p2 @p1))"
+      end
+    val _ = check []
+      ``HolSmt$smt_rdiv (real_of_int 1)
+         (HolSmt$smt_rdiv (real_of_int 1) (real_of_int 3)) = 3``
+      (evaluation "(/ (to_real 1) (/ (to_real 1) (to_real 3)))" "3/1")
+    val _ =
+      (check [] ``HolSmt$smt_rdiv (real_of_int 1) (real_of_int 0) = 0``
+         (evaluation "(/ (to_real 1) (to_real 0))" "0/1");
+       die "accepted a declared value for SMT real division by zero")
+      handle Feedback.HOL_ERR e =>
+        if String.isSubstring "(rule evaluate)" (Feedback.message_of e) then ()
+        else raise Feedback.HOL_ERR e
     fun aci goal expression =
       check [] goal
         ("(assume @p1 (not " ^ expression ^ "))" ^

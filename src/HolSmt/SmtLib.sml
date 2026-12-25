@@ -3272,9 +3272,23 @@ local
           not (is_injected_string tm) andalso
           not (is_injected_float tm) andalso
           type_contains_datatype (Term.type_of tm))
-      val nonlinear =
-        List.exists (fn tm => is_nonlinear_arith_const
-          (head_of tm)) all_subterms
+      fun real_numeral tm =
+        case Portable.total realSyntax.dest_negated tm of
+          SOME arg => real_numeral arg
+        | NONE =>
+            realSyntax.is_real_literal tm orelse
+            (case Portable.total intrealSyntax.dest_real_of_int tm of
+               SOME i => intSyntax.is_int_literal i
+             | NONE => false)
+      fun nonlinear_arithmetic tm =
+        let val head = head_of tm in
+          is_nonlinear_arith_const head orelse
+          (same_const smt_rdiv_tm head andalso
+           (case boolSyntax.strip_comb tm of
+              (_, [_, divisor]) => not (real_numeral divisor)
+            | _ => false))
+        end
+      val nonlinear = List.exists nonlinear_arithmetic all_subterms
       val has_uninterpreted_type =
         type_exists (fn ty => not (type_contains_datatype ty))
       fun range_after 0 ty = ty

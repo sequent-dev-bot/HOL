@@ -3522,7 +3522,21 @@ local
 
   fun replay_evaluate conclusion args =
     let val arg = expect_one_arg "evaluate" args
-        val th = bossLib.EVAL arg
+        val evaluated = bossLib.EVAL arg
+        val matches = case conclusion of
+            SOME target => Term.aconv (Thm.concl evaluated) target
+          | NONE => false
+        val right = boolSyntax.rhs (Thm.concl evaluated)
+        (* Only reduce SMT real division when its nonzero guard is provable. *)
+        val th =
+          if matches orelse
+             not (Library.contains_const SmtReplayCanon.smt_rdiv_tm right) orelse
+             SmtReplayImport.has_free_variables_dag right then evaluated
+          else
+            let
+              val reduce = simpLib.SIMP_CONV realSimps.real_ss
+                [HolSmtTheory.smt_rdiv_eq_div]
+            in Thm.TRANS evaluated (Conv.QCONV reduce right) end
     in
       case conclusion of
         NONE => th
