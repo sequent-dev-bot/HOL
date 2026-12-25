@@ -46,23 +46,42 @@ type bin_reader = {
   close: unit -> unit
 }
 
+val chunk_size = 65536
+
+(* BinIO locks the stream on every call, so decode from a private chunk. *)
 fun open_bin_reader file : bin_reader = let
   val inp = BinIO.openIn file
-  val p = ref 0
-  fun rb () = case BinIO.input1 inp of
-      SOME b => (p := !p + 1; Word8.toInt b)
-    | NONE => raise Fail "PFTReader: unexpected EOF"
-  fun rbs n = let val v = BinIO.inputN(inp, n) in
-    if Word8Vector.length v = n then (p := !p + n; v)
-    else raise Fail "PFTReader: unexpected EOF"
+  val chunk = ref (Word8Vector.fromList [])
+  val chunk_pos = ref 0   (* file position of the chunk's first byte *)
+  val next = ref 0        (* index in the chunk of the next unread byte *)
+  fun refill () =
+    (chunk_pos := !chunk_pos + Word8Vector.length (!chunk);
+     next := 0;
+     chunk := BinIO.inputN (inp, chunk_size);
+     if Word8Vector.length (!chunk) > 0 then ()
+     else raise Fail "PFTReader: unexpected EOF")
+  fun rb () = let val i = !next in
+    if i < Word8Vector.length (!chunk) then
+      (next := i + 1; Word8.toInt (Word8Vector.sub (!chunk, i)))
+    else (refill (); rb ())
   end
+  fun rbs n = let
+    fun loop n slices = let
+      val i = !next
+      val k = Int.min (n, Word8Vector.length (!chunk) - i)
+      val slices = Word8VectorSlice.slice (!chunk, i, SOME k) :: slices
+      val () = next := i + k
+    in if k = n then Word8VectorSlice.concat (List.rev slices)
+       else (refill (); loop (n - k) slices) end
+  in loop n [] end
 in {readByte = rb, readBytes = rbs,
-    pos = fn () => !p, close = fn () => BinIO.closeIn inp} end
+    pos = fn () => !chunk_pos + !next,
+    close = fn () => BinIO.closeIn inp} end
 
 fun skip_to (r: bin_reader) target = let
   fun loop n =
     if n <= 0 then ()
-    else let val chunk = Int.min (n, 65536)
+    else let val chunk = Int.min (n, chunk_size)
          in ignore (#readBytes r chunk); loop (n - chunk) end
 in loop (target - #pos r ()) end
 
