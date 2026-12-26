@@ -39,22 +39,27 @@ fun write path contents =
     let val out = TextIO.openOut path
     in TextIO.output (out, contents); TextIO.closeOut out end
 
-fun check_project root project_name =
+fun check_project root (project_name, bundle) =
     let
       val project = root ++ project_name
       val app = project ++ "app"
+      val library = root ++ "library"
       val _ = List.app OS.FileSys.mkDir [project, app]
       val _ = write (project ++ "holproject.toml")
                     "external_includes = [\"../vendor\"]\n"
       val _ = run ["cp", "consumer" ++ "Consumer.sml",
                    "consumer" ++ "check.ML", app]
-      val _ = write (app ++ "Holmakefile")
-                    "Bundle: ../../library/SymlinkIncludeLib.uo\n"
+      val _ = if bundle then
+                write (app ++ "Holmakefile")
+                      "Bundle: ../../library/SymlinkIncludeLib.uo\n"
+              else ()
       fun check jobs =
-          (tprint ("Build via external_includes: " ^ project_name ^ " " ^ jobs);
-           hm (root ++ "library") ["cleanAll"];
+          (tprint ("Project include in " ^ project_name ^ " with " ^ jobs);
+           hm library ["cleanAll"];
            hm app ["cleanAll"];
            hm project [jobs, "app/Consumer.uo"];
+           if OS.FileSys.access (library ++ "ready", []) then ()
+           else die "Library recipe did not run its first command";
            Holmake_tools.pushdir app run [hol, "run", "--poly", "check.ML"];
            OK ())
     in
@@ -63,10 +68,17 @@ fun check_project root project_name =
 
 val root = OS.FileSys.tmpName ()
 val _ = OS.FileSys.remove root handle OS.SysErr _ => ()
-val _ = List.app OS.FileSys.mkDir [root, root ++ "library"]
-val _ = OS.Process.atExit (fn () => ignore (Systeml.systeml ["rm", "-r", root]))
-val _ = run ["cp", "library" ++ "SymlinkIncludeLib.sml", root ++ "library"]
+val library = root ++ "library"
+val _ = List.app OS.FileSys.mkDir [root, library]
+val _ = OS.Process.atExit
+          (fn () => ignore (Systeml.systeml ["rm", "-r", root]))
+val _ = run ["cp", "library" ++ "SymlinkIncludeLib.sml", library]
+val _ = write (library ++ "Holmakefile")
+              "SymlinkIncludeLib.uo: SymlinkIncludeLib.sml\n\
+              \\t@touch ready\n\
+              \\t$(HOLMOSMLC) --no_overlay -c $<\n\
+              \EXTRA_CLEANS = ready\n"
 val _ = Posix.FileSys.symlink {old = "library", new = root ++ "vendor"}
 
 (* Project roots are scanned in path order. *)
-val _ = List.app (check_project root) ["p", "z-project"]
+val _ = List.app (check_project root) [("p", false), ("z-project", true)]

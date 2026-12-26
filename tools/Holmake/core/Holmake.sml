@@ -1851,13 +1851,9 @@ let
                    dependencies = local_depnodes @ depnodes }
               fun foldthis (c, (depnodes, seqnum, g)) =
                 let
-                  val (g',n) = add_node (commandNode (c, depnodes, seqnum)) g
+                  val (g',n) =
+                      add_recipe_step (commandNode (c, depnodes, seqnum)) g
                 in
-                  (* This function needs to be folded l-to-r to ensure that
-                     the last node is the one that gets recorded in the target
-                     map, ensuring that if targets are marked as needed, the
-                     earliest commands will get executed as dependencies of
-                     the later commands *)
                   ([(n,tgt)], seqnum + 1, g')
                 end
             in

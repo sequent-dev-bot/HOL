@@ -156,29 +156,27 @@ fun extend_map_list m k v =
       NONE => Map.insert(m, k, [v])
     | SOME vs => Map.insert(m, k, v::vs)
 
-fun add_node (nI : 'a nodeInfo) (g :'a t) =
+fun insert_node register_target (nI : 'a nodeInfo) (g : 'a t) =
   let
-    fun newNode (copt : command) =
-      let
-        val n = size g
-      in
-        ({ nodes = Map.insert(#nodes g,n,nI),
-           target_map = Map.insert(#target_map g, #target nI, n),
-           command_map = extend_map_list (#command_map g) (#dir nI,copt) n,
-           file_hashes = #file_hashes g,
-           theories_built = #theories_built g },
-         n)
-      end
-    val {target=tgt,dir,...} = nI
+    val n = size g
+    val {target,dir,command,...} = nI
     val tmap = #target_map g
-    val _ =
-        case Map.peek (tmap, tgt) of
-            SOME n => if #seqnum (valOf (peeknode g n)) <> #seqnum nI then ()
-                      else raise DuplicateTarget
-          | NONE => ()
+    val target_map =
+        if register_target then
+          case Map.peek (tmap, target) of
+              NONE => Map.insert (tmap, target, n)
+            | SOME _ => raise DuplicateTarget
+        else tmap
   in
-    newNode (#command nI)
+    ({nodes = Map.insert (#nodes g, n, nI),
+      target_map = target_map,
+      command_map = extend_map_list (#command_map g) (dir, command) n,
+      file_hashes = #file_hashes g,
+      theories_built = #theories_built g}, n)
   end
+
+fun add_node nI g = insert_node true nI g
+fun add_recipe_step nI g = insert_node false nI g
 
 fun bump_built_count (old_nI, new_st) g =
     if #status old_nI <> Succeeded andalso new_st = Succeeded andalso

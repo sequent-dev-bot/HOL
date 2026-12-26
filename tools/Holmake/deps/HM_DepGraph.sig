@@ -53,6 +53,8 @@ sig
 
   val empty : unit -> 'a t
   val add_node : 'a nodeInfo -> 'a t -> 'a t * node
+  val add_recipe_step : 'a nodeInfo -> 'a t -> 'a t * node
+    (* Add a preceding recipe command without changing target lookup. *)
 
   val assign_statuses :
       ('a t -> (node * 'a nodeInfo) list -> {deps_unbuilt : bool} ->
