@@ -174,7 +174,8 @@ fun graphbuild optinfo g =
     fun oos_left target = case Map.peek(!oos_budget, target) of
                              NONE => retry_oos
                            | SOME k => k
-    (* Called with a job that has just failed; SOME means its targets have
+    datatype 'a retry = Retry of 'a | Refused | NoRetry
+    (* Called with a job that has just failed; Retry means its targets have
        been handed back for another attempt.  A job the scheduler killed
        comes through here too, since ProcessMultiplexor runs `update' for
        those as well: one killed by --time_limit while Poly was thrashing
@@ -182,7 +183,7 @@ fun graphbuild optinfo g =
        exited by itself, and one killed because the build as a whole is
        giving up is never offered again whatever we say here. *)
     fun oos_retry g {nodes, tag, dir} prepare =
-        if retry_oos <= 0 then NONE
+        if retry_oos <= 0 then NoRetry
         else
           let
             val targets = Binaryset.listItems
@@ -195,11 +196,11 @@ fun graphbuild optinfo g =
           in
             if remaining < 0 orelse
                not (log_shows_oos (genLF {tag = tag, dir = dir}))
-            then NONE
+            then NoRetry
             else case prepare () of
               NONE => (warn ("Cannot safely retry recipe for " ^ tag ^
                              ": shared or busy commands");
-                       NONE)
+                       Refused)
             | SOME next =>
               (oos_budget := List.foldl
                  (fn (t, m) => Map.insert(m, t, oos_left t - 1))
@@ -208,7 +209,7 @@ fun graphbuild optinfo g =
                diag ("Out-of-store failure building " ^ tag ^ " in " ^ dir ^
                      "; retrying (" ^ Int.toString remaining ^
                      " further attempt(s) available)");
-               SOME next)
+               Retry next)
           end
 
     (* Completed predecessors must not count twice in directory progress. *)
@@ -248,12 +249,25 @@ fun graphbuild optinfo g =
           lines last []
         end
 
+    (* A grouped job temporarily sets even current outputs to Running.
+       Save their state before dispatch, and charge only requested work. *)
+    fun snapshot g group =
+        let
+          val states = map (fn n => (n, nodeStatus g n)) group
+          fun put_back g earlier =
+              List.foldl (fn (s, g) => updnode_tgtstatus s g) g
+                         (states @ map (fn n => (n, Pending{needed=true}))
+                                       earlier)
+        in
+          {members = List.filter (active g) group, restore = put_back}
+        end
+
     fun retry_command initial group chosen =
         let
           fun info n = valOf (peeknode initial n)
           fun last n = valOf (target_node initial (#target (info n)))
-          val (members, skipped) = List.partition (active initial) group
-          val saved = map (fn n => (n, nodeStatus initial n)) skipped
+          val {members, restore} = snapshot initial group
+          val skipped = List.filter (not o active initial) group
           val outputs = map last skipped
           val deps = map #1 (#dependencies (info chosen))
           fun after n =
@@ -281,10 +295,7 @@ fun graphbuild optinfo g =
           fun unique n = aliases n = [n]
           fun rewind g earlier =
               (replayed := Binaryset.addList(!replayed, earlier);
-               SOME (List.foldl
-                 (fn (s, g) => updnode_tgtstatus s g) g
-                 (saved @ map (fn n => (n, Pending{needed=true}))
-                              (earlier @ members))))
+               SOME (restore g earlier))
           fun other ({group = ns, ...} : hold) = ns <> group
           fun conflict ({outputs = files, deps = inputs, ...} : hold) =
               overlaps outputs inputs orelse overlaps files deps
@@ -306,16 +317,20 @@ fun graphbuild optinfo g =
                   then rewind g (List.take (chain, #seqnum (info chosen)))
                   else NONE
                 end
-          fun finish g status =
-              if null (!holds) then g
+          fun finish g (status, refused) =
+              if null (!holds) andalso not refused then g
               else
                 let
                   val (remaining, mine) = List.partition other (!holds)
                   val _ = holds := remaining
+                  (* A refused restart has no hold yet, but the failed
+                     line can already have damaged the skipped files. *)
+                  val damaged = if refused then outputs
+                                else List.concat (map #outputs mine)
                   fun fail (n, g) = updnode_tgtstatus (n, status) g
                 in
                   if status = Succeeded then g
-                  else List.foldl fail g (List.concat (map #outputs mine))
+                  else List.foldl fail g damaged
                 end
         in
           {members = members, prepare = prepare, finish = finish}
@@ -614,18 +629,22 @@ fun graphbuild optinfo g =
                               let
                                 val status = error_chk g (n::others) b
                                 val retry =
-                                    if status = Succeeded then NONE
+                                    if status = Succeeded then NoRetry
                                     else oos_retry g
                                       {nodes = members, tag = tag, dir = dir}
                                       (fn () => prepare g)
                               in
                                 case retry of
-                                  SOME next =>
+                                  Retry next =>
                                     (release_target_lock nI;
                                      ((next, true), retrying_result))
-                                | NONE =>
+                                | result =>
                                   let
-                                    val g' = finish (updall (g, status)) status
+                                    val refused = case result of
+                                                      Refused => true
+                                                    | _ => false
+                                    val g' = finish (updall (g, status))
+                                                    (status, refused)
                                     val ok' = status = Succeeded orelse
                                               keep_going
                                     val _ = note_time nI ok t
@@ -704,6 +723,7 @@ fun graphbuild optinfo g =
                                 case hm_target.filepart (#target nI) of
                                     ART _ => n::other_nodes
                                   | _ => other_nodes
+                            val {members, restore} = snapshot g other_nodes
                             fun updall s g =
                               List.foldl (fn (n,g) => updnode(n,s) g)
                                          g
@@ -724,15 +744,14 @@ fun graphbuild optinfo g =
                                 (* The picker can offer the Pending nodes
                                    again because their dependencies are still
                                    Succeeded. *)
-                                case if ok2 then NONE
+                                case if ok2 then NoRetry
                                      else oos_retry g
-                                       {nodes = n::other_nodes,
+                                       {nodes = members,
                                         tag = tag, dir = dir}
-                                       (fn () => SOME
-                                         (updall (Pending{needed=true}) g))
+                                       (fn () => SOME (restore g []))
                                  of
-                                  SOME next => ((next, true), retrying_result)
-                                | NONE =>
+                                  Retry next => ((next, true), retrying_result)
+                                | _ =>
                                   let
                                     val g' =
                                         if ok2 then
