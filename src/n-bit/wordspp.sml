@@ -26,6 +26,8 @@ local
            Arbnum.times2 (literal_width a)
        | {Thy = "fcp", Tyop = "bit1", Args = [a]} =>
            Arbnum.plus1 (Arbnum.times2 (literal_width a))
+       | {Thy = "sum", Tyop = "sum", Args = [a, b]} =>
+           Arbnum.+ (literal_width a, literal_width b)
        | _ => raise mk_HOL_ERR "wordspp" "literal_width" "not a numeric width"
 
    fun oversized_application tm f arg =
@@ -68,9 +70,16 @@ local
            in
               tm
            end
+
+   val standalone_check = ref check_literals
 in
    val _ = Parse.post_process_term :=
-      (check_literals o !Parse.post_process_term)
+      ((fn tm => !standalone_check tm) o !Parse.post_process_term)
+
+   fun install_length_guesser guess =
+      (standalone_check := I;
+       Parse.post_process_term :=
+          (check_literals o guess o !Parse.post_process_term))
 end
 
 local

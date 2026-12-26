@@ -71,6 +71,14 @@ in
   val _ = tprint "Define warns for a literal formed by an overload"
   val _ = warnings 1 Define [QUOTE "wrap_byte = byte_literal 256"]
 
+  val _ = tprint "Oversized literal warns at the guessed word width"
+  val _ = HOLFlags.trace ("words.guess_lengths", 1) (warnings 1 Parse.Term)
+                         [QUOTE "(7 >< 0) (x : word32) = 256w"]
+
+  val _ = tprint "Oversized literal warns at the width produced by word_join"
+  val _ = warnings 1 Parse.Term
+                     [QUOTE "word_join (3w : word4) (4w : word4) = 256w"]
+
   val _ = tprint "Oversized word literal warning can be disabled"
   val _ = warnings 0 (HOLFlags.trace ("words.oversized_literals", 0)
                                       Parse.Term) too_big

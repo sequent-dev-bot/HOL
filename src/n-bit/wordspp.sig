@@ -9,4 +9,6 @@ sig
   val pp_as_2s_comp  : HOLFlags.bflag
   val oversized_literals : HOLFlags.flag
 
+  val install_length_guesser : (Term.term -> Term.term) -> unit
+
 end

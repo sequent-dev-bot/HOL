@@ -2582,8 +2582,7 @@ fun word_post_process_term t =
       then inst_word_lengths (fcpLib.inst_fcp_lengths t)
    else t
 
-val _ = Parse.post_process_term :=
-           (word_post_process_term o !Parse.post_process_term)
+val _ = wordspp.install_length_guesser word_post_process_term
 
 val operators =
    [("+", "word_add"), ("-", "word_sub"), ("numeric_negate", "word_2comp"),
