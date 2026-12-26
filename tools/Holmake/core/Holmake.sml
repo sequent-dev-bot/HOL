@@ -676,6 +676,12 @@ val excludes_for = excludes_for
 val modep_for = modep_for
 val owning_root = owning_root
 
+fun is_project_external_include source_dir include_dir =
+    case owner_of source_dir of
+        SOME {cfg, ...} =>
+          #holmake cfg andalso member include_dir (#external_includes cfg)
+      | NONE => false
+
 (* `limit_for_dir' must not trigger a Holmakefile read here: reading a
    stranger Holmakefile speculatively would fire any `$(error ...)' in
    it.  We only consult `hmcache' directly.  If the dir's Holmakefile
@@ -1629,21 +1635,26 @@ fun producing_node g d =
               else NONE
           | _ => NONE
 
-(* INCLUDES directories have already been scanned in their physical
-   cwd. Link to that producer, retaining the selected spelling on
-   the edge for loading and staleness checks. *)
-fun build_secondary build implicit (d, (g, secnodes)) =
+(* Link to the physical producer while keeping the include spelling
+   on the edge. A project may scan an external include later, so use
+   the same physical placeholder as an import through a real path. *)
+fun build_secondary source_dir build implicit (d, (g, secnodes)) =
     let
-      val producer =
-          if set_member implicit d then
-            Option.mapPartial (producing_node g) (physical_library_target d)
-          else NONE
+      val include_dir = hmdir.toAbsPath (hm_target.dirpart d)
+      val physical =
+          if set_member implicit d then physical_library_target d else NONE
       val (g', n) =
-          case producer of
-              SOME n =>
+          case physical of
+              SOME p =>
                 if isSome (producing_node g d) orelse
                    not (no_full_extra_rule (SOME d)) then build d g
-                else (g, n)
+                else
+                  (case producing_node g p of
+                       SOME n => (g, n)
+                     | NONE =>
+                         if is_project_external_include source_dir include_dir
+                         then build p g
+                         else build d g)
             | NONE => build d g
     in
       (g', (n, d) :: secnodes)
@@ -1654,6 +1665,7 @@ let
   val dir = hm_target.dirpart tgt and target = hm_target.filepart tgt
   val {preincludes,includes} = incinfo
   val actual_dir = hmdir.curdir()
+  val actual_path = hmdir.toAbsPath actual_dir
   (* Project augmentation: the dirs of the project that owns the
      directory being scanned -- its project dirs + external_includes --
      so Holdep can resolve unqualified `open Foo' references to a
@@ -1665,7 +1677,7 @@ let
      INCLUDES still win on name clashes. *)
   val incinfo = {preincludes = preincludes,
                  includes = includes @ std_include_flags @
-                            active_dirs_for (hmdir.toAbsPath actual_dir)}
+                            active_dirs_for actual_path}
   val pdep = primary_dependent target
   val target_s = tgt_toString tgt
   fun fp d s = hmdir.extendp {base = d, extension = s}
@@ -1721,8 +1733,8 @@ let
           val _ = diag (fn _ => target_s ^ " -secondaries-> " ^
                                 set_concatWith tgt_toString ", " secondaries)
           val (g2, depnodes : (HM_DepGraph.node * dep) list) =
-              Binaryset.foldl (build_secondary build implicit)
-                              (g1, [(pnode, pdep)]) secondaries
+              Binaryset.foldl (build_secondary actual_path build implicit)
+                               (g1, [(pnode, pdep)]) secondaries
           val bic = case toFile target_s of
                         SML (Theory s) => BIC_BuildScript s
                       | SIG (Theory s) => BIC_BuildScript s
@@ -1811,7 +1823,8 @@ let
                                      )
 
               val (g1, depnodes) =
-                  Binaryset.foldl (build_secondary build more_deps) (g0, [])
+                  Binaryset.foldl (build_secondary actual_path build more_deps)
+                                  (g0, [])
                                   (more_deps |> set_addList dependencies
                                              |> set_addList extra_deps)
 
