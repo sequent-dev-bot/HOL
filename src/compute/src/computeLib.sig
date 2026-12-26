@@ -34,6 +34,14 @@ sig
   val the_compset     : unit -> compset
   val put_compset     : compset -> unit
   val upd_compset     : (compset -> compset) -> unit
+  (* set the global compset to what the named modules' updates give,
+     applied in that order; it is built when it is first read.  An update is
+     run again for that, so it must not depend on anything that changes after
+     its module is loaded.  It can evaluate: it sees what the updates before it
+     gave, and to stop its own evaluation it uses RESTR_EVAL_CONV or
+     CBVn_CONV, not stoppers.  It does so on the thread it is run on, and it
+     neither writes the context nor reads the simpset *)
+  val set_compset_from_modules : string list -> unit
   val add_funs        : thm list -> unit
   val add_convs       : (term * int * conv) list -> unit
 

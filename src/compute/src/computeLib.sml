@@ -278,13 +278,13 @@ fun WEAK_CBV_CONV rws t =
 fun CBVn_CONV n rws t =
     let val counter = ref n
         val old : term -> bool =
-            case !stoppers of
+            case stopper () of
                 NONE => (fn _ => false)
               | SOME f => f
         fun stop_test t = if !counter <= 0 then true
                           else (counter := !counter - 1; old t)
     in
-      with_flag(stoppers, SOME stop_test) (CBV_CONV rws) t
+      with_stopper stop_test (CBV_CONV rws) t
     end
 
 (*---------------------------------------------------------------------------
@@ -319,22 +319,126 @@ val bool_compset =
      branches before the guard is fully true or false *)
   seal (set_skip (from_list bool_redns) boolSyntax.conditional NONE);
 
+type rules = {convs : (term * int * conv) list, thms : thm list}
+
+fun add_rules ({convs, thms} : rules) cs =
+    add_thms thms (foldl (fn (c, cs) => add_conv c cs) cs convs)
+
+(* Most scripts never evaluate, so a script's compset is built from its
+   header's declarations when it is first read.  Contexts share the refs of
+   the constants that have rules, so the compsets that wait since one header
+   are all built then, in the order of their declarations.  `waiting` holds
+   what builds them, latest first, until that is done. *)
+type waiting = (unit -> unit) list option ref
+datatype global_compset =
+    BUILT of compset
+  | DECLARED of {built : compset option ref, waiting : waiting}
+
 local
-  val compset_slot : compset Context.Data.slot =
+  val build_lock = Lock.new "computeLib.compset"
+  val waiting_lock = Lock.new "computeLib.waiting"
+  fun with_waiting f = Lock.synchronized waiting_lock f
+  (* NONE if everything that waited has been built *)
+  fun declare waiting build =
+      let
+        val built = ref NONE
+        fun force () =
+            if isSome (!built) then () else built := SOME (build ())
+      in
+        with_waiting (fn () =>
+          Option.map (fn fs => (waiting := SOME (force :: fs);
+                                DECLARED {built = built, waiting = waiting}))
+                     (!waiting))
+      end
+  fun build_all waiting =
+      case with_waiting (fn () => !waiting) of
+          NONE => ()
+        | SOME fs =>
+          (List.app (fn force => force ()) (List.rev fs);
+           with_waiting (fn () =>
+             if length (valOf (!waiting)) = length fs then waiting := NONE
+             else ());
+           build_all waiting)
+  fun if_built (BUILT cs) = SOME cs
+    | if_built (DECLARED {built, waiting}) =
+      if isSome (with_waiting (fn () => !waiting)) then NONE else !built
+  fun read g =
+      case (if_built g, g) of
+          (NONE, DECLARED {waiting, ...}) =>
+          (Lock.synchronized build_lock (fn () => build_all waiting); read g)
+        | (cs, _) => valOf cs
+  val compset_slot : global_compset Context.Data.slot =
       Context.Data.new
         {name = "computeLib.compset",
-         empty = copy bool_compset,
+         empty = BUILT (copy bool_compset),
          pp = fn _ => "<compset>"}
+  val read_slot = read o Context.Data.get compset_slot
+  exception Unbuilt
+  fun update f g =
+      case if_built g of
+          SOME cs => BUILT (clauses.update f cs)
+        | NONE => raise Unbuilt
+  fun add_later rules (g as BUILT _) = update (add_rules rules) g
+    | add_later rules (g as DECLARED {built, waiting}) =
+      (add_rules rules (new_compset []);
+       case declare waiting (fn () => add_rules rules (valOf (!built))) of
+           SOME later => later
+         | NONE => update (add_rules rules) g)
+  (* A sealed compset would refuse rules that were accepted before it was
+     built, so an update that seals it gives an unsealed copy. *)
+  fun replay (f, cs) =
+      unsealed
+        (clauses.update (in_replay {compset = cs, stopper = NONE} f) cs)
+  fun build updates () =
+      LoadLog.replay (List.foldl replay (copy bool_compset)) updates
+  fun delay updates =
+      valOf (declare (ref (SOME [])) (build updates))
 in
-  fun the_compset_of ctxt = Context.Data.get compset_slot ctxt
-  fun the_compset () = the_compset_of (Context.snapshot())
-  val put_compset = Context.Data.write compset_slot
-  val upd_compset = Context.Data.modify compset_slot
+  fun the_compset_of ctxt =
+      case replay_compset () of
+          SOME cs => cs
+        | NONE => LoadLog.outside_replay read_slot ctxt
+  fun the_compset () =
+      case replay_compset () of
+          SOME cs => cs
+        | NONE => LoadLog.outside_replay (read_slot o Context.snapshot) ()
+  val put_compset =
+      LoadLog.outside_replay
+        (Context.Data.write compset_slot o BUILT o clauses.fix)
+  val delay_compset =
+      LoadLog.outside_replay (Context.Data.write compset_slot o delay)
+  (* Built first, since Context.Data.modify holds the context's lock.  Another
+     thread may restore a context with an unbuilt one in between. *)
+  fun upd_compset0 f =
+      (LoadLog.outside_replay the_compset ();
+       Context.Data.modify compset_slot (update f)
+       handle Unbuilt => upd_compset0 f)
+  (* Rules added before the compset is built wait for it.  They are tried on
+     an empty compset at once, so that ones it can't take are refused here. *)
+  val add_rules_later =
+      LoadLog.outside_replay (Context.Data.modify compset_slot o add_later)
 end
 
+val load_log : (compset -> compset) LoadLog.t =
+    LoadLog.new "computeLib.load_log"
+
+fun upd_compset f = (upd_compset0 f; LoadLog.loading load_log f)
+(* What a theory's module m declares.  A library may have sealed the session's
+   compset, which then refuses rules that a script's own takes, so a refused
+   update is logged too, unless an empty compset refuses it as well. *)
+val upd_declared = LoadLog.outside_replay (fn (m, f) =>
+    (upd_compset0 f
+     handle e as HOL_ERR _ =>
+       (f (new_compset []);
+        HOL_WARNING "computeLib" "upd_declared"
+                    ("The session's compset refuses a rule of " ^ m ^ ": " ^
+                     exn_to_string e));
+     LoadLog.add load_log m f))
+fun upd_from_theory thy f = upd_declared (thy ^ "Theory", f)
+val set_compset_from_modules = delay_compset o LoadLog.entries load_log
+
 fun add_funs thms = upd_compset (add_thms thms)
-fun add_convs convs =
-    upd_compset (fn cs => foldl (fn (c, cs) => add_conv c cs) cs convs)
+fun add_convs convs = upd_compset (add_rules {convs = convs, thms = []})
 
 fun del_consts cs =
     upd_compset (fn cset => foldl (fn (c, cset) => scrub_const cset c) cset cs)
@@ -354,13 +458,12 @@ fun OR [] = K false
   | OR [x] = same_const x
   | OR (h::t) = same_const h Orelse OR t;
 
-fun RESTR_EVAL_CONV clist =
-  Lib.with_flag (stoppers,SOME (OR clist)) EVAL_CONV;
+fun RESTR_EVAL_CONV clist t =
+  with_stopper (OR clist) (CBV_CONV (the_compset())) t;
 
 fun RESTR_EVAL_TAC clist g ctxt =
     Tactic.CONV_TAC
-      (Lib.with_flag (stoppers, SOME (OR clist))
-                     (CBV_CONV (the_compset_of ctxt)))
+      (with_stopper (OR clist) (CBV_CONV (the_compset_of ctxt)))
       g ctxt
 val RESTR_EVAL_RULE = Conv.CONV_RULE o RESTR_EVAL_CONV;
 
@@ -382,7 +485,7 @@ local
              | NONE => NONE)
           | _ => NONE)
 in
-   fun add_datatype_info cs tyinfo =
+   fun datatype_rules tyinfo =
     let open TypeBasePure Drule
         val size_opt =
           case size_of0 tyinfo of
@@ -401,14 +504,22 @@ in
            List.partition (fn thm => tmopt_eq (Lib.total get_f thm) case_const)
                           simpls
         val case_thm = List.map lazyfy_thm case_thm
-        val cs' =
-            foldl (fn (c, cset) => add_conv c cset) cs (translate_convs convs)
     in
-        add_thms (size_opt @ boolify_opt @ case_thm @ simpls) cs'
+        {convs = translate_convs convs,
+         thms = size_opt @ boolify_opt @ case_thm @ simpls}
     end
-    fun write_datatype_info tyi =
-        upd_compset (fn cs => add_datatype_info cs tyi)
 end
+fun add_datatype_info cs tyinfo = add_rules (datatype_rules tyinfo) cs
+
+(* Setting up a datatype's conversions may read the compset, so it is done
+   before the update. *)
+fun write_datatype_info tyinfo =
+    let val rules = datatype_rules tyinfo
+    in
+      case Portable.loading_module () of
+          SOME m => upd_declared (m, add_rules rules)
+        | NONE => add_rules_later rules
+    end
 
 val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
 
@@ -417,11 +528,14 @@ val _ = TypeBase.register_update_fn (fn tyi => (write_datatype_info tyi; tyi))
 (*---------------------------------------------------------------------------*)
 
 open LoadableThyData
+fun add_compute_thm {thy, named_thm = (_, th)} =
+    if isSome (Portable.loading_module ()) then
+      upd_from_theory thy (add_thms [th])
+    else add_rules_later {convs = [], thms = [th]}
 val {export,...} =
     ThmSetData.new_exporter {
       settype = "compute",
-      efns = {add = (fn {named_thm,...} => add_funs [#2 named_thm]),
-              remove = fn _ => ()}
+      efns = {add = add_compute_thm, remove = fn _ => ()}
     }
 val add_persistent_funs = app export
 
@@ -452,11 +566,10 @@ fun decdelta d =
                 CLD_set_skip) d
     end
 
-fun apply_delta cld () =
-    case cld of
-        CLD_set_skip (t, iopt) =>
-          upd_compset (fn cs => set_skip cs t iopt)
-      | CLD_delconst t => del_consts [t]
+fun apply_delta (CLD_set_skip (t, iopt), cs) = set_skip cs t iopt
+  | apply_delta (CLD_delconst t, cs) = scrub_const cs t
+fun apply_deltas {thyname} ds =
+    (upd_from_theory thyname (fn cs => foldl apply_delta cs ds); I)
 
 (* The per-theory values are unit; only the global compset is updated.  The
    per-theory apply_delta must not touch it: ancestry merges re-apply
@@ -468,10 +581,11 @@ val {record_delta,get_deltas=thy_updates,...} =
                 apply_delta = fn _ => fn () => ()},
       uptodate_delta = uptodate_delta,
       sexps = {dec = decdelta, enc = encdelta},
-      globinfo = {apply_to_global = apply_delta,
-                  thy_finaliser = NONE,
+      globinfo = {apply_to_global = fn _ => I,
+                  thy_finaliser = SOME apply_deltas,
                   initial_value = ()}
     }
+val record_delta = LoadLog.outside_replay record_delta
 
 fun set_EVAL_skip t i = record_delta (CLD_set_skip(t,i))
 fun temp_set_EVAL_skip t i =

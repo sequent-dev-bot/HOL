@@ -215,14 +215,25 @@ structure SSPairTab = Table(struct
   fun pp (s1,s2) = HOLPP.add_string (s1 ^ "$" ^ s2)
 end)
 
+(* Compsets that share refs have the same `fixed`.  Once it is set, those refs
+   don't change any more: a change is made to a copy, as for a sealed compset.
+   `origin` is kept by every change, and new in what `copy` gives; `update`
+   uses it to tell what is made from a given compset. *)
 datatype compset
    = Compset of { sealed: bool,
-                  dict: (db * int option) ref SSPairTab.table };
+                  dict: (db * int option) ref SSPairTab.table,
+                  fixed: bool ref,
+                  origin: unit ref };
 
-val empty_rws = Compset { sealed = true, dict = SSPairTab.empty };
+val empty_rws =
+  Compset { sealed = true, dict = SSPairTab.empty, fixed = ref false,
+            origin = ref () };
 
-(* Seal a compset, preventing mutation of existing constant entries. *)
-fun seal (Compset {dict, ...}) = Compset {sealed = true, dict = dict}
+(* Seal a compset, preventing mutation of existing constant entries, also
+   through the unsealed one that it is made from. *)
+fun seal (Compset {dict, fixed, origin, ...}) =
+  (fixed := true;
+   Compset {sealed = true, dict = dict, fixed = fixed, origin = origin})
 
 (* Create an unsealed copy of a compset with fresh refs for all constants.
    Use this when you need to extend rules for existing constants.
@@ -232,37 +243,67 @@ fun seal (Compset {dict, ...}) = Compset {sealed = true, dict = dict}
 fun copy (Compset {dict, ...}) =
   let
     val fresh = SSPairTab.map (fn _ => fn r => ref (!r)) dict
+    (* refs that are only in rules, since their constants were scrubbed *)
+    val others = ref []
     fun new_ref c r =
       let val {Name,Thy,...} = dest_thy_const c
       in
         case SSPairTab.lookup dict (Name,Thy) of
           SOME r0 => if r0 = r then valOf (SSPairTab.lookup fresh (Name,Thy))
-                     else r
-        | NONE => r
+                     else other_ref r
+        | NONE => other_ref r
       end
-    fun dterm (Cst (c, r)) = Cst (c, new_ref c r)
+    and other_ref r =
+      case List.find (fn (r0, _) => r0 = r) (!others) of
+          SOME (_, r') => r'
+        | NONE => let val r' = ref (!r)
+                  in others := (r, r') :: !others; update r'; r'
+                  end
+    and dterm (Cst (c, r)) = Cst (c, new_ref c r)
       | dterm (App (h, l)) = App (dterm h, map dterm l)
       | dterm (Abs b) = Abs (dterm b)
       | dterm t = t
-    fun rewrite (RW {cst, ants, lhs, npv, rhs, thm}) =
+    and rewrite (RW {cst, ants, lhs, npv, rhs, thm}) =
       RW {cst = cst, ants = map dterm ants, lhs = lhs, npv = npv,
           rhs = dterm rhs, thm = thm}
-    fun action (Rewrite rws) = Rewrite (map rewrite rws)
+    and action (Rewrite rws) = Rewrite (map rewrite rws)
       | action a = a
-    fun db EndDb = EndDb
+    and db EndDb = EndDb
       | db (NeedArg d) = NeedArg (db d)
       | db (Try {Hcst, Rws, Tail}) =
           Try {Hcst = Hcst, Rws = action Rws, Tail = db Tail}
-    fun update (_, r) () = let val (d, sk) = !r in r := (db d, sk) end
+    and update r = let val (d, sk) = !r in r := (db d, sk) end
   in
-    SSPairTab.fold update fresh ();
-    Compset {sealed = false, dict = fresh}
+    SSPairTab.fold (fn (_, r) => fn () => update r) fresh ();
+    Compset {sealed = false, dict = fresh, fixed = ref false, origin = ref ()}
   end
 
-(* A compset that may be written to: other compsets may share a sealed one's
-   refs, so a sealed compset is copied, and the copy stays sealed. *)
-fun unshare (cs as Compset {sealed, ...}) =
-  if sealed then seal (copy cs) else cs
+(* A compset that may be written to: other compsets may share the refs of a
+   sealed or fixed one, so it is copied, and a sealed one's copy is sealed. *)
+fun unshare (cs as Compset {sealed, fixed, origin, ...}) =
+  if sealed orelse !fixed then
+    let val Compset {dict, fixed, ...} = copy cs
+    in Compset {sealed = sealed, dict = dict, fixed = fixed, origin = origin}
+    end
+  else cs
+
+(* The compset itself, or an unsealed copy of a sealed one. *)
+fun unsealed (cs as Compset {sealed, ...}) = if sealed then copy cs else cs
+
+(* The same compset, which no holder of it can change from now on *)
+fun fix (cs as Compset {fixed, ...}) = (fixed := true; cs)
+
+(* Apply f.  If it returns a compset that isn't made from its argument, the
+   library that f is from may still hold that one, so it is fixed. *)
+fun update f (Compset {sealed, dict, fixed, ...}) =
+  let
+    val origin = ref ()
+    val result as Compset {origin = origin', ...} =
+        f (Compset {sealed = sealed, dict = dict, fixed = fixed,
+                    origin = origin})
+  in
+    if origin' = origin then result else fix result
+  end
 
 (*
    Look up the per-constant database of `cst` in the given compset. If it does
@@ -270,18 +311,18 @@ fun unshare (cs as Compset {sealed, ...}) =
    as a pair `(const_name, theory_name)`. Returns the (possibly updated) compset
    and the ref to the per-constant database.
 *)
-fun assoc_clause (Compset {sealed, dict}) cst =
+fun assoc_clause (cs as Compset {dict, fixed, origin, ...}) cst =
   case SSPairTab.lookup dict cst
-   of SOME rl => (Compset {sealed=sealed, dict=dict}, rl)
+   of SOME rl => (cs, rl)
     | NONE => let val mt = ref (EndDb, NONE)
-              in (Compset {sealed=false,
+              in (Compset {sealed=false, fixed=fixed, origin=origin,
                            dict=SSPairTab.update (cst,mt) dict}, mt)
               end;
 
 (* Check if modifying this constant would violate sealing.
    Returns true if the compset is sealed AND the constant already has rules.
    Empty entries (created by from_term for RHS constants) don't count. *)
-fun is_sealed_existing (Compset {sealed, dict}) cst =
+fun is_sealed_existing (Compset {sealed, dict, ...}) cst =
   sealed andalso
   (case SSPairTab.lookup dict cst of
      SOME r => (case !r of (EndDb, _) => false | _ => true)
@@ -300,6 +341,10 @@ fun add_in_db (n,cst,act,EndDb) =
   | add_in_db (n,cst,act,NeedArg tail) =
       NeedArg(add_in_db(n-1,cst,act,tail));
 
+(* Compsets share their constants' refs, so two threads may change one. *)
+val change_lock = Lock.new "clauses.change"
+fun change r f = Lock.synchronized change_lock (fn () => r := f (!r))
+
 fun add_in_db_upd compset (name,arity,hcst) action =
   let val _ = if is_sealed_existing compset name then
                 raise CL_ERR "add_in_db_upd"
@@ -308,8 +353,7 @@ fun add_in_db_upd compset (name,arity,hcst) action =
                    " in sealed compset; use copy to create an unsealed copy")
               else ()
       val (compset', rl) = assoc_clause compset name
-      val (db, sk) = !rl
-  in rl := (add_in_db (arity,hcst,action,db), sk)
+  in change rl (fn (db, sk) => (add_in_db (arity,hcst,action,db), sk))
    ; compset'
   end;
 
@@ -322,15 +366,15 @@ fun set_skip compset0 p sk =
                    " in sealed compset; use copy to create an unsealed copy")
               else ()
       val (compset', rl) = assoc_clause compset p
-      val (db,_) = !rl
-  in rl := (db,sk)
+  in change rl (fn (db, _) => (db, sk))
    ; compset'
   end;
 
 fun scrub_const cs c =
   let val {Thy,Name,Ty} = dest_thy_const c
-      val Compset {dict, ...} = unshare cs
-  in Compset {sealed=false, dict = SSPairTab.delete_safe (Name,Thy) dict}
+      val Compset {dict, fixed, origin, ...} = unshare cs
+  in Compset {sealed=false, fixed=fixed, origin=origin,
+              dict = SSPairTab.delete_safe (Name,Thy) dict}
   end;
 
 (*

@@ -132,6 +132,29 @@ fun inst_rw ({Rule=RW{thm,rhs=rule_rhs,ants,...}, Inst=(bds,tysub)},
 val monitoring = ref NONE : (term -> bool) option ref;
 val stoppers = ref NONE : (term -> bool) option ref;
 
+(* While a thread builds a declared compset, the updates it replays evaluate
+   with the compset built so far and a stopper of their own.  Other threads
+   neither see nor change either, as they would the shared stoppers and the
+   compset in the context. *)
+type replay = {compset : compset, stopper : (term -> bool) option}
+local
+  val scope : replay option ThreadLocal.t = ThreadLocal.new ()
+  fun get () = Option.join (ThreadLocal.get scope)
+  fun set r = ThreadLocal.set (scope, r)
+in
+  fun replay_compset () = Option.map #compset (get ())
+  fun in_replay r f = Portable.genwith_flag ({get = get, set = set}, SOME r) f
+  fun stopper () =
+      case get () of
+          SOME {stopper, ...} => stopper
+        | NONE => !stoppers
+  fun with_stopper p f x =
+      case get () of
+          SOME {compset, ...} =>
+            in_replay {compset = compset, stopper = SOME p} f x
+        | NONE => with_flag (stoppers, SOME p) f x
+end
+
 (*---------------------------------------------------------------------------
  * Reducing a constant
  *---------------------------------------------------------------------------*)
@@ -151,7 +174,7 @@ val stoppers = ref NONE : (term -> bool) option ref;
 *)
 fun reduce_cst rws (th,{Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip}) =
     (let
-       val _ = (case !stoppers of
+       val _ = (case stopper () of
                   NONE => ()
                 | SOME p => if p Head then raise No_match else ())
        val (_,tytheta) = match_term Hcst Head

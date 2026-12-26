@@ -47,6 +47,9 @@ sig
   val empty_rws : compset
   val seal : compset -> compset
   val copy : compset -> compset
+  val unsealed : compset -> compset
+  val fix : compset -> compset
+  val update : (compset -> compset) -> compset -> compset
   val from_list : thm list -> compset
   val add_extern : term * int * (term -> thm) -> compset -> compset
   val add_thms : thm list -> compset -> compset
