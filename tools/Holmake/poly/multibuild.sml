@@ -167,35 +167,160 @@ fun graphbuild optinfo g =
         end handle IO.Io _ => false
                  | OS.SysErr _ => false
 
-    (* Attempts still available for a node, counting down from retry_oos.
-       Keyed by node so that a target whose every attempt hits the same
-       problem gives up after retry_oos extra tries rather than looping. *)
-    val oos_budget : (node, int) Map.dict ref = ref (Map.mkDict node_compare)
+    (* A recipe can have several command nodes but only one allowance. *)
+    val oos_budget : (hm_target.t, int) Map.dict ref =
+        ref (Map.mkDict hm_target.compare)
     val oos_retried = ref 0
-    fun oos_left n = case Map.peek(!oos_budget, n) of
-                         NONE => retry_oos
-                       | SOME k => k
-    (* Called with a job that has just failed; true means its targets have
+    fun oos_left target = case Map.peek(!oos_budget, target) of
+                             NONE => retry_oos
+                           | SOME k => k
+    (* Called with a job that has just failed; SOME means its targets have
        been handed back for another attempt.  A job the scheduler killed
        comes through here too, since ProcessMultiplexor runs `update' for
        those as well: one killed by --time_limit while Poly was thrashing
        on memory is worth another attempt on the same grounds as one that
        exited by itself, and one killed because the build as a whole is
        giving up is never offered again whatever we say here. *)
-    fun oos_retry {node, tag, dir} =
-        if retry_oos <= 0 orelse oos_left node <= 0 then false
-        else if not (log_shows_oos (genLF {tag = tag, dir = dir})) then false
+    fun oos_retry g {nodes, tag, dir} prepare =
+        if retry_oos <= 0 then NONE
         else
           let
-            val remaining = oos_left node - 1
+            val targets = Binaryset.listItems
+              (Binaryset.addList
+                 (hm_target.empty_tgtset,
+                  map (fn n => #target (valOf (peeknode g n))) nodes))
+            val remaining =
+                List.foldl (fn (t, k) => Int.min (oos_left t, k))
+                           retry_oos targets - 1
           in
-            oos_budget := Map.insert(!oos_budget, node, remaining);
-            oos_retried := !oos_retried + 1;
-            diag ("Out-of-store failure building " ^ tag ^ " in " ^ dir ^
-                  "; retrying (" ^ Int.toString remaining ^
-                  " further attempt(s) available)");
-            true
+            if remaining < 0 orelse
+               not (log_shows_oos (genLF {tag = tag, dir = dir}))
+            then NONE
+            else case prepare () of
+              NONE => (warn ("Cannot safely retry recipe for " ^ tag ^
+                             ": shared or busy commands");
+                       NONE)
+            | SOME next =>
+              (oos_budget := List.foldl
+                 (fn (t, m) => Map.insert(m, t, oos_left t - 1))
+                 (!oos_budget) targets;
+               oos_retried := !oos_retried + 1;
+               diag ("Out-of-store failure building " ^ tag ^ " in " ^ dir ^
+                     "; retrying (" ^ Int.toString remaining ^
+                     " further attempt(s) available)");
+               SOME next)
           end
+
+    (* Completed predecessors must not count twice in directory progress. *)
+    val replayed = ref (Binaryset.empty node_compare)
+    fun countable n = not (Binaryset.member(!replayed, n))
+    fun active g n = nodeStatus g n = Pending{needed=true}
+
+    (* A shared first line can damage an otherwise current output.
+       Its readers depend on the last line, even when that line was
+       never scheduled. Keep the dispatcher's dependencies clear so
+       that two retries cannot hold each other up. *)
+    type hold = {group : node list, outputs : node list, deps : node list}
+    val holds = ref ([] : hold list)
+    fun overlaps xs ys = List.exists (fn x => List.exists (fn y => x = y) ys)
+                                     xs
+    fun held g (info : GraphExtra.t nodeInfo) =
+        let
+          fun blocked ({group, outputs, ...} : hold) =
+              overlaps outputs (map #1 (#dependencies info)) andalso
+              group <> find_nodes_by_command g (#dir info, #command info)
+        in
+          List.exists blocked (!holds)
+        end
+
+    fun recipe g last =
+        let
+          fun lines n acc =
+              let
+                val {target, dependencies, seqnum, ...} = valOf (peeknode g n)
+              in
+                if seqnum = 0 then n :: acc
+                else lines (#1 (valOf (List.find
+                       (fn (_, t) => hm_target.compare(t, target) = EQUAL)
+                       dependencies))) (n :: acc)
+              end
+        in
+          lines last []
+        end
+
+    fun retry_command initial group chosen =
+        let
+          fun info n = valOf (peeknode initial n)
+          fun last n = valOf (target_node initial (#target (info n)))
+          val (members, skipped) = List.partition (active initial) group
+          val saved = map (fn n => (n, nodeStatus initial n)) skipped
+          val outputs = map last skipped
+          val deps = map #1 (#dependencies (info chosen))
+          fun after n =
+              List.drop (recipe initial (last n), #seqnum (info n) + 1)
+          fun aliases n =
+              let val {dir, command, ...} = info n
+              in find_nodes_by_command initial (dir, command) end
+          fun untouched g n =
+              nodeStatus g n = Succeeded orelse
+              nodeStatus g n = Pending{needed=false}
+          (* A matching line can run via another target while this job
+             is running or awaiting retry. Check both snapshots. *)
+          fun tails g =
+              let
+                val later = List.concat (map after members)
+                fun idle m = untouched g m orelse
+                             List.exists (fn k => k = m) later
+                fun safe n = List.all idle (aliases n)
+              in
+                List.all (active g) later andalso
+                List.all safe later andalso
+                List.all (fn n => List.all (fn m => untouched g m andalso
+                                                    safe m) (after n)) skipped
+              end
+          fun unique n = aliases n = [n]
+          fun rewind g earlier =
+              (replayed := Binaryset.addList(!replayed, earlier);
+               SOME (List.foldl
+                 (fn (s, g) => updnode_tgtstatus s g) g
+                 (saved @ map (fn n => (n, Pending{needed=true}))
+                              (earlier @ members))))
+          fun other ({group = ns, ...} : hold) = ns <> group
+          fun conflict ({outputs = files, deps = inputs, ...} : hold) =
+              overlaps outputs inputs orelse overlaps files deps
+          fun prepare g =
+              if List.all (fn n => #seqnum (info n) = 0) members then
+                if tails initial andalso tails g andalso
+                   not (List.exists conflict (List.filter other (!holds)))
+                then
+                  (if null outputs then ()
+                   else holds := {group=group, outputs=outputs, deps=deps} ::
+                                 List.filter other (!holds);
+                   rewind g [])
+                else NONE
+              else
+                let val chain = recipe initial (last chosen)
+                in
+                  if members = [chosen] andalso List.all unique chain andalso
+                     List.all (active g) (after chosen)
+                  then rewind g (List.take (chain, #seqnum (info chosen)))
+                  else NONE
+                end
+          fun finish g status =
+              if null (!holds) then g
+              else
+                let
+                  val (remaining, mine) = List.partition other (!holds)
+                  val _ = holds := remaining
+                  fun fail (n, g) = updnode_tgtstatus (n, status) g
+                in
+                  if status = Succeeded then g
+                  else List.foldl fail g (List.concat (map #outputs mine))
+                end
+        in
+          {members = members, prepare = prepare, finish = finish}
+        end
+
     fun oos_report () =
         if !oos_retried = 0 then ()
         else plain_info (Int.toString (!oos_retried) ^
@@ -384,9 +509,9 @@ fun graphbuild optinfo g =
     fun genjob (sctx as {jobs_running}) (g,ok) =
       let
         fun has_capacity (nI : GraphExtra.t nodeInfo) =
-            case #local_parallelism_limit nI of
-                NONE => true
-              | SOME n => jobs_running < n
+            (case #local_parallelism_limit nI of
+                 NONE => true
+               | SOME n => jobs_running < n) andalso not (held g nI)
       in
       case (ok,find_best_runnable_pred cp_weight has_capacity g) of
           (false, _) => (release_all_locks(); GiveUpAndDie (g, false))
@@ -414,7 +539,8 @@ fun graphbuild optinfo g =
             val dir = Holmake_tools.hmdir.toAbsPath (#dir nI)
             val updnode = updnode_tgtstatus
             fun k b g =
-                (if needed then tgtcomplete (#dir nI, 1, 0, b, Time.zeroTime)
+                (if needed andalso countable n then
+                   tgtcomplete (#dir nI, 1, 0, b, Time.zeroTime)
                  else ();
                  release_target_lock nI;
                  if b orelse keep_going then
@@ -477,20 +603,29 @@ fun graphbuild optinfo g =
                             List.foldl (fn (n, g) => updnode (n, st) g)
                                        g
                                        others
-                          val (thycount,neededi) = count_theories_needed others
+                          val {members, prepare, finish} =
+                              if retry_oos = 0 then
+                                {members = [], prepare = K NONE, finish = K}
+                              else retry_command g others n
+                          val (thycount,neededi) =
+                              count_theories_needed
+                                (List.filter countable others)
                           fun update ((g,ok), b, t) =
                               let
                                 val status = error_chk g (n::others) b
+                                val retry =
+                                    if status = Succeeded then NONE
+                                    else oos_retry g
+                                      {nodes = members, tag = tag, dir = dir}
+                                      (fn () => prepare g)
                               in
-                                if status <> Succeeded andalso
-                                   oos_retry {node = n, tag = tag, dir = dir}
-                                then
-                                  (release_target_lock nI;
-                                   ((updall (g, Pending{needed=true}), true),
-                                    retrying_result))
-                                else
+                                case retry of
+                                  SOME next =>
+                                    (release_target_lock nI;
+                                     ((next, true), retrying_result))
+                                | NONE =>
                                   let
-                                    val g' = updall (g, status)
+                                    val g' = finish (updall (g, status)) status
                                     val ok' = status = Succeeded orelse
                                               keep_going
                                     val _ = note_time nI ok t
@@ -586,20 +721,18 @@ fun graphbuild optinfo g =
                                 val ok2 = job_kont (fn s => ()) (b2res b)
                                 val _ = release_target_lock nI
                               in
-                                (* Returning the nodes to Pending is all a
-                                   retry takes: their dependencies are still
-                                   Succeeded, so the picker offers the target
-                                   again on a later cycle, and the failed
-                                   run's own prep_for_build has already
-                                   removed the products it was to write, so
-                                   the "can skip work" test cannot mistake
-                                   the target for done. *)
-                                if not ok2 andalso
-                                   oos_retry {node = n, tag = tag, dir = dir}
-                                then
-                                  ((updall (Pending{needed=true}) g, true),
-                                   retrying_result)
-                                else
+                                (* The picker can offer the Pending nodes
+                                   again because their dependencies are still
+                                   Succeeded. *)
+                                case if ok2 then NONE
+                                     else oos_retry g
+                                       {nodes = n::other_nodes,
+                                        tag = tag, dir = dir}
+                                       (fn () => SOME
+                                         (updall (Pending{needed=true}) g))
+                                 of
+                                  SOME next => ((next, true), retrying_result)
+                                | NONE =>
                                   let
                                     val g' =
                                         if ok2 then
@@ -667,7 +800,9 @@ fun graphbuild optinfo g =
                                 g
                   end
           in
-            if not (#phony nI) andalso
+            if (retry_oos = 0 orelse oos_left (#target nI) = retry_oos)
+               andalso
+               not (#phony nI) andalso
                hm_target.tgtexists_readable (#target nI) andalso
                #seqnum nI = 0
                (* necessary to avoid dropping out of a multi-command execution

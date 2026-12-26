@@ -1304,6 +1304,21 @@ fails stays failed.  An attempt that is going to be retried is
 reported as `RETRY` rather than as a failure, and the number of
 re-runs performed is reported when the build finishes.
 
+A retry starts at the first command of the recipe, even if the
+failed attempt left a file behind.  All lines share the target's
+allowance.  If a later command fails, Holmake retries only when
+each command in the recipe occurs just once in that directory.
+Repeating a shared command could overwrite another target's output.
+
+A failed first command can be retried even with shared commands if
+the targets being rebuilt have yet to run their later lines and
+other outputs of the command have no later work to do.  A later
+line shared with a separate recipe still being built also prevents
+the restart.  Sharing it with a current target is fine.  Holmake
+holds back new readers of those outputs during the retry.  It cannot
+undo work already dispatched.  If the recipe cannot safely restart,
+Holmake explains why and reports the failure without using a retry.
+
 Recognising the message means reading the log `Holmake` keeps for
 each job, so the option has an effect only when jobs are run in
 parallel (`-j<n>` for *n* greater than one, which is the default).

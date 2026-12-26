@@ -9,4 +9,31 @@ all: t1
 t1:
 	../oos.sh 2 oos
 
-EXTRA_CLEANS = .oos.count
+one-line:
+	printf 'partial\n' > $@; ../oos.sh 2 oos && printf 'complete\n' > $@
+
+late-line:
+	printf 'first\n' > $@
+	printf 'partial\n' >> $@; ../oos.sh 1 oos && printf 'complete\n' >> $@
+
+two-failures:
+	printf 'partial\n' > $@; ../oos.sh 1 oos && printf 'first\n' > $@
+	printf 'partial\n' >> $@; ../oos.sh 3 oos && printf 'complete\n' >> $@
+
+pair-a pair-b:
+	../oos.sh 1 oos || { echo partial > pair-b; exit 1; }; \
+	sleep 2; echo complete | tee pair-b > stage
+	mv stage pair-a
+
+gate:
+	sleep 1 && touch gate
+
+reader: pair-b gate
+	cp pair-b reader
+
+shared-a shared-b:
+	echo start > $@
+	../oos.sh 1 oos
+
+EXTRA_CLEANS = .oos.count one-line late-line two-failures shared-a
+EXTRA_CLEANS += pair-a pair-b stage reader gate
