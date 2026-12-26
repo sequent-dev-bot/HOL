@@ -59,6 +59,8 @@ signature PFTReader = sig
      handle is used. read_input still decodes all command bytes. *)
   type input
   val inspect : {file: string, binary: bool} -> input
+  (* The bytes between the header and the footer: whole commands. *)
+  val read_commands : input -> Word8Vector.vector
   val input_info : input -> {version: string, ruleset: string,
                               n_ty: int, n_tm: int, n_th: int}
   val read_input : {input: input, format_handler: format_handler,

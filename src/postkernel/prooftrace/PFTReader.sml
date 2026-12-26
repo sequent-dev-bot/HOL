@@ -191,6 +191,15 @@ in {file=file, version=version, ruleset=ruleset,
     n_ty=n_ty, n_tm=n_tm, n_th=n_th,
     cmd_end=file_size - footer_len - 2} end
 
+fun read_commands ({file, cmd_end, ...}: input) = let
+  val r = open_bin_reader file
+  fun commands () = let
+    val _ = header r
+    val size = cmd_end - #pos r ()
+  in if size >= 0 then #readBytes r size
+     else raise Fail "PFTReader: footer overlaps header" end
+in (commands () handle e => (#close r (); raise e)) before #close r () end
+
 fun input_info ({version, ruleset, n_ty, n_tm, n_th, ...}: input) =
   {version=version, ruleset=ruleset, n_ty=n_ty, n_tm=n_tm, n_th=n_th}
 
