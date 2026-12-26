@@ -55,6 +55,11 @@ val _ = List.app testutils.convtest
     “(13w : word64, 0x800000000000000Dw : word64,
       13w : word64, 0x7FFFFFFFFFFFFFF2w : word64)”)]
 
+val _ =
+  let val tm = “cv_prim$cv_word_and_loop (cv$Num 0) (cv$Num 0)”
+  in testutils.convtest ("EVAL: raw CV word loop", EVAL, tm, tm)
+  end
+
 (*---------------------------------------------------------------------------*
   Testing only cv_type
  *---------------------------------------------------------------------------*)

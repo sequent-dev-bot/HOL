@@ -1221,7 +1221,7 @@ Definition cv_word_and_chunk_def[nocompute]:
   cv_word_and_chunk x y = ^cv_and_chunk_body
 End
 
-Definition cv_word_and_loop_def:
+Definition cv_word_and_loop_def[nocompute]:
   cv_word_and_loop x y =
     cv_if (cv_lt (Num 0) x)
       (cv_add (cv_mul (Num 16)
@@ -1241,7 +1241,7 @@ Definition cv_word_and_def:
       (cv_word_and_loop y x)
 End
 
-Definition cv_word_or_loop_def:
+Definition cv_word_or_loop_def[nocompute]:
   cv_word_or_loop x y =
     cv_if (cv_lt (Num 0) x)
       (cv_sub (cv_add x y) (cv_word_and_loop x y))
@@ -1255,7 +1255,7 @@ Definition cv_word_or_def:
       (cv_word_or_loop y x)
 End
 
-Definition cv_word_xor_loop_def:
+Definition cv_word_xor_loop_def[nocompute]:
   cv_word_xor_loop x y =
     cv_if (cv_lt (Num 0) x)
       (cv_sub (cv_add x y) (cv_mul (Num 2) (cv_word_and_loop x y)))
