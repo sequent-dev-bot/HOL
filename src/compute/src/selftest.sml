@@ -289,6 +289,10 @@ val _ = check "Checking a reflexive add_conv result falls through to rewrites"
 val _ = check "Checking an add_conv raising UNCHANGED falls through to rewrites"
               (fn _ => raise Conv.UNCHANGED) [boolTheory.AND_CLAUSES]
               “T /\ p” “p:bool” 1
+val _ = check "Checking a condition may fail after an add_conv made no progress"
+              (fn _ => raise Conv.UNCHANGED)
+              [mk_thm ([], “p ==> (p /\ q <=> q)”)]
+              “p /\ q” “p /\ q” 1
 val _ = check "Checking a progressing add_conv result is used"
               (Rewrite.REWRITE_CONV [boolTheory.AND_CLAUSES]) []
               “T /\ p” “p:bool” 1
