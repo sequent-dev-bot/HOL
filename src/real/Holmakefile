@@ -1,7 +1,8 @@
 INCLUDES = ../integer ../hol88 ../pred_set/src/more_theories \
            ../res_quan/src ../rational ../algebra
 
-TARGETS = $(subst prove_real_assumsTheory.uo,,$(DEFAULT_TARGETS))
+TARGETS = $(subst selftest_sos_interrupt.uo,, \
+                  $(subst prove_real_assumsTheory.uo,,$(DEFAULT_TARGETS)))
 
 TABLE_UID = $(dprot $(SIGOBJ)/Table.ui)
 
@@ -94,4 +95,19 @@ real-selftest.log: selftest.exe
 sos-selftest.log: selftest_sos.exe
 	$(tee ./$<, $@)
 
+endif
+
+ifdef POLY
+selftest_sos_interrupt.exe: selftest_sos_interrupt.uo SOSLib.uo
+	$(HOLMOSMLC) -o $@ $<
+
+ifdef HOLSELFTESTLEVEL
+all: sos-interrupt-selftest.log
+
+sos-interrupt-selftest.log: selftest_sos_interrupt.exe test_sos_interrupt.sh \
+                            sos-selftest.log
+	$(tee sh ./test_sos_interrupt.sh,$@)
+endif
+
+EXTRA_CLEANS += selftest_sos_interrupt.exe sos-interrupt-selftest.log
 endif

@@ -787,7 +787,7 @@ fun csdp_shell dir command = "cd " ^ dir ^ "; " ^ command
 local
   val launcher = ThreadLocal.new ()
   fun default dir command =
-    process_exit_code (OS.Process.system (csdp_shell dir command))
+    process_exit_code (InterruptibleProcess.system (csdp_shell dir command))
   fun current () = Option.getOpt (ThreadLocal.get launcher, default)
 in
   fun with_csdp_launcher run f x =
