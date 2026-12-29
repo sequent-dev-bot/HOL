@@ -147,9 +147,10 @@ val stoppers = ref NONE : (term -> bool) option ref;
    to be reduced to `T` where each element is of the form `(t'', cl'')`. If
    `reduced_p` is true then `mk_thm` takes a list of theorems of the form
    `ant <=> T` where `ant` is the correponding term of `ants` and returns
-   `lhs = t'`. `next` is `cl` with only the rules after the one used, to go on
-   with if an antecedent fails. `rws` is the compset, needed for wrapping
-   conversion results.
+   `lhs = t'`. `next` is `cl` with only the entries after the one used, to go on
+   with if an antecedent fails. A group of rewrites is one entry, so the rest of
+   the group is skipped. `rws` is the compset, needed for wrapping conversion
+   results.
 *)
 fun reduce_cst rws (th,{Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip}) =
     (let
