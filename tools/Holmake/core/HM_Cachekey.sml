@@ -312,7 +312,8 @@ fun compute ordered g raw_deps =
                         in (h :: frame "F" name :: acc, g') end
                   val (chunks, g') = List.foldl add ([], g) inputs
                 in
-                  ("poly-loads-v1\n" :: Int.toString (length dep_hashes) ::
+                  (* v1 could publish a bundle under a pre-rebuild key. *)
+                  ("poly-loads-v2\n" :: Int.toString (length dep_hashes) ::
                    "\n" :: (dep_hashes @ rev chunks), g')
                 end
             val (hashes, g'') =

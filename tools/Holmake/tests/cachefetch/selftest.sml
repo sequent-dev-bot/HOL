@@ -240,6 +240,58 @@ val _ =
     then OK()
     else die ("Cross-directory cache hit broke dependent build: " ^ out9)
 
+fun check_generated_source jobs =
+    let
+      val _ = tprint ("cache key after regenerating an ML source (" ^ jobs ^ ")")
+      val root = fresh_cache ()
+      val args = ["-C", root, jobs]
+      fun build targets =
+          let val (status, log) = run_holmake_out (args @ targets)
+          in
+            if OS.Process.isSuccess status then () else die log;
+            log
+          end
+      fun write name text = write_file (root ++ name) text
+      fun toggle value =
+          "structure Toggle :> Toggle = struct val value = " ^ value ^ " end\n"
+      val _ = write "Holmakefile"
+          "Toggle.sml: Toggle.ML\n\tcp $< $@\n\n\
+          \aTheory.sml aTheory.sig aTheory.dat: Toggle.ui\n"
+      val _ = write "Toggle.sig" "signature Toggle = sig val value : bool end\n"
+      val _ = write "Toggle.ML" (toggle "false")
+      val _ = write "aScript.sml"
+          "Theory a[bare]\nAncestors bool\nTheorem marker = TRUTH\n"
+      val _ = write "bScript.sml"
+          "Theory b[bare]\nAncestors bool\nLibs Toggle\n\
+          \Theorem marker = if Toggle.value then\n\
+          \  TRUTH else Thm.REFL boolSyntax.F\n"
+      val cache = ["--cache-dir", root ++ "cache"]
+      val _ = build ["Toggle.uo"]
+      val _ = build (cache @ ["aTheory", "bTheory"])
+      fun product ext = HFS_NameMunge.objdir_for root ++ ("bTheory." ^ ext)
+      val old_key = read_all (product "cachekey")
+      (* Allow for filesystems with whole-second timestamps. *)
+      val now = Time.now ()
+      val gap = Time.fromSeconds 2
+      val _ = List.app (fn ext => OS.FileSys.setTime
+                        (product ext, SOME (Time.- (now, gap))))
+                       ["sml", "sig", "dat"]
+      val _ = write "Toggle.ML" (toggle "true")
+      val _ = List.app (fn file => OS.FileSys.setTime
+                        (root ++ file, SOME (Time.+ (now, gap))))
+                       ["aScript.sml", "Toggle.ML"]
+      val log = build ("--use-cache" :: cache @ ["bTheory"])
+      val key = read_all (product "cachekey")
+      val query = build ["--quiet", "--cachekey", "bTheory"]
+      val _ = rm_rf root
+    in
+      if old_key <> "" andalso key <> "" andalso key <> old_key andalso
+         key = query then OK ()
+      else die ("Expected a new stamp matching the regenerated inputs: " ^ log)
+    end
+
+val _ = List.app check_generated_source ["-j1", "-j2"]
+
 (* ------------------------------------------------------------ *)
 (* Cleanup                                                       *)
 (* ------------------------------------------------------------ *)

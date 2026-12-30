@@ -86,8 +86,8 @@ fun command_compare (NoCmd, NoCmd) = EQUAL
   | command_compare (BuiltInCmd _, SomeCmd _) = GREATER
   | command_compare (BuiltInCmd (b1,_), BuiltInCmd (b2,_)) = bic_compare(b1,b2)
 
-(* file_hashes memoises SHA1.sha1_file results during a Holmake
-   invocation.  Lives on the dep graph because the graph already
+(* file_hashes memoises SHA1.sha1_file results within the status pass
+   or one producer's key calculation.  Lives on the dep graph because it
    threads through every place that needs to ask "what's this dep
    file's hash?", and because (in shape) it's keyed by the same
    [dep] identifier the graph uses for target_map.  Plain dict, no
@@ -710,10 +710,10 @@ fun assign_statuses decide (g0 : 'a t) =
                              else g)
                          g order
     in
-      (* Nothing has been built at this point, whatever the walk's
-         placeholder upgrades may have counted along the way. *)
+      (* No theories have been built.  Discard hashes from the status pass
+         because producers may read these files after a dependency rebuild. *)
       {nodes = #nodes g, target_map = #target_map g,
-       command_map = #command_map g, file_hashes = #file_hashes g,
+       command_map = #command_map g, file_hashes = Map.mkDict hm_target.compare,
        theories_built = 0}
     end
 
