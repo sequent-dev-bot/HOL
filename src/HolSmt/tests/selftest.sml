@@ -4856,6 +4856,40 @@ fun replay_cpc_fixture (assumptions, goal) make_steps =
 
 val _ = block (fn () =>
   let
+    val premises = [``(p \/ p) \/ (p \/ p)``]
+    val goal = ``p:bool``
+    fun replay first second =
+      replay_cpc_fixture (premises, goal) (Lib.K
+        ("(declare-const p Bool)(declare-const q Bool)" ^
+         "(assume @a (or (or p p) (or p p)))(assume @neg (not p))" ^
+         "(step @first" ^ first ^ " :rule factoring :premises (@a))" ^
+         "(step @second" ^ second ^ " :rule factoring :premises (@first))" ^
+         "(step @end false :rule contra :premises (@second @neg))"))
+    fun check (label, first, second) =
+      let
+        val _ = testutils.tprint label
+        val theorem = replay first second
+        val _ = check_oracle_tags label theorem
+      in
+        if Thm.concl theorem ~~ goal andalso
+           HOLset.equal (Thm.hypset theorem,
+             HOLset.addList (Term.empty_tmset, premises))
+        then testutils.OK () else die "unexpected factoring sequent"
+      end
+    val _ = check ("Consecutive CPC factoring without conclusions", "", "")
+    val _ = check
+      ("Consecutive CPC factoring with conclusions", " (or p p)", " p")
+    val _ = testutils.tprint "CPC factoring rejects a wrong conclusion"
+  in
+    (ignore (replay " (or p p)" " q"); die "accepted wrong conclusion")
+    handle Feedback.HOL_ERR err =>
+      if String.isSubstring "printed conclusion mismatch"
+          (Feedback.message_of err)
+      then testutils.OK () else raise Feedback.HOL_ERR err
+  end)
+
+val _ = block (fn () =>
+  let
     fun check (label, quantifier, rule, (source, target)) =
       let
         val _ = testutils.tprint label

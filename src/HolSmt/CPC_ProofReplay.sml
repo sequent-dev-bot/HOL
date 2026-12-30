@@ -607,6 +607,16 @@ local
        Library.term_to_string (Thm.concl theorem) ^ "; located=" ^
        Library.term_to_string (#term located))
 
+  fun clause_occurrence_result name theorem
+      (occurrences : located_term list) =
+    let
+      val provenance = case occurrences of
+          [] => AtomicProvenance
+        | [literal] => #provenance literal
+        | _ => ApplicationProvenance ("or", List.map #provenance occurrences)
+    in located_result name theorem
+      {term = Thm.concl theorem, provenance = provenance} end
+
   type state = {
     asserted_hyps : Term.term HOLset.set,
     scope_hyps : Term.term list,
@@ -6303,12 +6313,13 @@ local
                 else [term]
             in SmtClause.from_literals literals theorem end
       fun unique [] = []
-        | unique (literal :: rest) = literal ::
-            unique (List.filter (not o Term.aconv literal) rest)
-      val literals = SmtClause.literals premise
-    in
-      valOf (SmtClause.align (unique literals) premise)
-    end
+        | unique ((literal : located_term) :: rest) = literal ::
+            unique (List.filter (not o Term.aconv (#term literal) o #term) rest)
+      val survivors = unique (resolution_occurrences
+        (step_located premise_step) (SmtClause.literals premise))
+      val result = valOf (SmtClause.align (List.map #term survivors) premise)
+    in clause_occurrence_result "factoring" (SmtClause.theorem result)
+      survivors end
 
   (* The laws are stated over p and q; replay instantiates both at once. *)
   val binary_clause_laws =
@@ -15684,15 +15695,7 @@ local
                 SOME operands => operands
               | NONE => semantic stop (#term source)
             end
-          fun project term (occurrences : located_term list) : located_term =
-            case occurrences of
-              [] => {term = term, provenance = AtomicProvenance}
-            | [literal] => {term = term, provenance = #provenance literal}
-            | _ => {term = term, provenance = ApplicationProvenance
-                ("or", List.map #provenance occurrences)}
-          fun finish theorem occurrences =
-            located_result name theorem
-              (project (Thm.concl theorem) occurrences)
+          val finish = clause_occurrence_result name
           fun binary () =
             case (located_args, premise_steps) of
               ([polarity, term], [first, second]) =>
@@ -16051,9 +16054,7 @@ local
                    | exact => exact
                in exact_result provenance theorem end
            | HImpliesElim => opaque ( replay_implies_elim prems)
-           | HFactoring =>
-               clause_result "factoring has explicit occurrences"
-                 (replay_factoring premise_steps)
+           | HFactoring => replay_factoring premise_steps
            | HReordering =>
                let
                  val direct = case (premise_steps, located_args) of
@@ -16382,7 +16383,15 @@ local
       val (result, theorem) =
         (let
            val result = dispatch ()
-         in (result, result_theorem result) end)
+           val theorem = result_theorem result
+           fun check_factoring (located : located_term) =
+             if Term.aconv (Thm.concl theorem) (#term located) then ()
+             else raise ERR "factoring" "printed conclusion mismatch"
+           val _ = if handler = HFactoring then
+               Option.app check_factoring
+                 (read_target (Option.map Susp.force) printed)
+             else ()
+         in (result, theorem) end)
         handle Conv.UNCHANGED =>
           raise ERR "replay_step"
             ("CPC step " ^ id ^ " (rule " ^ #name rule ^
