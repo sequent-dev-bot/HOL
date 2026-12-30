@@ -517,22 +517,33 @@ local
   fun unavailable_occurrence reason term : located_term =
     {term = term, provenance = UnavailableProvenance reason}
 
-  fun resolution_occurrences ({provenance, ...} : located_term)
-      terms =
-    let
-      fun missing t = unavailable_occurrence
-        "clause lacks child occurrence provenance" t
-    in
+  fun attach_occurrences reason terms children =
+    ListPair.mapEq (fn (t, p) => {term = t, provenance = p}) (terms, children)
+    handle ListPair.UnequalLengths =>
+      List.map (unavailable_occurrence reason) terms
+
+  fun source_operands rule ({provenance, ...} : located_term) terms =
+    let val children = case provenance of
+        ApplicationProvenance (_, children) => children
+      | ConjunctionProvenance (_, children) => children
+      | EqualityProvenance (left, right) => [left, right]
+      | _ => []
+    in attach_occurrences (rule ^ " lacks operand provenance")
+      terms children end
+
+  fun negate_occurrence ({term, provenance} : located_term) : located_term =
+    {term = boolSyntax.mk_neg term,
+     provenance = ApplicationProvenance ("not", [provenance])}
+
+  fun resolution_occurrences ({provenance, ...} : located_term) terms =
+    let val reason = "clause lacks child occurrence provenance" in
       case provenance of
         ApplicationProvenance ("or", operands) =>
-          (ListPair.mapEq (fn (t, p) => {term = t, provenance = p})
-             (terms, operands)
-           handle ListPair.UnequalLengths => List.map missing terms)
+          attach_occurrences reason terms operands
       | _ =>
           case terms of
-            [] => []
-          | [only] => [{term = only, provenance = provenance}]
-          | _ => List.map missing terms
+            [only] => [{term = only, provenance = provenance}]
+          | _ => List.map (unavailable_occurrence reason) terms
     end
 
   fun replayed_step name (result : replay_result) : replayed_step =
@@ -558,14 +569,6 @@ local
     if not (Term.aconv (Thm.concl theorem) (#term located)) then NONE
     else Option.map (fn literals => SmtClause.from_literals literals theorem)
       (source_clause_literals located)
-
-  fun clause_result reason clause : replay_result =
-    let val theorem = SmtClause.theorem clause in
-      {thm = theorem,
-       located = {term = Thm.concl theorem,
-         provenance = UnavailableProvenance reason},
-       clause = SOME clause}
-    end
 
   fun exact_result provenance theorem : replay_result =
     let
@@ -608,14 +611,20 @@ local
        Library.term_to_string (#term located))
 
   fun clause_occurrence_result name theorem
-      (occurrences : located_term list) =
-    let
-      val provenance = case occurrences of
-          [] => AtomicProvenance
-        | [literal] => #provenance literal
-        | _ => ApplicationProvenance ("or", List.map #provenance occurrences)
-    in located_result name theorem
-      {term = Thm.concl theorem, provenance = provenance} end
+      (occurrences : located_term list) : replay_result =
+    case occurrences of
+      [literal] => located_result name theorem literal
+    | _ =>
+        let
+          val clause = SmtClause.from_literals
+            (List.map #term occurrences) theorem
+          val provenance = if null occurrences then AtomicProvenance
+            else ApplicationProvenance ("or", List.map #provenance occurrences)
+        in
+          {thm = theorem,
+           located = {term = Thm.concl theorem, provenance = provenance},
+           clause = SOME clause}
+        end
 
   type state = {
     asserted_hyps : Term.term HOLset.set,
@@ -6282,13 +6291,20 @@ local
     val (antecedent, consequent) =
       boolSyntax.dest_imp (boolSyntax.lhs (Thm.concl law))
   in
-    fun replay_implies_elim prems =
+    fun replay_implies_elim premise_steps =
       let
-        val premise = expect_one_premise "implies_elim" prems
+        val step = expect_one_premise "implies_elim" premise_steps
+        val premise = step_theorem step
         val (left, right) = boolSyntax.dest_imp (Thm.concl premise)
+        val theorem = Thm.EQ_MP (Thm.INST
+          [{redex = antecedent, residue = left},
+           {redex = consequent, residue = right}] law) premise
       in
-        Thm.EQ_MP (Thm.INST [{redex = antecedent, residue = left},
-          {redex = consequent, residue = right}] law) premise
+        case source_operands "implies_elim" (step_located step)
+          [left, right] of
+          [antecedent, consequent] => clause_occurrence_result "implies_elim"
+            theorem [negate_occurrence antecedent, consequent]
+        | _ => raise ERR "implies_elim" "expected two operands"
       end
   end
 
@@ -6314,7 +6330,8 @@ local
             in SmtClause.from_literals literals theorem end
       fun unique [] = []
         | unique ((literal : located_term) :: rest) = literal ::
-            unique (List.filter (not o Term.aconv (#term literal) o #term) rest)
+            unique
+              (List.filter (not o Term.aconv (#term literal) o #term) rest)
       val survivors = unique (resolution_occurrences
         (step_located premise_step) (SmtClause.literals premise))
       val result = valOf (SmtClause.align (List.map #term survivors) premise)
@@ -6972,21 +6989,22 @@ local
                 (intSyntax.dest_injected (#term index_tm))))
         | _ => raise ERR name ("expected " ^ connective ^ " and index")
       val operands = connective_operands aggregate
-      val aggregate = #term aggregate
-      val selected = List.nth (operands, index)
+      val selected = List.nth (source_operands name aggregate operands, index)
         handle Subscript => raise ERR name
           ("CPC " ^ name ^ " index is outside the " ^ connective)
+      val aggregate_term = #term aggregate
+      val selected_term = #term selected
     in
       if is_conjunction then
         (Conv.CONV_RULE (Conv.REWR_CONV boolTheory.IMP_DISJ_THM)
-           (Thm.DISCH aggregate
-              (Library.conj_elim (Thm.ASSUME aggregate, selected))),
-         [boolSyntax.mk_neg aggregate, selected])
+           (Thm.DISCH aggregate_term
+              (Library.conj_elim (Thm.ASSUME aggregate_term, selected_term))),
+         [negate_occurrence aggregate, selected])
       else
         (clause_from_implication
-           (Thm.DISCH selected
-              (disjunction_from_operand operands selected)),
-         [aggregate, boolSyntax.mk_neg selected])
+           (Thm.DISCH selected_term
+              (disjunction_from_operand operands selected_term)),
+         [aggregate, negate_occurrence selected])
     end
 
   fun replay_cnf_with_literals "cnf_and_pos" args =
@@ -6996,9 +7014,15 @@ local
     | replay_cnf_with_literals name (located_args : located_term list) =
     let
       val args = List.map #term located_args
-      fun implication tm = boolSyntax.dest_imp tm
-      fun equality tm = boolSyntax.dest_eq tm
-      fun neg tm = boolSyntax.mk_neg tm
+      fun binary dest (source : located_term) =
+        let val (left, right) = dest (#term source) in
+          case source_operands name source [left, right] of
+            [left, right] => (left, right)
+          | _ => raise ERR name "expected two operands"
+        end
+      val implication = binary boolSyntax.dest_imp
+      val equality = binary boolSyntax.dest_eq
+      val neg = negate_occurrence
       fun xor tm =
         case boolSyntax.strip_comb tm of
           (head, [left, right]) =>
@@ -7007,9 +7031,19 @@ local
             then (left, right)
             else raise ERR name "expected XOR"
         | _ => raise ERR name "expected binary XOR"
-      fun ite tm = boolSyntax.dest_cond tm
+      fun ite (source : located_term) =
+        let val (condition, then_term, else_term) =
+          boolSyntax.dest_cond (#term source)
+        in
+          case source_operands name source [condition, then_term, else_term] of
+            [condition, then_term, else_term] =>
+              (condition, then_term, else_term)
+          | _ => raise ERR name "expected three conditional operands"
+        end
+      fun connective source =
+        source_operands name source (connective_operands source)
       val literals =
-        case (name, args) of
+        case (name, located_args) of
           ("cnf_implies_neg1", [imp]) =>
             let val (left, _) = implication imp in [imp, left] end
         | ("cnf_implies_neg2", [imp]) =>
@@ -7018,10 +7052,9 @@ local
             let val (left, right) = implication imp
             in [neg imp, neg left, right] end
         | ("cnf_and_neg", [conjunction]) =>
-            conjunction ::
-              List.map neg (connective_operands (List.hd located_args))
+            conjunction :: List.map neg (connective conjunction)
         | ("cnf_or_pos", [disjunction]) =>
-            neg disjunction :: connective_operands (List.hd located_args)
+            neg disjunction :: connective disjunction
         | ("cnf_equiv_neg1", [eq]) =>
             let val (left, right) = equality eq
             in [eq, left, right] end
@@ -7035,16 +7068,16 @@ local
             let val (left, right) = equality eq
             in [neg eq, left, neg right] end
         | ("cnf_xor_pos1", [x]) =>
-            let val (left, right) = xor x
+            let val (left, right) = binary xor x
             in [neg x, left, right] end
         | ("cnf_xor_pos2", [x]) =>
-            let val (left, right) = xor x
+            let val (left, right) = binary xor x
             in [neg x, neg left, neg right] end
         | ("cnf_xor_neg1", [x]) =>
-            let val (left, right) = xor x
+            let val (left, right) = binary xor x
             in [x, neg left, right] end
         | ("cnf_xor_neg2", [x]) =>
-            let val (left, right) = xor x
+            let val (left, right) = binary xor x
             in [x, left, neg right] end
         | ("cnf_ite_pos1", [if_term]) =>
             let val (condition, then_term, _) = ite if_term
@@ -7102,7 +7135,7 @@ local
       else if name = "cnf_or_pos" then
         schematic_nary_clause boolSyntax.list_mk_disj false
       else if String.isPrefix "cnf_equiv_" name then
-        binary_clause equality
+        binary_clause boolSyntax.dest_eq
       else if String.isPrefix "cnf_xor_" name then
         binary_clause xor
       else
@@ -7114,7 +7147,8 @@ local
             Tactical.THEN (Tactic.COND_CASES_TAC, tautLib.TAUT_TAC))
         in
           schematic (if String.isPrefix "cnf_ite_" name then prove_ite
-            else tautology name) operands (mk_disj_terms literals)
+            else tautology name) operands
+              (mk_disj_terms (List.map #term literals))
         end
     in (theorem, literals) end
 
@@ -15591,9 +15625,7 @@ local
           fun annotation (polarity : located_term) (pivot : located_term) =
             let
               val sign = annotated (#term polarity) (#term pivot)
-              val negative = {term = boolSyntax.mk_neg (#term pivot),
-                provenance = ApplicationProvenance ("not",
-                  [#provenance pivot])}
+              val negative = negate_occurrence pivot
               val pair =
                 if #positive sign then (pivot, negative)
                 else (negative, pivot)
@@ -16053,7 +16085,7 @@ local
                          (Thm.concl theorem)
                    | exact => exact
                in exact_result provenance theorem end
-           | HImpliesElim => opaque ( replay_implies_elim prems)
+           | HImpliesElim => replay_implies_elim premise_steps
            | HFactoring => replay_factoring premise_steps
            | HReordering =>
                let
@@ -16102,8 +16134,7 @@ local
            | HCnf =>
                let val (theorem, literals) =
                  replay_cnf_with_literals (#name rule) located_args
-               in clause_result "CPC CNF clause has explicit occurrences"
-                 (SmtClause.from_literals literals theorem) end
+               in clause_occurrence_result (#name rule) theorem literals end
            | HNotEquivElim1 =>
                opaque (replay_not_equiv_elim1 prems)
            | HNotEquivElim2 =>
@@ -16223,7 +16254,16 @@ local
            | HArithMinLt2 => opaque ( replay_arith_min_lt2 args)
            | HIntTightLb => opaque ( replay_int_tight_lb prems)
            | HIntTightUb => opaque ( replay_int_tight_ub prems)
-           | HModusPonens => opaque (replay_modus_ponens prems)
+           | HModusPonens =>
+               let val theorem = replay_modus_ponens prems in
+                 case premise_steps of
+                   [_, implication] =>
+                     (case step_provenance implication of
+                        ApplicationProvenance ("=>", [_, consequent]) =>
+                          exact_result consequent theorem
+                      | _ => opaque theorem)
+                 | _ => opaque theorem
+               end
            | HArithSumUb => opaque ( replay_arith_sum_ub prems)
            | HArithMultAbsComparison => opaque (
                replay_arith_mult_abs_comparison prems)

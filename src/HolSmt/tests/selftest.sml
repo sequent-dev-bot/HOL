@@ -4860,11 +4860,12 @@ val _ = block (fn () =>
     val goal = ``p:bool``
     fun replay first second =
       replay_cpc_fixture (premises, goal) (Lib.K
-        ("(declare-const p Bool)(declare-const q Bool)" ^
+        ("(declare-const p Bool)" ^
          "(assume @a (or (or p p) (or p p)))(assume @neg (not p))" ^
          "(step @first" ^ first ^ " :rule factoring :premises (@a))" ^
          "(step @second" ^ second ^ " :rule factoring :premises (@first))" ^
-         "(step @end false :rule contra :premises (@second @neg))"))
+         "(step @end :rule resolution :premises (@second @neg) " ^
+         ":args (true p))"))
     fun check (label, first, second) =
       let
         val _ = testutils.tprint label
@@ -4881,11 +4882,64 @@ val _ = block (fn () =>
       ("Consecutive CPC factoring with conclusions", " (or p p)", " p")
     val _ = testutils.tprint "CPC factoring rejects a wrong conclusion"
   in
-    (ignore (replay " (or p p)" " q"); die "accepted wrong conclusion")
+    (ignore (replay " (or p p)" " (or p p)");
+     die "accepted wrong conclusion")
     handle Feedback.HOL_ERR err =>
       if String.isSubstring "printed conclusion mismatch"
           (Feedback.message_of err)
       then testutils.OK () else raise Feedback.HOL_ERR err
+  end)
+
+val _ = block (fn () =>
+  let
+    fun check (label, (premises, goal), pivot, make_steps) printed =
+      let
+        val label = label ^ (if printed then " with conclusions"
+                             else " without conclusions")
+        val _ = testutils.tprint label
+        fun target expression = if printed then " " ^ expression else ""
+        val steps = "(declare-const p Bool)(declare-const q Bool)" ^
+          "(declare-const r Bool)(assume @neg (not " ^ pivot ^ "))" ^
+          make_steps target ^
+          "(step @end :rule resolution :premises (@factor @neg) " ^
+          ":args (true " ^ pivot ^ "))"
+        val theorem = replay_cpc_fixture (premises, goal) (Lib.K steps)
+        val _ = check_oracle_tags label theorem
+      in
+        if Thm.concl theorem ~~ goal andalso
+           HOLset.equal (Thm.hypset theorem,
+             HOLset.addList (Term.empty_tmset, premises))
+        then testutils.OK () else die "unexpected factoring sequent"
+      end
+    val mp =
+      ("CPC factoring after modus ponens",
+       ([``r:bool``, ``r ==> ((p \/ p) \/ (p \/ p))``], ``p \/ p``),
+       "(or p p)",
+       fn target => "(assume @r r)" ^
+         "(assume @imp (=> r (or (or p p) (or p p))))" ^
+         "(step @source" ^ target "(or (or p p) (or p p))" ^
+         " :rule modus_ponens :premises (@r @imp))" ^
+         "(step @factor" ^ target "(or p p)" ^
+         " :rule factoring :premises (@source))")
+    val disj = "(or p p (or q q))"
+    val outer = "(or " ^ disj ^ " " ^ disj ^ ")"
+    val contracted = "(or p (or q q))"
+    val cnf =
+      ("CPC factoring after resolving a CNF clause",
+       ([``(p \/ p \/ (q \/ q)) \/ (p \/ p \/ (q \/ q))``],
+        ``p \/ (q \/ q)``), contracted,
+       fn target => "(assume @a " ^ outer ^ ")" ^
+         "(step @cnf" ^ target ("(or (not " ^ outer ^ ") " ^
+           disj ^ " " ^ disj ^ ")") ^ " :rule cnf_or_pos :args (" ^
+           outer ^ "))" ^
+         "(step @source" ^ target outer ^
+         " :rule resolution :premises (@a @cnf) :args (true " ^ outer ^ "))" ^
+         "(step @first" ^ target disj ^
+         " :rule factoring :premises (@source))" ^
+         "(step @factor" ^ target contracted ^
+         " :rule factoring :premises (@first))")
+  in
+    List.app (fn fixture => List.app (check fixture) [false, true]) [mp, cnf]
   end)
 
 val _ = block (fn () =>
