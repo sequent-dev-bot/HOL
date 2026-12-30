@@ -5048,7 +5048,8 @@ val _ = block (fn () =>
            resolve "source" "@right @left" "false" left)
       end
     val inequivalence =
-      ("not_equiv_elim1", [``~(r <=> ((p \/ p) \/ (p \/ p)))``, ``~r``],
+      ("not_equiv_elim1",
+       [``~(r <=> ((p \/ p) \/ (p \/ p)))``, boolSyntax.mk_neg ``r:bool``],
        carry, fn _ => assume "nr" "(not r)" ^
          assume "neq" ("(not (= r " ^ repeated ^ "))") ^
          step "clause" "" "not_equiv_elim1" "@neq" ^
