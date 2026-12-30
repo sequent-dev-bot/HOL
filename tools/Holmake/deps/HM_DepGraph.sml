@@ -342,7 +342,13 @@ fun refresh_imports diag (n, nI : 'a nodeInfo) g =
                     SOME edge => (edge::edges,missing)
                   | NONE => (edges,d::missing)
             val (edges, unknown) = List.foldr add (kept,[]) added
-            val changed = not (null added) orelse
+            (* A missing source had no initial scan. Even an empty
+               final scan may replace imports in an existing object. *)
+            val generated =
+                case target_node g (localFile src) of
+                    SOME sn => not (isSome (#mtime (valOf (peeknode g sn))))
+                  | NONE => false
+            val changed = generated orelse not (null added) orelse
                           length kept <> length (#dependencies nI)
             val _ = if changed then invalidate_depfile src else ()
             val {target,command,status,seqnum,phony,dir,extra,mtime,
