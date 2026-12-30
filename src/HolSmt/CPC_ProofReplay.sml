@@ -506,6 +506,7 @@ local
   type replayed_step = {
     rule_name : string,
     result : replay_result,
+    exact : bool,
     occurrences : located_term list option Susp.susp,
     refutation : (Thm.thm * Term.term list) option ref
   }
@@ -564,8 +565,8 @@ local
           | _ => List.map (unavailable_occurrence reason) terms
     end
 
-  fun replayed_step name (result : replay_result) : replayed_step =
-    {rule_name = name, result = result,
+  fun replayed_step name exact (result : replay_result) : replayed_step =
+    {rule_name = name, result = result, exact = exact,
      occurrences = Susp.delay (fn () => Option.map
        (resolution_occurrences (#located result) o SmtClause.literals)
        (#clause result)),
@@ -719,7 +720,7 @@ local
         } end
       end
 
-  fun cache_step state id rule_name (result : replay_result) =
+  fun cache_step state id rule_name exact (result : replay_result) =
   let
     val stats = #cache_stats state
     val () = #step_cardinality stats := !(#step_cardinality stats) + 1
@@ -742,7 +743,7 @@ local
     private_const_hyps = #private_const_hyps state,
     translation_definitions = #translation_definitions state,
     steps = Redblackmap.insert (#steps state, id,
-      replayed_step rule_name result),
+      replayed_step rule_name exact result),
     thm_cache = #thm_cache state,
     cache_stats = stats
   } end
@@ -1107,7 +1108,8 @@ local
       fun transport bindings =
         let
           val memo = SmtPointerTable.new
-            {hint = SmtReplayImport.pointer_code 8, initial = 7, plateau = 4093}
+            {hint = SmtReplayImport.pointer_code 8, initial = 7,
+             plateau = 4093}
           fun visit term provenance =
             let
               val entries = Option.getOpt
@@ -5445,8 +5447,8 @@ local
             case (rule, literals) of
               (Plan.NotImpliesElim1,
                [{term, provenance = UnavailableProvenance reason}]) =>
-                 exact_result (conjunction_free_semantic_provenance reason term)
-                   theorem
+                 exact_result
+                   (conjunction_free_semantic_provenance reason term) theorem
             | _ => clause_occurrence_result name theorem literals
           end
       end
@@ -5495,7 +5497,8 @@ local
           boolSyntax.dest_imp (step_located step)
         val theorem = Thm.EQ_MP (Thm.INST
           [{redex = antecedent, residue = #term left},
-           {redex = consequent, residue = #term right}] law) (step_theorem step)
+           {redex = consequent, residue = #term right}] law)
+          (step_theorem step)
       in
         clause_occurrence_result "implies_elim"
           theorem [negate_occurrence left, right]
@@ -6130,6 +6133,42 @@ local
       handle Feedback.HOL_ERR _ =>
         derive (Rewrite.PURE_REWRITE_RULE
           [Thm.CONJUNCT1 boolTheory.NOT_CLAUSES] premise)
+    end
+
+  (* When a preceding rule omitted its boundaries, the checked term still
+     fixes the distinct disjuncts and their first-occurrence order. *)
+  fun recover_factoring premise (target : located_term) =
+    let
+      fun disjuncts root =
+        let
+          fun walk [] seen leaves = (seen, List.rev leaves)
+            | walk (current :: rest) seen leaves =
+                if HOLset.member (seen, current) then walk rest seen leaves
+                else
+                  let val seen = HOLset.add (seen, current) in
+                    case Lib.total boolSyntax.dest_disj current of
+                      SOME (left, right) => walk (left :: right :: rest)
+                        seen leaves
+                    | NONE => walk rest seen (current :: leaves)
+                  end
+        in walk [root] Term.empty_tmset [] end
+      fun distinct [] = true
+        | distinct (literal :: rest) =
+            not (List.exists (Term.aconv literal) rest) andalso distinct rest
+      val source = Thm.concl premise
+      val term = #term target
+      val (source_terms, source_leaves) = disjuncts source
+      val (_, target_leaves) = disjuncts term
+      val literals = Option.getOpt (source_clause_literals target, [term])
+      val singleton = not (Term.aconv source term) andalso
+        HOLset.member (source_terms, term)
+    in
+      if (singleton orelse distinct literals) andalso
+         ListPair.allEq (fn (l, r) => Term.aconv l r)
+           (source_leaves, target_leaves)
+      then located_result "factoring" (replay_reordering [premise] [term])
+        target
+      else raise ERR "factoring" "printed conclusion mismatch"
     end
 
   fun replay_normalized_reordering canon prems target =
@@ -13353,25 +13392,44 @@ local
            (case args_error of
               NONE => ""
             | SOME reason => "; " ^ reason))
-      val (result, theorem) =
+      val (result, exact) =
         (let
            val result = dispatch ()
            val theorem = result_theorem result
-           fun check_factoring (located : located_term) =
-             if Term.aconv (Thm.concl theorem) (#term located) then ()
-             else raise ERR "factoring" "printed conclusion mismatch"
-           val _ = if handler = HFactoring then
-               Option.app check_factoring
-                 (read_target (Option.map Susp.force) printed)
-             else ()
-         in (result, theorem) end)
+           fun agrees (located : located_term) =
+             Term.aconv (Thm.concl theorem) (#term located)
+           val ambiguous = needs_provenance (Thm.concl theorem)
+           val exact = List.all #exact premise_steps andalso
+             (not ambiguous orelse isSome (#clause result))
+           fun adopt located =
+             (located_result (#name rule) theorem located, true)
+           fun check_factoring (premise : replayed_step) target =
+             if agrees target then adopt target
+             else if #exact premise then
+               raise ERR "factoring" "printed conclusion mismatch"
+             else (recover_factoring (step_theorem premise) target, true)
+         in
+           if handler = HFactoring then
+             (case read_target (Option.map Susp.force) printed of
+                SOME target => check_factoring
+                  (expect_one_premise "factoring" premise_steps) target
+              | NONE => (result, exact))
+           else if ambiguous andalso not exact then
+             ((case Option.map Susp.force printed of
+                 SOME target => if agrees target then adopt target
+                                else (result, exact)
+               | NONE => (result, exact))
+              handle Feedback.HOL_ERR _ => (result, exact))
+           else (result, exact)
+         end)
         handle Conv.UNCHANGED =>
           raise ERR "replay_step"
             ("CPC step " ^ id ^ " (rule " ^ #name rule ^
              ") failed: proof-producing conversion reported unchanged")
         | TargetError holerr => report holerr
         | Feedback.HOL_ERR holerr => report holerr
-      val state = cache_step state_after id (#name rule) result
+      val theorem = result_theorem result
+      val state = cache_step state_after id (#name rule) exact result
     in
       (if theorem_cache_enabled state then cache_thm state theorem else state,
        theorem)
@@ -13598,13 +13656,13 @@ local
         | [ASSUME (id, {term, provenance})] =>
             let
               val thm = Thm.ASSUME term
-              val state = cache_step (assert_hyp state term) id "assume"
+              val state = cache_step (assert_hyp state term) id "assume" true
                 (exact_result provenance thm)
             in (state, thm) end
         | ASSUME (id, {term, provenance}) :: rest =>
             let
               val thm = Thm.ASSUME term
-              val state = cache_step (assert_hyp state term) id "assume"
+              val state = cache_step (assert_hyp state term) id "assume" true
                 (exact_result provenance thm)
               val state = discard_unreferenced state id
             in loop state rest end
@@ -13612,13 +13670,13 @@ local
             let
               val thm = Thm.ASSUME term
               val state = cache_step (push_scope_hyp state located) id
-                "assume-push" (exact_result provenance thm)
+                "assume-push" true (exact_result provenance thm)
             in (state, thm) end
         | ASSUME_PUSH (id, located as {term, provenance}) :: rest =>
             let
               val thm = Thm.ASSUME term
               val state = cache_step (push_scope_hyp state located) id
-                "assume-push" (exact_result provenance thm)
+                "assume-push" true (exact_result provenance thm)
               val state = discard_unreferenced state id
             in loop state rest end
         | [STEP step] =>

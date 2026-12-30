@@ -4985,23 +4985,30 @@ val _ = block (fn () =>
       let
         val (_, names) = SmtLib.translation_dicts translation
         fun declare symbol =
-          case Redblackmap.peek (names, (Term.mk_var (symbol, Type.bool), 0)) of
+          case Redblackmap.peek
+            (names, (Term.mk_var (symbol, Type.bool), 0)) of
             NONE => "(declare-const " ^ symbol ^ " Bool)"
           | SOME emitted =>
               if emitted = symbol then ""
               else "(define " ^ symbol ^ " () " ^ emitted ^ ")"
       in String.concat (List.map declare ["p", "q", "r", "s"]) end
-    fun check (rule, premises, (goal, pivot), proof) printed =
+    fun replay printed_factor (premises, (goal, pivot), proof) printed =
+      let
+        fun target rhs = if printed then " " ^ rhs else ""
+        fun input translation = declarations translation ^
+          assume "neg" ("(not " ^ pivot ^ ")") ^ proof target ^
+          step "factor" (if printed_factor then " " ^ pivot else target pivot)
+            "factoring" "@source" ^
+          (if printed_factor then step "end" " false" "contra" "@factor @neg"
+           else resolve "end" "@factor @neg" "true" pivot)
+      in replay_cpc_fixture (premises, goal) input end
+    fun check printed_factor (rule, premises, result as (goal, _), proof)
+        printed =
       let
         val label = "CPC factoring after " ^ rule ^
           (if printed then " with conclusions" else " without conclusions")
         val _ = testutils.tprint label
-        fun target rhs = if printed then " " ^ rhs else ""
-        fun input translation = declarations translation ^
-          assume "neg" ("(not " ^ pivot ^ ")") ^ proof target ^
-          step "factor" (target pivot) "factoring" "@source" ^
-          resolve "end" "@factor @neg" "true" pivot
-        val theorem = replay_cpc_fixture (premises, goal) input
+        val theorem = replay printed_factor (premises, result, proof) printed
         val _ = check_oracle_tags label theorem
       in
         if Thm.concl theorem ~~ goal andalso
@@ -5060,9 +5067,85 @@ val _ = block (fn () =>
          "(step @partial :rule instantiate :premises (@quant) :args (q))" ^
          "(step @source" ^ target repeated ^
          " :rule instantiate :premises (@partial) :args ((or p p)))")
+    fun disj (left, right) = "(or " ^ left ^ " " ^ right ^ ")"
+    val nested_term = ``(p \/ p) \/ (p \/ p)``
+    fun from_true target id form =
+      assume "a" form ^
+      step "intro" (target ("(= " ^ form ^ " true)")) "true_intro" "@a" ^
+      step id (target form) "true_elim" "@intro"
+    val opaque = ("true_elim", [nested_term], carry,
+      fn target => from_true target "source" repeated)
+    val mixed =
+      ("an omitted factoring result", [nested_term], (``p:bool``, "p"),
+      fn target => from_true target "first" repeated ^
+        step "source" "" "factoring" "@first")
+    fun substitute target id body argument result =
+      assume "quant" ("(forall ((x Bool)) " ^ body ^ ")") ^
+      "(step @" ^ id ^ target result ^ " :rule instantiate " ^
+      ":premises (@quant) :args (" ^ argument ^ "))"
+    val packed =
+      let val arg = "(or p p (or q q))" in
+        ("list-packed instantiation", [``!x:bool. x \/ x``],
+         (``p \/ (q \/ q)``, "(or p (or q q))"),
+         fn target => substitute target "first" "(or x x)"
+           ("(@list " ^ arg ^ ")") (disj (arg, arg)) ^
+           step "source" (" " ^ arg) "factoring" "@first")
+      end
+    val reglan =
+      let
+        val r = "(= re.none re.all)"
+        val term =
+          ``smtstring$reglan_equiv smtstring$reglan_none smtstring$reglan_all``
+        fun pair f left right =
+          let val item = f (left, right) in f (item, item) end
+        val x = ``x:bool``
+        val quant = boolSyntax.mk_forall (x, pair boolSyntax.mk_disj term x)
+      in
+        ("RegLan instantiation", [quant],
+         (boolSyntax.mk_disj (term, ``p:bool``), disj (r, "p")),
+         fn target => substitute target "source" (pair disj r "x") "p"
+           (pair disj r "p"))
+      end
+    val compact =
+      let
+        fun dup f 0 x = x
+          | dup f n x = let val t = dup f (n - 1) x in f (t, t) end
+        val x = ``x:bool``
+        val quant = boolSyntax.mk_forall (x, dup boolSyntax.mk_disj 5 x)
+      in
+        ("compact instantiation", [quant],
+         (dup boolSyntax.mk_disj 4 ``p:bool``, dup disj 4 "p"),
+         fn target => substitute target "source" (dup disj 5 "x") "p"
+           (dup disj 5 "p"))
+      end
+    val resolved =
+      ("resolving an opaque clause",
+       [``r \/ ((p \/ p) \/ (p \/ p))``, ``~r \/ s \/ s``],
+       (boolSyntax.mk_disj (nested_term, ``s:bool``), disj (repeated, "s")),
+       fn target => from_true target "left" (disj ("r", repeated)) ^
+         assume "right" "(or (not r) s s)" ^
+         "(step @source" ^ target ("(or " ^ repeated ^ " s s)") ^
+         " :rule resolution :premises (@left @right) :args (true r))")
+    fun reject label result proof =
+      let
+        val _ = testutils.tprint label
+        val refused = (replay true ([nested_term], result, proof) false; false)
+          handle Feedback.HOL_ERR e =>
+            String.isSubstring "printed conclusion mismatch"
+              (Feedback.message_of e)
+      in
+        if refused then testutils.OK () else die "accepted wrong conclusion"
+      end
   in
-    List.app (fn fixture => List.app (check fixture) [false, true])
-      [scope false, scope true, mp, implies, xor, inequivalence, instantiate]
+    List.app (fn fixture => List.app (check false fixture) [false, true])
+      [scope false, scope true, mp, implies, xor, inequivalence, instantiate];
+    List.app (fn fixture => List.app (check true fixture) [false, true])
+      [opaque, mixed, packed, reglan, compact, resolved];
+    reject "CPC factoring must keep an exact nested literal" (``p:bool``, "p")
+      (fn _ => assume "source" repeated);
+    reject "CPC factoring must preserve the inexact clause's disjuncts"
+      (``p \/ q``, "(or p q)")
+      (fn target => from_true target "source" repeated)
   end)
 
 val _ = block (fn () =>
