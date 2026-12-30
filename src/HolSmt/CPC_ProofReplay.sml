@@ -523,13 +523,33 @@ local
       List.map (unavailable_occurrence reason) terms
 
   fun source_operands rule ({provenance, ...} : located_term) terms =
-    let val children = case provenance of
-        ApplicationProvenance (_, children) => children
-      | ConjunctionProvenance (_, children) => children
-      | EqualityProvenance (left, right) => [left, right]
-      | _ => []
-    in attach_occurrences (rule ^ " lacks operand provenance")
-      terms children end
+    let
+      val children =
+        case (terms, provenance) of
+          ([_, _],
+           ApplicationProvenance ("=>", first :: (rest as _ :: _ :: _))) =>
+            [first, ApplicationProvenance ("=>", rest)]
+        | ([_, _], ApplicationProvenance ("xor", (items as _ :: _ :: _))) =>
+            (case List.rev items of
+               last :: (prefix as _ :: _ :: _) =>
+                 [ApplicationProvenance ("xor", List.rev prefix), last]
+             | _ => items)
+        | (_, ApplicationProvenance (_, children)) => children
+        | (_, ConjunctionProvenance (_, children)) => children
+        | (_, EqualityProvenance (left, right)) => [left, right]
+        | _ => []
+    in
+      attach_occurrences (rule ^ " lacks operand provenance") terms children
+    end
+
+  fun binary_occurrences name dest (source : located_term) =
+    let
+      val (left, right) = dest (#term source)
+    in
+      case source_operands name source [left, right] of
+        [left, right] => (left, right)
+      | _ => raise ERR name "expected two operands"
+    end
 
   fun negate_occurrence ({term, provenance} : located_term) : located_term =
     {term = boolSyntax.mk_neg term,
@@ -628,7 +648,7 @@ local
 
   type state = {
     asserted_hyps : Term.term HOLset.set,
-    scope_hyps : Term.term list,
+    scope_hyps : located_term list,
     (* Only whole native proof checks retain purification obligations. *)
     private_const_hyps : Term.term HOLset.set ref option,
     (* Retained for shared canonicalization: TASK_12 consumes these exact
@@ -755,9 +775,11 @@ local
     cache_stats = #cache_stats state
   }
 
-  fun push_scope_hyp state tm = {
+  fun scoped_hypotheses (state : state) = List.map #term (#scope_hyps state)
+
+  fun push_scope_hyp state located = {
     asserted_hyps = #asserted_hyps state,
-    scope_hyps = tm :: #scope_hyps state,
+    scope_hyps = located :: #scope_hyps state,
     private_const_hyps = #private_const_hyps state,
     translation_definitions = #translation_definitions state,
     steps = #steps state,
@@ -1062,6 +1084,135 @@ local
             CPC_ProofParser.specialize_cpc args premise
           else CPC_ProofParser.finish_ordinary_specialization
             args premise (ordinary earlier)
+    end
+
+  (* Move the source body through the same universal specialization as the
+     theorem. Bound variables in an unopened inner block shadow bindings.
+     Memoize shared occurrence pairs within each lexical environment. *)
+  fun specialized_provenance arguments (source : located_term) =
+    let
+      val unavailable = UnavailableProvenance
+        "instantiate lacks matching source occurrences"
+      val empty = Redblackmap.mkDict Term.compare
+      fun dest_binary tm = case boolSyntax.strip_comb tm of
+          (_, [left, right]) => (left, right)
+        | _ => raise ERR "instantiate" "expected a binary application"
+      fun split_left count tm =
+        let
+          fun walk n term rest =
+            if n <= 1 then term :: rest
+            else
+              let val (left, right) = dest_binary term in
+                walk (n - 1) left (right :: rest)
+              end
+        in walk count tm [] end
+      fun transport bindings =
+        let
+          val memo = SmtPointerTable.new
+            {hint = SmtReplayImport.pointer_code 8, initial = 7, plateau = 4093}
+          fun visit term provenance =
+            let
+              val entries = Option.getOpt
+                (SmtPointerTable.lookup memo term, [])
+            in
+              case List.find (fn (saved, _) =>
+                  Portable.pointer_eq (provenance, saved)) entries of
+                SOME (_, result) => result
+              | NONE =>
+                  let val result = carry term provenance in
+                    SmtPointerTable.insert memo term
+                      ((provenance, result) :: entries);
+                    result
+                  end
+            end
+          and children terms occurrences =
+            ListPair.mapEq (fn (term, source) => visit term source)
+              (terms, occurrences)
+          and under term size body keep =
+            let val {variables, body = opened, ...} =
+              CPC_ProofParser.binder_view term
+            in
+              if List.length variables <> size then unavailable
+              else
+                let val local_bindings = List.foldl
+                  (fn (var, current) => #1 (Redblackmap.remove (current, var))
+                    handle Redblackmap.NotFound => current)
+                  bindings variables
+                in keep (transport local_bindings opened body) end
+            end
+          and carry term provenance =
+            if Term.is_var term then
+              Option.getOpt (Redblackmap.peek (bindings, term), provenance)
+            else
+              case provenance of
+                ApplicationProvenance (head, operands) =>
+                  (let
+                    val arity = List.length operands
+                    val terms = case head of
+                        "or" => split_right boolSyntax.dest_disj arity term
+                      | "=>" => split_right boolSyntax.dest_imp arity term
+                      | "xor" => split_left arity term
+                      | _ => #2 (boolSyntax.strip_comb term)
+                  in ApplicationProvenance (head, children terms operands) end
+                  handle ListPair.UnequalLengths => unavailable)
+              | ConjunctionProvenance (kind, operands) =>
+                  ConjunctionProvenance (kind, children
+                    (split_right boolSyntax.dest_conj (List.length operands)
+                      term) operands)
+              | EqualityProvenance (first, second) =>
+                  let val (left, right) = boolSyntax.dest_eq term in
+                    EqualityProvenance (visit left first, visit right second)
+                  end
+              | BinderBlockProvenance (head, size, body) =>
+                  under term size body (fn packed =>
+                    BinderBlockProvenance (head, size, packed))
+              | BinderProvenance (head, body) =>
+                  under term 1 body
+                    (fn packed => BinderProvenance (head, packed))
+              | _ => provenance
+        in visit end
+      fun consume [] bindings term provenance =
+            transport bindings term provenance
+        | consume arguments bindings term provenance =
+            case provenance of
+              BinderBlockProvenance ("forall", size, body) =>
+                let
+                  val {variables, body = opened, ...} =
+                    CPC_ProofParser.binder_view term
+                  val count = Int.min (size, List.length arguments)
+                in
+                  if List.length variables <> size then unavailable
+                  else
+                    let
+                      val (used, rest) = Lib.split_after count arguments
+                      val bindings = ListPair.foldlEq
+                        (fn (var, arg : located_term, current) =>
+                          Redblackmap.insert (current, var, #provenance arg))
+                        bindings (List.take (variables, count), used)
+                    in
+                      if count = size then consume rest bindings opened body
+                      else BinderBlockProvenance ("forall", size - count,
+                        transport bindings opened body)
+                    end
+                end
+            | _ => unavailable
+    in consume arguments empty (#term source) (#provenance source)
+       handle Feedback.HOL_ERR _ => unavailable
+    end
+
+  fun replay_instantiate_result opaque (arguments : located_term list)
+      premise_steps =
+    let
+      val premise = expect_one_premise "instantiate" premise_steps
+      val theorem = replay_instantiate (List.map #term arguments)
+        [step_theorem premise]
+    in
+      if null arguments then #result premise
+      else if needs_provenance (Thm.concl theorem) then
+        (case specialized_provenance arguments (step_located premise) of
+           UnavailableProvenance _ => opaque theorem
+         | provenance => exact_result provenance theorem)
+      else opaque theorem
     end
 
   fun conversion_equal name conv target =
@@ -1761,7 +1912,8 @@ local
         if name = "sets-card-union" orelse name = "sets-card-minus" then
           let
             val context =
-              HOLset.listItems (#asserted_hyps state) @ #scope_hyps state @
+              HOLset.listItems (#asserted_hyps state) @
+              scoped_hypotheses state @
               List.map Thm.concl prems
             fun prove_tac context target tactic =
               Tactical.TAC_PROOF ((context, target), tactic)
@@ -6210,71 +6362,97 @@ local
   local
     structure Plan = ClausalPlan
   in
-    fun clausal_clause rule premise_term =
+    fun clausal_occurrences rule (premise : located_term) =
       let
         val descriptor = Plan.clausal_descriptor rule
-        fun body negated = if negated then boolSyntax.dest_neg premise_term
-          else premise_term
+        val name = CPC_Proof.handler_name (Plan.clausal_handler rule)
+        fun body false = premise
+          | body true =
+              let val term = boolSyntax.dest_neg (#term premise) in
+                case #provenance premise of
+                  ApplicationProvenance ("not", [operand]) =>
+                    {term = term, provenance = operand}
+                | _ => unavailable_occurrence
+                    (name ^ " lacks negated operand provenance") term
+              end
         (* Only a conditional row reports a premise of the wrong shape,
            with the premise; the other rows let the term-syntax error
            through. *)
         fun conditional negated =
-          boolSyntax.dest_cond (body negated)
+          let
+            val source = body negated
+            val (c, t, e) = boolSyntax.dest_cond (#term source)
+            val children = source_operands name source [c, t, e]
+          in
+            case children of [c, t, e] => (c, t, e)
+            | _ => raise ERR name "expected three conditional operands"
+          end
           handle Feedback.HOL_ERR _ =>
-            raise ERR (CPC_Proof.handler_name (Plan.clausal_handler rule))
-              ("premise is not a " ^
-               (if negated then "negated " else "") ^
-               "conditional: " ^ Library.term_to_string premise_term)
+            raise ERR name ("premise is not a " ^
+              (if negated then "negated " else "") ^
+              "conditional: " ^ Library.term_to_string (#term premise))
       in
-        mk_disj_terms (Plan.clausal_literals descriptor
-          {positive = fn tm => tm, negative = boolSyntax.mk_neg}
-          {implication = fn negated => boolSyntax.dest_imp (body negated),
-           equivalence = fn negated => boolSyntax.dest_eq (body negated),
-           conditional = conditional})
+        Plan.clausal_literals descriptor
+          {positive = Lib.I, negative = negate_occurrence}
+          {implication = binary_occurrences name boolSyntax.dest_imp o body,
+           equivalence = binary_occurrences name boolSyntax.dest_eq o body,
+           conditional = conditional}
       end
 
     (* A premise canonical replay reduced to T is kept by the conditional
        rules, whose descriptors say so. *)
-    fun replay_clausal_elimination rule prems =
+    fun replay_clausal_elimination rule premise_steps =
       let
         val name = CPC_Proof.handler_name (Plan.clausal_handler rule)
-        val premise = expect_one_premise name prems
+        val step = expect_one_premise name premise_steps
+        val premise = step_theorem step
         val premise_term = Thm.concl premise
         val keeps_true =
           Plan.clausal_keeps_reduced_true (Plan.clausal_descriptor rule)
       in
         if keeps_true andalso Term.aconv premise_term boolSyntax.T
-        then premise
+        then #result step
         else
           let
-            val clause = clausal_clause rule premise_term
+            val literals = clausal_occurrences rule (step_located step)
+            val clause = mk_disj_terms (List.map #term literals)
             (* The clause was read from the arguments of the premise's
                connective, below its negation if it has one. *)
             val body = Option.getOpt
               (Lib.total boolSyntax.dest_neg premise_term, premise_term)
+            val theorem = schematic_consequence
+              (#2 (boolSyntax.strip_comb body)) premise clause
           in
-            schematic_consequence (#2 (boolSyntax.strip_comb body)) premise
-              clause
+            case (rule, literals) of
+              (Plan.NotImpliesElim1,
+               [{term, provenance = UnavailableProvenance reason}]) =>
+                 exact_result (conjunction_free_semantic_provenance reason term)
+                   theorem
+            | _ => clause_occurrence_result name theorem literals
           end
       end
 
-    fun replay_equiv_elim rule contradiction prems =
+    fun replay_equiv_elim rule contradiction premise_steps =
       let
         val name = CPC_Proof.handler_name (Plan.clausal_handler rule)
-        val premise = expect_one_premise name prems
+        val step = expect_one_premise name premise_steps
+        val premise = step_theorem step
         fun derived () =
           let
             val (left, right) = boolSyntax.dest_eq (Thm.concl premise)
-            val target = clausal_clause rule (Thm.concl premise)
+            val literals = clausal_occurrences rule (step_located step)
+            val target = mk_disj_terms (List.map #term literals)
             val denied = Thm.ASSUME (boolSyntax.mk_neg target)
             fun contradict clause = Thm.MP (Thm.NOT_ELIM denied) clause
           in
-            Thm.CCONTR target (contradiction premise left right contradict)
+            clause_occurrence_result name
+              (Thm.CCONTR target (contradiction premise left right contradict))
+              literals
           end
       in
         derived ()
         handle error as Feedback.HOL_ERR _ =>
-          if Term.aconv (Thm.concl premise) boolSyntax.T then premise
+          if Term.aconv (Thm.concl premise) boolSyntax.T then #result step
           else raise error
       end
   end
@@ -6294,17 +6472,14 @@ local
     fun replay_implies_elim premise_steps =
       let
         val step = expect_one_premise "implies_elim" premise_steps
-        val premise = step_theorem step
-        val (left, right) = boolSyntax.dest_imp (Thm.concl premise)
+        val (left, right) = binary_occurrences "implies_elim"
+          boolSyntax.dest_imp (step_located step)
         val theorem = Thm.EQ_MP (Thm.INST
-          [{redex = antecedent, residue = left},
-           {redex = consequent, residue = right}] law) premise
+          [{redex = antecedent, residue = #term left},
+           {redex = consequent, residue = #term right}] law) (step_theorem step)
       in
-        case source_operands "implies_elim" (step_located step)
-          [left, right] of
-          [antecedent, consequent] => clause_occurrence_result "implies_elim"
-            theorem [negate_occurrence antecedent, consequent]
-        | _ => raise ERR "implies_elim" "expected two operands"
+        clause_occurrence_result "implies_elim"
+          theorem [negate_occurrence left, right]
       end
   end
 
@@ -7014,12 +7189,7 @@ local
     | replay_cnf_with_literals name (located_args : located_term list) =
     let
       val args = List.map #term located_args
-      fun binary dest (source : located_term) =
-        let val (left, right) = dest (#term source) in
-          case source_operands name source [left, right] of
-            [left, right] => (left, right)
-          | _ => raise ERR name "expected two operands"
-        end
+      fun binary dest = binary_occurrences name dest
       val implication = binary boolSyntax.dest_imp
       val equality = binary boolSyntax.dest_eq
       val neg = negate_occurrence
@@ -9571,7 +9741,7 @@ local
         next_fp (checked prover) continuation
       fun checked_rung rung budget = Option.map exact (rung budget)
       fun context_terms () =
-        HOLset.listItems (#asserted_hyps state) @ #scope_hyps state @
+        HOLset.listItems (#asserted_hyps state) @ scoped_hypotheses state @
         List.map Thm.concl prems
       fun discharge_prems thm =
         List.foldl (fn (premise, proved) => Drule.PROVE_HYP premise proved)
@@ -9630,7 +9800,7 @@ local
       fun replay_set_direct budget =
         let
           val context =
-            HOLset.listItems (#asserted_hyps state) @ #scope_hyps state @
+            HOLset.listItems (#asserted_hyps state) @ scoped_hypotheses state @
             List.map Thm.concl prems
           fun card_lower_bound () =
             let
@@ -10848,7 +11018,7 @@ local
       fun replay_seq () =
         let
           val context =
-            HOLset.listItems (#asserted_hyps state) @ #scope_hyps state @
+            HOLset.listItems (#asserted_hyps state) @ scoped_hypotheses state @
             List.map Thm.concl prems
           val thm =
             SmtResource.budget_ladder
@@ -10865,7 +11035,7 @@ local
       fun replay_string () =
         let
           val context =
-            HOLset.listItems (#asserted_hyps state) @ #scope_hyps state @
+            HOLset.listItems (#asserted_hyps state) @ scoped_hypotheses state @
             List.map Thm.concl prems
           val thm =
             SmtStringProve.string_rewrite_prove target
@@ -11046,7 +11216,7 @@ local
       fun scoped_bounds () =
         let
           val root = Term.prim_mk_const {Thy = "HolSmt", Name = "smt_real_root"}
-          val scope = #scope_hyps state
+          val scope = scoped_hypotheses state
           val _ = List.exists (SmtResource.exists_dag (Term.same_const root))
               (scope @ List.map Thm.concl prems) orelse
             raise ERR "trust" "no scoped real-root contradiction"
@@ -11229,7 +11399,8 @@ local
 
   fun check_scope_hypotheses hyp (state : state) thm =
     let
-      val allowed = HOLset.addList (#asserted_hyps state, #scope_hyps state)
+      val allowed = HOLset.addList
+        (#asserted_hyps state, scoped_hypotheses state)
       val obligations = case #private_const_hyps state of
           NONE => Term.empty_tmset
         | SOME recorded => HOLset.filter (fn tm => not (Term.aconv tm hyp))
@@ -11251,13 +11422,8 @@ local
          Drule.PROVE_HYP boolTheory.TRUTH premise
        else premise)
 
-  (* One scope decomposition and theorem assembly for both entries.
-     `record` is the entries' provenance hook.  It runs once the scope has
-     been decomposed and its conjunction built, BEFORE any kernel
-     application or canonicalization, and receives the premise theorem,
-     the decomposed antecedents and the scope result.  Its value is
-     returned with the theorem.  A failing hook refuses the scope at that
-     point.  A single antecedent introduces no conjunction. *)
+  (* Record the scope's antecedents and result after decomposing them, before
+     assembling the theorem. A single antecedent introduces no conjunction. *)
   fun process_scope_with_record strong_canon args prems record =
     let
       val process_scope_timer =
@@ -11360,10 +11526,6 @@ local
       else raise ERR "process_scope" "direct scope normalization shape mismatch"
     end
 
-  fun replay_process_scope strong_canon args prems =
-    #1 (process_scope_with_record strong_canon args prems
-      (fn _ => fn _ => fn _ => ()))
-
   (* Fixed owned producer. Record the topology while constructing THIS
      scope result; never recover n-ary grouping from its checked conclusion.
      Every incoming antecedent remains one occurrence, with its original
@@ -11378,25 +11540,23 @@ local
           val incoming = case premise_steps of [premise] =>
               step_provenance premise
             | _ => raise ERR "process_scope" "expected actual premise record"
-          fun child_provenance provenance = case provenance of
-              ApplicationProvenance ("=>",[left,right]) => (left,right)
-            | _ => if definitely_no_conjunction provenance then
-                (AtomicProvenance,AtomicProvenance)
-              else (UnavailableProvenance
-                "actual scope antecedent has no retained child boundary",
-                UnavailableProvenance
-                "actual scope consequent has no retained child boundary")
           fun record_children [] _ _ = []
-            | record_children (antecedent::rest) term provenance =
-                let val (left,right) = boolSyntax.dest_imp term
-                    val _ = if shared_aconv left antecedent then () else
-                      raise ERR "process_scope"
-                        ("actual scope antecedent differs from " ^
-                         "constructor recipe")
-                    val (left_provenance,right_provenance) =
-                      child_provenance provenance
-                in left_provenance :: record_children rest right
-                  right_provenance end
+            | record_children (antecedent :: rest) term provenance =
+                let
+                  val (left, right) = binary_occurrences "process_scope"
+                    boolSyntax.dest_imp {term = term, provenance = provenance}
+                  val _ = if shared_aconv (#term left) antecedent then ()
+                    else raise ERR "process_scope"
+                      "actual scope antecedent differs from constructor recipe"
+                  val (left_provenance, right_provenance) =
+                    case (#provenance left, #provenance right) of
+                      (l as UnavailableProvenance _,
+                       r as UnavailableProvenance _) =>
+                        if definitely_no_conjunction provenance then
+                          (AtomicProvenance, AtomicProvenance) else (l, r)
+                    | exact => exact
+                in left_provenance ::
+                  record_children rest (#term right) right_provenance end
           val children = record_children antecedents (Thm.concl premise)
             incoming
           val conjunction_provenance = case children of [one] => one
@@ -13016,7 +13176,7 @@ local
       fun contextual_prove () =
         let
           val context =
-            HOLset.listItems (#asserted_hyps state) @ #scope_hyps state @
+            HOLset.listItems (#asserted_hyps state) @ scoped_hypotheses state @
             List.map Thm.concl prems
         in
           List.foldl (fn (premise, proved) => Drule.PROVE_HYP premise proved)
@@ -13627,7 +13787,7 @@ local
       else if SmtSeqProve.has_seq_type target then
         let
           val context =
-            HOLset.listItems (#asserted_hyps state) @ #scope_hyps state @
+            HOLset.listItems (#asserted_hyps state) @ scoped_hypotheses state @
             List.map Thm.concl prems
           val thm = profile "CPC(rung:string/seq_contextual)"
             (fn target =>
@@ -15931,13 +16091,14 @@ local
             located_result (#name rule) (prove (SOME (#term located))) located
       fun audit result =
         (Option.app (fn hyp =>
-           check_scope_hypotheses hyp state_after (result_theorem result))
+           check_scope_hypotheses (#term hyp) state_after
+             (result_theorem result))
            popped_hyp;
          result)
       fun general_step located =
         let
           val premises = case popped_hyp of
-              SOME hyp => List.map (discharge_scope hyp) prems
+              SOME hyp => List.map (discharge_scope (#term hyp)) prems
             | NONE => prems
         in
           audit (located_result "general CPC step"
@@ -16043,48 +16204,10 @@ local
                     in exact_result provenance theorem end
                 | _ => raise ERR "and_elim"
                     "expected exactly one CPC premise")
-           | HInstantiate => opaque ( replay_instantiate args prems)
-           | HNotImpliesElim2 =>
-               let
-                 val theorem = replay_not_implies_elim2 prems
-                 val provenance =
-                   case premise_steps of
-                     [premise] =>
-                       (case step_provenance premise of
-                          ApplicationProvenance
-                            ("not", [ApplicationProvenance
-                              (_, [_, consequent])]) =>
-                            ApplicationProvenance ("not", [consequent])
-                        | _ => UnavailableProvenance
-                            ("not_implies_elim2 lacks exact implication syntax; " ^
-                             "premise=" ^ provenance_shape
-                               (step_provenance premise)))
-                   | _ => UnavailableProvenance
-                       "not_implies_elim2 has wrong premise count"
-               in exact_result provenance theorem end
-           | HNotImpliesElim1 =>
-               let
-                 val theorem = replay_not_implies_elim1 prems
-                 val provenance =
-                   case premise_steps of
-                     [premise] =>
-                       (case step_provenance premise of
-                          ApplicationProvenance
-                            ("not", [ApplicationProvenance
-                              (_, [antecedent, _])]) => antecedent
-                        | _ => UnavailableProvenance
-                            ("not_implies_elim1 lacks exact implication syntax; " ^
-                             "premise=" ^ provenance_shape
-                               (step_provenance premise)))
-                   | _ => UnavailableProvenance
-                       "not_implies_elim1 has wrong premise count"
-                 val provenance =
-                   case provenance of
-                     UnavailableProvenance reason =>
-                       conjunction_free_semantic_provenance reason
-                         (Thm.concl theorem)
-                   | exact => exact
-               in exact_result provenance theorem end
+           | HInstantiate =>
+               replay_instantiate_result opaque located_args premise_steps
+           | HNotImpliesElim2 => replay_not_implies_elim2 premise_steps
+           | HNotImpliesElim1 => replay_not_implies_elim1 premise_steps
            | HImpliesElim => replay_implies_elim premise_steps
            | HFactoring => replay_factoring premise_steps
            | HReordering =>
@@ -16135,12 +16258,10 @@ local
                let val (theorem, literals) =
                  replay_cnf_with_literals (#name rule) located_args
                in clause_occurrence_result (#name rule) theorem literals end
-           | HNotEquivElim1 =>
-               opaque (replay_not_equiv_elim1 prems)
-           | HNotEquivElim2 =>
-               opaque (replay_not_equiv_elim2 prems)
-           | HEquivElim2 => opaque (replay_equiv_elim2 prems)
-           | HEquivElim1 => opaque (replay_equiv_elim1 prems)
+           | HNotEquivElim1 => replay_not_equiv_elim1 premise_steps
+           | HNotEquivElim2 => replay_not_equiv_elim2 premise_steps
+           | HEquivElim2 => replay_equiv_elim2 premise_steps
+           | HEquivElim1 => replay_equiv_elim1 premise_steps
            | HArithRule =>
                replay_arith_rule_result (#name rule) located_args
            | HArithRel => opaque (replay_arith_rel prems args)
@@ -16164,10 +16285,10 @@ local
                  | NONE => opaque (prove (expect_one_arg "trust" args))
                end
            | HIteEq => opaque ( replay_ite_eq args)
-           | HIteElim1 => opaque ( replay_ite_elim1 prems)
-           | HIteElim2 => opaque ( replay_ite_elim2 prems)
-           | HNotIteElim1 => opaque ( replay_not_ite_elim1 prems)
-           | HNotIteElim2 => opaque ( replay_not_ite_elim2 prems)
+           | HIteElim1 => replay_ite_elim1 premise_steps
+           | HIteElim2 => replay_ite_elim2 premise_steps
+           | HNotIteElim1 => replay_not_ite_elim1 premise_steps
+           | HNotIteElim2 => replay_not_ite_elim2 premise_steps
            | HQuantUnusedVars => opaque ( replay_quant_unused_vars args)
            | HQuantDtSplit =>
                let
@@ -16193,18 +16314,15 @@ local
                end
            | HAlphaEquiv => opaque ( replay_alpha_equiv args)
            | HProcessScope =>
-               (case record_scope of NONE =>
-                  opaque (replay_process_scope strong_canon args prems)
-                | SOME held =>
-                  let val produced = replay_process_scope_with_boundary
-                        strong_canon located_args premise_steps
-                      val result = exact_result
-                        (#provenance produced) (#theorem produced)
-                      (* Keep THIS genuine producer result before cache_step
-                         compacts irrelevant shells. No global cache gate is
-                         relaxed; actual clause/theorem identity is retained. *)
-                      val _ = held := SOME result
-                  in result end)
+               let
+                 val {theorem, provenance} = replay_process_scope_with_boundary
+                   strong_canon located_args premise_steps
+                 val result = exact_result provenance theorem
+                 (* Keep the genuine producer result for the boundary
+                    consumer before cache_step compacts its metadata. *)
+                 val () =
+                   Option.app (fn held => held := SOME result) record_scope
+               in result end
            | HNotAnd => opaque (replay_not_and premise_steps)
            | HNotOrElim =>
                let
@@ -16258,10 +16376,14 @@ local
                let val theorem = replay_modus_ponens prems in
                  case premise_steps of
                    [_, implication] =>
-                     (case step_provenance implication of
-                        ApplicationProvenance ("=>", [_, consequent]) =>
-                          exact_result consequent theorem
-                      | _ => opaque theorem)
+                     let
+                       val (_, consequent) = binary_occurrences "modus_ponens"
+                         boolSyntax.dest_imp (step_located implication)
+                     in
+                       case #provenance consequent of
+                         UnavailableProvenance _ => opaque theorem
+                       | provenance => exact_result provenance theorem
+                     end
                  | _ => opaque theorem
                end
            | HArithSumUb => opaque ( replay_arith_sum_ub prems)
@@ -16397,8 +16519,13 @@ local
           case popped_hyp of
             SOME hyp =>
               if handler = HScope then
-                audit (opaque
-                  (discharge_scope hyp (expect_one_premise "scope" prems)))
+                let
+                  val premise = expect_one_premise "scope" premise_steps
+                  val theorem =
+                    discharge_scope (#term hyp) (step_theorem premise)
+                  val provenance = ApplicationProvenance
+                    ("=>", [#provenance hyp, step_provenance premise])
+                in audit (exact_result provenance theorem) end
               else prove_stated ()
           | NONE => fast ()) ()
       fun dispatch () =
@@ -16444,7 +16571,6 @@ local
        theorem)
     end)) state
 
-  (* All legacy/default entries retain the original opaque scope result. *)
   fun replay_step_with_scope_boundary record_scope strong_canon state step =
     replay_step_admitted (SmtDatatypeProve.default_admission ())
       record_scope strong_canon state step
@@ -16678,16 +16804,16 @@ local
                 (exact_result provenance thm)
               val state = discard_unreferenced state id
             in loop state rest end
-        | [ASSUME_PUSH (id, {term, provenance})] =>
+        | [ASSUME_PUSH (id, located as {term, provenance})] =>
             let
               val thm = Thm.ASSUME term
-              val state = cache_step (push_scope_hyp state term) id
+              val state = cache_step (push_scope_hyp state located) id
                 "assume-push" (exact_result provenance thm)
             in (state, thm) end
-        | ASSUME_PUSH (id, {term, provenance}) :: rest =>
+        | ASSUME_PUSH (id, located as {term, provenance}) :: rest =>
             let
               val thm = Thm.ASSUME term
-              val state = cache_step (push_scope_hyp state term) id
+              val state = cache_step (push_scope_hyp state located) id
                 "assume-push" (exact_result provenance thm)
               val state = discard_unreferenced state id
             in loop state rest end
@@ -17590,7 +17716,7 @@ in
                 Portable.HOLSusp.force candidate_domain
               val hypotheses = HOLset.listItems
                 (HOLset.union (allowed,#asserted_hyps state))
-                  @ #scope_hyps state
+                  @ scoped_hypotheses state
               val possible = sources @ List.concat (List.map #2 operands)
             in SmtReplayImport.FVL_dag (hypotheses @ possible)
               Term.empty_varset

@@ -4944,6 +4944,99 @@ val _ = block (fn () =>
 
 val _ = block (fn () =>
   let
+    val repeated = "(or (or p p) (or p p))"
+    fun step id result rule premises =
+      "(step @" ^ id ^ result ^ " :rule " ^ rule ^
+      " :premises (" ^ premises ^ "))"
+    fun assume id formula = "(assume @" ^ id ^ " " ^ formula ^ ")"
+    fun resolve id premises sign pivot =
+      "(step @" ^ id ^ " :rule resolution :premises (" ^ premises ^
+      ") :args (" ^ sign ^ " " ^ pivot ^ "))"
+    fun declarations translation =
+      let
+        val (_, names) = SmtLib.translation_dicts translation
+        fun declare symbol =
+          case Redblackmap.peek (names, (Term.mk_var (symbol, Type.bool), 0)) of
+            NONE => "(declare-const " ^ symbol ^ " Bool)"
+          | SOME emitted =>
+              if emitted = symbol then ""
+              else "(define " ^ symbol ^ " () " ^ emitted ^ ")"
+      in String.concat (List.map declare ["p", "q", "r", "s"]) end
+    fun check (rule, premises, (goal, pivot), proof) printed =
+      let
+        val label = "CPC factoring after " ^ rule ^
+          (if printed then " with conclusions" else " without conclusions")
+        val _ = testutils.tprint label
+        fun target rhs = if printed then " " ^ rhs else ""
+        fun input translation = declarations translation ^
+          assume "neg" ("(not " ^ pivot ^ ")") ^ proof target ^
+          step "factor" (target pivot) "factoring" "@source" ^
+          resolve "end" "@factor @neg" "true" pivot
+        val theorem = replay_cpc_fixture (premises, goal) input
+        val _ = check_oracle_tags label theorem
+      in
+        if Thm.concl theorem ~~ goal andalso
+           HOLset.isSubset (Thm.hypset theorem,
+             HOLset.addList (Term.empty_tmset, premises))
+        then testutils.OK () else die "unexpected factoring sequent"
+      end
+    val carry = (``p \/ p``, "(or p p)")
+    fun scope process =
+      (if process then "process_scope" else "scope",
+       [``r:bool``, ``(p \/ p) \/ (p \/ p)``], carry,
+       fn target => assume "r" "r" ^ assume "body" repeated ^
+         "(assume-push @local r)" ^
+         "(step-pop @discharged :rule scope :premises (@body))" ^
+         (if process then "(step @processed :rule process_scope :premises " ^
+           "(@discharged) :args (" ^ repeated ^ "))" else "") ^
+         step "source" (target repeated) "modus_ponens"
+           (if process then "@r @processed" else "@r @discharged"))
+    fun implication rule chain =
+      ("n-ary implication and " ^ rule,
+       [``r:bool``, ``s:bool``, ``r ==> s ==> ((p \/ p) \/ (p \/ p))``],
+       carry, fn target => assume "r" "r" ^ assume "s" "s" ^
+         assume "imp" ("(=> r s " ^ repeated ^ ")") ^ chain target)
+    val mp = implication "modus_ponens" (fn target =>
+      step "inner" (target ("(=> s " ^ repeated ^ ")"))
+        "modus_ponens" "@r @imp" ^
+      step "source" (target repeated) "modus_ponens" "@s @inner")
+    val implies = implication "implies_elim" (fn _ =>
+      step "outer" "" "implies_elim" "@imp" ^
+      resolve "inner_imp" "@outer @r" "false" "r" ^
+      step "inner" "" "implies_elim" "@inner_imp" ^
+      resolve "source" "@inner @s" "false" "s")
+    val xor =
+      let
+        val x = "(xor r s (or p p (or q q)))"
+        val left = "(xor r s)"
+      in
+        ("n-ary CNF XOR",
+         [``~(HolSmt$xor (HolSmt$xor r s) (p \/ p \/ (q \/ q)))``,
+          ``HolSmt$xor r s``], (``p \/ (q \/ q)``, "(or p (or q q))"),
+         fn _ => assume "nx" ("(not " ^ x ^ ")") ^ assume "left" left ^
+           "(step @cnf :rule cnf_xor_neg1 :args (" ^ x ^ "))" ^
+           resolve "right" "@cnf @nx" "true" x ^
+           resolve "source" "@right @left" "false" left)
+      end
+    val inequivalence =
+      ("not_equiv_elim1", [``~(r <=> ((p \/ p) \/ (p \/ p)))``, ``~r``],
+       carry, fn _ => assume "nr" "(not r)" ^
+         assume "neq" ("(not (= r " ^ repeated ^ "))") ^
+         step "clause" "" "not_equiv_elim1" "@neq" ^
+         resolve "source" "@clause @nr" "true" "r")
+    val instantiate =
+      ("partial instantiation", [``!x y:bool. y \/ y``], carry,
+       fn target => assume "quant" "(forall ((x Bool) (y Bool)) (or y y))" ^
+         "(step @partial :rule instantiate :premises (@quant) :args (q))" ^
+         "(step @source" ^ target repeated ^
+         " :rule instantiate :premises (@partial) :args ((or p p)))")
+  in
+    List.app (fn fixture => List.app (check fixture) [false, true])
+      [scope false, scope true, mp, implies, xor, inequivalence, instantiate]
+  end)
+
+val _ = block (fn () =>
+  let
     fun check (label, quantifier, rule, (source, target)) =
       let
         val _ = testutils.tprint label
