@@ -33,6 +33,7 @@ sig
   type 'a nodeInfo = { target : dep, status : target_status,
                        phony : bool, dir : dir,
                        command : command, seqnum : int, extra : 'a,
+                       imports : dep list, untracked : dep list,
                        dependencies : (node * dep) list,
                        mtime : Time.time option,
                        local_parallelism_limit : int option }
@@ -81,6 +82,11 @@ sig
        the point this runs. *)
   val updnode_tgtstatus : node * target_status -> 'a t -> 'a t
   val updnode_fully : node * 'a nodeInfo -> 'a t -> 'a t
+
+  (* Called in the target directory. Return the graph for subsequent
+     key walks, the full load list, and whether all inputs are tracked. *)
+  val refresh_imports : ((unit -> string) -> unit) ->
+      node * 'a nodeInfo -> 'a t -> 'a t * dep list * bool
 
   val add_dependency : node -> (node * dep) -> 'a t -> 'a t
     (* Append (dep_node, dep_target) to `node`'s `#dependencies` list.

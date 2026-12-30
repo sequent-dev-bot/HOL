@@ -71,6 +71,7 @@ fun resolve_dat_path dep holpath =
 
 fun compute_for_deps g raw_deps =
     let
+      val untracked = ref []
       val deps0 =
           let
             (* Stop walking at theory nodes: a theory's .dat content
@@ -106,8 +107,9 @@ fun compute_for_deps g raw_deps =
                          (case HM_DepGraph.peeknode g n of
                               NONE => ()
                             | SOME nI =>
-                              List.app (fn (_, d') => visit d')
-                                       (#dependencies nI)))
+                              (untracked := #untracked nI @ !untracked;
+                               List.app (fn (_, d') => visit d')
+                                        (#dependencies nI))))
             val _ = List.app visit raw_deps
           in
             map (fn dep =>
@@ -183,7 +185,10 @@ fun compute_for_deps g raw_deps =
                           not (OS.FileSys.access (path, [OS.FileSys.A_READ])))
                       deps
     in
-      case missing of
+      if not (null (!untracked)) then
+        (Missing (map (fn d => {name = fromFile (hm_target.filepart d),
+                                path = tgt_toString d}) (!untracked)), g)
+      else case missing of
           _ :: _ =>
             (Missing (map (fn {name,path,...} => {name=name,path=path})
                           missing),

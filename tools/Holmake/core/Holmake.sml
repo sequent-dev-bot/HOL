@@ -1323,24 +1323,26 @@ end
    additional dependencies and cache them in this directory's dependency
    directory (HFS_NameMunge.depdir_for). *)
 
-fun get_implicit_dependencies incinfo (f: File) : dep Binaryset.set = let
+fun get_implicit_dependencies incinfo (f: File) = let
   val {preincludes,includes} = incinfo
-  val file_dependencies0 =
-      get_direct_dependencies {incinfo = incinfo,
-                               extra_targets = extra_targets(),
-                               output_functions = outputfns,
-                               depdir = HFS_NameMunge.depdir_for (cwd_abs())}
-                              f
+  val (imports, structural) =
+      dependency_parts {incinfo = incinfo,
+                        extra_targets = extra_targets(),
+                        output_functions = outputfns,
+                        depdir = HFS_NameMunge.depdir_for (cwd_abs())}
+                        f
+  val file_dependencies0 = structural @ imports
   val diag = diag "impdeps"
   val _ = diag (fn _ => "get_implicit_dependencies("^fromFile f^"), " ^
                         "directdeps = " ^ pdlist file_dependencies0)
-  val file_dependencies =
+  val fixed =
       case actual_overlay of
-        NONE => file_dependencies0
+        NONE => structural
       | SOME s => if isSome (holdep_arg f) then
-                    filestr_to_tgt (fullPath [SIGOBJ, s]) :: file_dependencies0
+                    filestr_to_tgt (fullPath [SIGOBJ, s]) :: structural
                   else
-                    file_dependencies0
+                    structural
+  val file_dependencies = fixed @ imports
   fun requires_exec (SML (Theory _)) = true
     | requires_exec (SIG (Theory _)) = true
     | requires_exec (ART (RawArticle _)) = true
@@ -1398,13 +1400,13 @@ in
                             | _ => A)
             hm_target.empty_tgtset
             tcdeps
-      val alldeps = set_addList (file_dependencies @ extra_impl_deps)
-                                (set_union tcdeps uo_deps)
+      val other = set_diff (set_union tcdeps uo_deps)
+                           (deplist_to_set imports)
     in
-      alldeps
+      (imports, set_addList (fixed @ extra_impl_deps) other)
     end
   else
-    deplist_to_set file_dependencies
+    (imports, deplist_to_set fixed)
 end
 
 fun get_explicit_dependencies (f:File) : dep list =
@@ -1683,10 +1685,10 @@ let
           val (g1, pnode) = build pdep g0
           val _ = diag (fn _ => "Extended graph with primary dependency for " ^
                                 target_s)
-          val secondaries =
-              set_addList (get_explicit_dependencies target)
-                          (get_implicit_dependencies incinfo target)
-                          |> set_addList extra_deps
+          val (imports, fixed) = get_implicit_dependencies incinfo target
+          val fixed = set_addList (get_explicit_dependencies target)
+                                  (set_addList extra_deps fixed)
+          val secondaries = set_addList imports fixed
           val _ = diag (fn _ => target_s ^ " -secondaries-> " ^
                                 set_concatWith tgt_toString ", " secondaries)
           fun foldthis (d, (g, secnodes)) =
@@ -1719,7 +1721,8 @@ let
             mtime = hm_target.tgt_modTime tgt,
             local_parallelism_limit = limit_for_dir rh,
             command = BuiltInCmd (bic,incinfo), dir = rh,
-            dependencies = depnodes }, g2)
+            imports = hm_target.tgtset_diff imports (pdep :: listItems fixed),
+            untracked = [], dependencies = depnodes}, g2)
         end
       else
         case extra_rule_for tgt of
@@ -1731,7 +1734,8 @@ let
                 command = NoCmd, dir = rh, extra = extra,
                 mtime = hm_target.tgt_modTime tgt,
                 local_parallelism_limit = limit_for_dir rh,
-                dependencies = []}, g0)
+                imports = [],
+                untracked = [], dependencies = []}, g0)
             )
           | SOME {dependencies, commands, ...} =>
             let
@@ -1776,9 +1780,9 @@ let
                             diag (fn _ => target_s ^ " has star = " ^ s)
                         | NONE => diag (fn _ => "No star for " ^ target_s)
 
-              val more_deps =
+              val (imports, more_deps) =
                   case starred_dep of
-                      NONE => hm_target.empty_tgtset
+                      NONE => ([], hm_target.empty_tgtset)
                     | SOME s =>
                         get_implicit_dependencies
                           incinfo
@@ -1790,10 +1794,10 @@ let
                                        " thrown in get_implicit_dependencies"
                                      )
 
+              val fixed = set_addList dependencies
+                                      (set_addList extra_deps more_deps)
               val (g1, depnodes) =
-                  Binaryset.foldl foldthis (g0, [])
-                                  (more_deps |> set_addList dependencies
-                                             |> set_addList extra_deps)
+                  Binaryset.foldl foldthis (g0, []) (set_addList imports fixed)
 
               val is_phony = isPHONY tgt
               val _ = if is_phony then diag (fn _ => target_s ^" is phony")
@@ -1815,7 +1819,8 @@ let
                    command = SomeCmd c, extra = extra,
                    dir = rh, mtime = tgt_mtime,
                    local_parallelism_limit = limit_for_dir rh,
-                   dependencies = local_depnodes @ depnodes }
+                   imports = [],
+                   untracked = [], dependencies = local_depnodes @ depnodes}
               fun foldthis (c, (depnodes, seqnum, g)) =
                 let
                   val (g',n) = add_node (commandNode (c, depnodes, seqnum)) g
@@ -1858,7 +1863,8 @@ let
                       dir = rh,
                       mtime = tgt_mtime,
                       local_parallelism_limit = limit_for_dir rh,
-                      dependencies = depnodes}, g1)
+                      imports = [],
+                      untracked = [], dependencies = depnodes}, g1)
                   | SOME s =>
                     let
                       val fp = OS.Path.concat (hmdir.toAbsPath actual_dir, s)
@@ -1870,7 +1876,9 @@ let
                         mtime = hm_target.tgt_modTime tgt,
                         local_parallelism_limit =
                         limit_for_dir actual_dir,
-                        dependencies = depnodes}, g1)
+                        imports =
+                          hm_target.tgtset_diff imports (listItems fixed),
+                        untracked = [], dependencies = depnodes}, g1)
                     end
             end
 in
@@ -1913,7 +1921,8 @@ in
                   dir = dir, extra = extra,
                   mtime = hm_target.tgt_modTime tgt,
                   local_parallelism_limit = limit_for_dir dir,
-                  command = NoCmd, dependencies = []} g0
+                  command = NoCmd, imports = [],
+                  untracked = [], dependencies = []} g0
       ) else
         let val (nInfo, g) = buildNodeInfo g0
         in

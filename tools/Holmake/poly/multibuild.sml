@@ -408,7 +408,6 @@ fun graphbuild optinfo g =
             val extra = #extra nI
             val needed = #status nI = Pending{needed=true}
             fun eCompile ds = Compile(ds, extra)
-            fun eBuildScript (s,deps) = BuildScript(s,deps,extra)
             fun eBuildArticle (s,deps) = BuildArticle(s,deps,extra)
             fun eProcessArticle s = ProcessArticle(s,extra)
             val dir = Holmake_tools.hmdir.toAbsPath (#dir nI)
@@ -643,6 +642,9 @@ fun graphbuild optinfo g =
                                     ignore_error = false},
                                    (updall Running g, true))
                           end
+                    val (g, deps, tracked) =
+                        pushdir dir
+                          (refresh_imports (fn f => diag (f ())) (n,nI)) g
                     fun bc c f = pushdir dir (build_command g incinfo c) f
                     val _ = diag ("Handling builtin command " ^
                                   bic_toString bic ^ " for "^target_s)
@@ -662,7 +664,8 @@ fun graphbuild optinfo g =
                                      g
                            | _ => raise Fail ("bg tgt = " ^ target_s))
                       | BIC_BuildScript thyname =>
-                          bresk (bc (eBuildScript(thyname, deps))
+                          bresk (bc (BuildScript(
+                                    thyname, deps, extra, tracked))
                                     (SML (Script thyname)))
                                 g
                   end

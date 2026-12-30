@@ -44,7 +44,6 @@ fun 'a graphbuildj1 static_info =
       let
         open HM_DepGraph
         val _ = diagK "Entering HMGBJ1.build_graph"
-        val bc = build_command g
         fun lock_key_for (nI : 'a nodeInfo) =
             case #command nI of
                 BuiltInCmd (BIC_BuildScript thyname, _) =>
@@ -73,7 +72,11 @@ fun 'a graphbuildj1 static_info =
                 fun eProcessArticle s = ProcessArticle(s,extra)
                 val _ = hmdir.chdir (#dir nI)
                 val lh = acquire_for nI
-                val deps = map #2 (#dependencies nI)
+                val (g, deps, tracked) =
+                    if Systeml.ML_SYSNAME = "poly" then
+                      refresh_imports (diag "holdep") (n,nI) g
+                    else (g, map #2 (#dependencies nI), true)
+                val bc = build_command g
                 fun k upd res =
                   let
                     val _ = HM_BuildLock.release lh
@@ -116,7 +119,7 @@ fun 'a graphbuildj1 static_info =
                       in
                         k (updall (n::others))
                           (bc ii
-                              (BuildScript(thyname, deps, #extra nI))
+                              (BuildScript(thyname, deps, extra, tracked))
                               (SML (Script thyname)))
                       end
                     | cmd as SomeCmd c =>

@@ -249,6 +249,32 @@ val _ =
     if HOLFileSys.access (dat_path "base", [HOLFileSys.A_READ]) then OK()
     else die "baseTheory.dat was not rebuilt"
 
+(* A recipe can change the imports after the graph has been built. *)
+val _ = if Systeml.ML_SYSNAME <> "poly" then () else let
+  fun build () =
+      if OS.Process.isSuccess (run_holmake_out ["Choice.uo"]) then ()
+      else die "could not compile generated Choice.sml"
+  val _ = tprint "Regenerated source drops an import but keeps a prerequisite"
+  val _ = write_file "Holmakefile"
+      "Choice.sml: Choice.ML\n\tcp $< $@\nChoice.uo: Keep.uo\n"
+  val _ = write_file "Keep.sml" "structure Keep = struct val n = 0 end\n"
+  val _ = write_file "Drop.sml" "structure Drop = struct val n = 1 end\n"
+  val seed = "structure Choice = struct val n = Keep.n + Drop.n end\n"
+  val _ = write_file "Choice.ML" seed
+  val _ = write_file "Choice.sml" seed
+  val _ = build ()
+  val _ = write_file "Choice.ML" "structure Choice = struct val n = 2 end\n"
+  val _ = OS.FileSys.setTime ("Choice.sml", SOME Time.zeroTime)
+  val _ = HOLFileSys.setTime ("Choice.uo", SOME Time.zeroTime)
+  val _ = build ()
+  val input = TextIO.openIn (fs_path_of "Choice.uo")
+  val manifest = TextIO.inputAll input before TextIO.closeIn input
+in
+  if String.isSubstring "Keep\n" manifest andalso
+     not (String.isSubstring "Drop\n" manifest) then OK()
+  else die ("Wrong prerequisites after regeneration:\n" ^ manifest)
+end
+
 (* --- cleanup -------------------------------------------------------- *)
 
 val _ = HOLFileSys.chDir testRoot

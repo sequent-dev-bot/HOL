@@ -139,17 +139,6 @@ fun poly_compile warn diag quietp file I (deps : dep list) objs = let
                         concatWithf tgt_toString ", " deps ^ "]\n  objs = [" ^
                         String.concatWith ", " objs ^ "]")
   val modName = fromFileNoSuf file
-  val deps : hm_target.t list = let
-    open Binaryset
-    val dep_set0 = addList (empty_tgtset, deps)
-    val {deps = extra_deps, ...} =
-        Holdep.main {assumes = [], includes = I, diag = diag,
-                     fname = fromFile file}
-    val dep_set =
-        addList (dep_set0, map filestr_to_tgt extra_deps)
-  in
-    listItems dep_set
-  end
   val depfiles = map (toFile o tgt_toString) deps
   val _ = diag (fn _ =>
     "Depfiles are " ^
@@ -451,7 +440,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
           in
             if OS.Process.isSuccess res then BR_OK else BR_Failed
           end
-        | BuildScript (s, deps, extra : GraphExtra.t) =>
+        | BuildScript (s, deps, extra : GraphExtra.t, tracked) =>
           let
             val (scriptetc,objectfiles) = setup_script s (deps,extra) []
             (* When the script run succeeds, record the cachekey of its
@@ -467,7 +456,8 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
             (* Discard the cache-updated graph: this code runs inside
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)
-            val ck = #1 (HM_Cachekey.compute_for_deps g deps)
+            val ck = if tracked then #1 (HM_Cachekey.compute_for_deps g deps)
+                     else HM_Cachekey.Missing []
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
@@ -559,11 +549,15 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
       in
         case process_mosml_args outs (if isHolmosmlcc then " -c " ^ c else c) of
             (Mosml_compile (objs, src), I) =>
-            SOME (poly_compile warn diag (noecho orelse quiet_flag)
-                               (toFile src)
-                               I
-                               deps
-                               objs)
+            let
+              val file = toFile src
+              val imports = scan_imports diag I file
+              val all = Binaryset.addList (hm_target.empty_tgtset,
+                                           deps @ imports)
+            in
+              SOME (poly_compile warn diag (noecho orelse quiet_flag)
+                                 file I (Binaryset.listItems all) objs)
+            end
           | (Mosml_link (result, objs), I) =>
             let
             in

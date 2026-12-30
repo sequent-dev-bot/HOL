@@ -1308,7 +1308,7 @@ fun (d1 cached_depforces_update_of d2) =
     tgt_toString d1 cached_forces_update_of tgt_toString d2
 
 
-fun get_direct_dependencies {incinfo,depdir,output_functions,extra_targets} f =
+fun dependency_parts {incinfo,depdir,output_functions,extra_targets} f =
 let
   open hm_target
   val fname = fromFile f
@@ -1341,18 +1341,40 @@ in
                 (fn d => filestr_to_tgt (OS.Path.concat(d, fromFile (SIG x))))
                 ("."::allincs)
   in
-    case f of
-        UO (Theory s) => localFile (UI (Theory s)) :: localFile(DAT s) :: phase1
+    (phase1,
+     case f of
+        UO (Theory s) => [localFile (UI (Theory s)), localFile(DAT s)]
       | UO x => (case sigcheck x of
                      SOME tgt => (case filepart tgt of
-                                      SIG base => setFile (UI base) tgt :: phase1
-                                    | _ => phase1)
-                   | _ => phase1)
-      | _ => phase1
+                                      SIG base => [setFile (UI base) tgt]
+                                    | _ => [])
+                   | _ => [])
+      | _ => []
+    )
   end
-  else
-    []
+  else ([], [])
 end
+
+fun scan_imports diag includes src =
+    let
+      val {deps, ...} =
+          Holdep.main {assumes = [], includes = includes, diag = diag,
+                       fname = fromFile src}
+    in
+      map hm_target.filestr_to_tgt deps
+    end
+
+fun invalidate_depfile src =
+    let
+      val dir = HFS_NameMunge.depdir_for (hmdir.toAbsPath (hmdir.curdir()))
+      val file = mk_depfile_name dir (fromFile src)
+    in
+      if exists_readable file then FileSys.remove file else ()
+    end
+
+fun get_direct_dependencies opts f =
+    let val (imports, other) = dependency_parts opts f
+    in other @ imports end
 
 type 'a set = 'a Binaryset.set
 val empty_strset = Binaryset.empty String.compare

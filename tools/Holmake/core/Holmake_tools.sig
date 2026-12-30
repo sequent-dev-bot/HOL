@@ -279,6 +279,14 @@ sig
         (string -> unit) -> dep option -> dep list
 
 
+  val scan_imports : ((unit -> string) -> unit) -> string list ->
+                     File -> dep list
+  val invalidate_depfile : File -> unit
+  val dependency_parts :
+      {incinfo : include_info, depdir : string,
+       output_functions : output_functions,
+       extra_targets : dep list } ->
+      File -> dep list * dep list
   val get_direct_dependencies :
       {incinfo : include_info, depdir : string,
        output_functions : output_functions,

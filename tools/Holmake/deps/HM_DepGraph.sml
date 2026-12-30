@@ -46,6 +46,8 @@ type dir = Holmake_tools.hmdir.t
 type 'a nodeInfo = { target : dep, status : target_status, extra : 'a,
                      command : command, phony : bool,
                      seqnum : int, dir : dir,
+                     (* Scan-only edges and unresolved late imports. *)
+                     imports : dep list, untracked : dep list,
                      dependencies : (node * Holmake_tools.dep) list,
                      mtime : Time.time option,
                      local_parallelism_limit : int option }
@@ -53,9 +55,11 @@ type 'a nodeInfo = { target : dep, status : target_status, extra : 'a,
 fun fupdStatus f (nI: 'a nodeInfo) : 'a nodeInfo =
   let
     val {target,command,status,dependencies,seqnum,phony,dir,extra,mtime,
+         imports,untracked,
          local_parallelism_limit} = nI
   in
     {target = target, status = f status, command = command, seqnum = seqnum,
+     imports = imports, untracked = untracked,
      dependencies = dependencies, phony = phony, dir = dir, extra = extra,
      mtime = mtime, local_parallelism_limit = local_parallelism_limit}
   end
@@ -63,9 +67,11 @@ fun fupdStatus f (nI: 'a nodeInfo) : 'a nodeInfo =
 fun fupdDependencies f (nI: 'a nodeInfo) : 'a nodeInfo =
   let
     val {target,command,status,dependencies,seqnum,phony,dir,extra,mtime,
+         imports,untracked,
          local_parallelism_limit} = nI
   in
     {target = target, status = status, command = command, seqnum = seqnum,
+     imports = imports, untracked = untracked,
      dependencies = f dependencies, phony = phony, dir = dir, extra = extra,
      mtime = mtime, local_parallelism_limit = local_parallelism_limit}
   end
@@ -308,6 +314,54 @@ fun find_best_runnable_pred (score : node -> real) P (g : 'a t) =
   end
 
 fun target_node (g:'a t) t = Map.peek(#target_map g,t)
+
+(* The recipe may have replaced the source since the scheduling scan.
+   Only edges inferred solely from that scan are replaceable. *)
+fun refresh_imports diag (n, nI : 'a nodeInfo) g =
+    let
+      open hm_target
+      val deps = map #2 (#dependencies nI)
+      fun refresh src {preincludes,includes} =
+          if not (exists_readable (fromFile src)) then (g, deps, true)
+          else let
+            val fresh = scan_imports diag (preincludes @ includes) src
+            val fixed = tgtset_diff deps (#imports nI)
+            val inputs = Binaryset.addList (empty_tgtset, fixed @ fresh)
+            val ordered = Binaryset.listItems inputs
+            fun ready d =
+                case target_node g d of
+                    SOME dn => if nodeStatus g dn = Succeeded then SOME (dn,d)
+                               else NONE
+                  | NONE => NONE
+            val kept = List.filter (fn (_,d) => Binaryset.member (inputs,d))
+                                   (#dependencies nI)
+            val added = tgtset_diff ordered deps
+            fun add (d,(edges,missing)) =
+                case ready d of
+                    SOME edge => (edge::edges,missing)
+                  | NONE => (edges,d::missing)
+            val (edges, unknown) = List.foldr add (kept,[]) added
+            val changed = not (null added) orelse
+                          length kept <> length (#dependencies nI)
+            val _ = if changed then invalidate_depfile src else ()
+            val {target,command,status,seqnum,phony,dir,extra,mtime,
+                 local_parallelism_limit,...} = nI
+            val next =
+                {target=target, command=command, status=status, seqnum=seqnum,
+                 phony=phony, dir=dir, extra=extra, mtime=mtime,
+                 local_parallelism_limit=local_parallelism_limit,
+                 dependencies=edges, imports=tgtset_diff fresh fixed,
+                 untracked=unknown}
+          in
+            (if changed then updnode_fully (n,next) g else g,
+             ordered, null unknown)
+          end
+    in
+      case (#command nI, holdep_arg (filepart (#target nI))) of
+          (BuiltInCmd (_, ii), SOME (src as SML _)) => refresh src ii
+        | (BuiltInCmd (_, ii), SOME (src as SIG _)) => refresh src ii
+        | _ => (g, deps, true)
+    end
 
 (* Of [ns] -- the nodes a single command that exited successfully was
    taken to satisfy -- those naming a file it was supposed to have

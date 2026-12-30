@@ -115,7 +115,7 @@ fun make_build_command (buildinfo : HM_Cline.t buildinfo_t) = let
                            false)
       | ProcessArticle _ => (print "Can't handle article processing yet";
                              false)
-      | BuildScript (s, deps, ex) =>
+      | BuildScript (s, deps, ex, _) =>
         let
           val _ = not (Binaryset.member(!failed_script_cache, s)) orelse
                   (print ("Not re-running "^s^"Script; believe it will fail\n");

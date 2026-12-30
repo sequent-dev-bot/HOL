@@ -189,6 +189,8 @@ New features
 
 Bugs fixed
 ----------
+-   When a rule regenerates an ML source file, Holmake now drops imports that the new source no longer uses. Previously, loading the module could still run initialisers from those imports until a clean build.
+
 -   The real simplifier now terminates on comparisons such as
     `a / (1/3) <= x` and `(1/3) pow 2 * a <= x`.
 

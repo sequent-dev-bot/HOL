@@ -3,7 +3,7 @@ struct
 
 datatype ('dep,'extra) buildcmds =
          Compile of 'dep list * 'extra
-       | BuildScript of string * 'dep list * 'extra
+       | BuildScript of string * 'dep list * 'extra * bool
        | BuildArticle of string * 'dep list * 'extra
        | ProcessArticle of string * 'extra
 
