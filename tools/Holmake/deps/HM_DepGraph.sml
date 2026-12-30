@@ -321,8 +321,9 @@ fun refresh_imports diag (n, nI : 'a nodeInfo) g =
     let
       open hm_target
       val deps = map #2 (#dependencies nI)
+      val unchanged = (g, deps, {tracked=true, changed=false})
       fun refresh src {preincludes,includes} =
-          if not (exists_readable (fromFile src)) then (g, deps, true)
+          if not (exists_readable (fromFile src)) then unchanged
           else let
             val fresh = scan_imports diag (preincludes @ includes) src
             val fixed = tgtset_diff deps (#imports nI)
@@ -354,13 +355,15 @@ fun refresh_imports diag (n, nI : 'a nodeInfo) g =
                  untracked=unknown}
           in
             (if changed then updnode_fully (n,next) g else g,
-             ordered, null unknown)
+             ordered, {tracked=null unknown, changed=changed})
           end
     in
       case (#command nI, holdep_arg (filepart (#target nI))) of
-          (BuiltInCmd (_, ii), SOME (src as SML _)) => refresh src ii
+          (BuiltInCmd (BIC_BuildScript s, ii), _) =>
+            refresh (SML (Script (OS.Path.file s))) ii
+        | (BuiltInCmd (_, ii), SOME (src as SML _)) => refresh src ii
         | (BuiltInCmd (_, ii), SOME (src as SIG _)) => refresh src ii
-        | _ => (g, deps, true)
+        | _ => unchanged
     end
 
 (* Of [ns] -- the nodes a single command that exited successfully was

@@ -421,13 +421,15 @@ fun graphbuild optinfo g =
                           (updnode(n, if b then Succeeded else RealFail) g,
                            true)
                  else (release_all_locks(); GiveUpAndDie (g, ok)))
-            val deps = map #2 (#dependencies nI)
             val _ = is_pending (#status nI) orelse
                     raise Fail "runnable not pending"
             val target_s = tgt_toString (#target nI)
             val tag = if OS.Path.dir target_s = dir then OS.Path.file target_s
                       else target_s
             val _ = acquire_target_lock nI
+            val (g, deps, {tracked,changed}) =
+                pushdir dir
+                  (refresh_imports (fn f => diag (f ())) (n,nI)) g
             fun stdprocess() =
               case #command nI of
                   NoCmd => (release_target_lock nI;
@@ -642,9 +644,6 @@ fun graphbuild optinfo g =
                                     ignore_error = false},
                                    (updall Running g, true))
                           end
-                    val (g, deps, tracked) =
-                        pushdir dir
-                          (refresh_imports (fn f => diag (f ())) (n,nI)) g
                     fun bc c f = pushdir dir (build_command g incinfo c) f
                     val _ = diag ("Handling builtin command " ^
                                   bic_toString bic ^ " for "^target_s)
@@ -670,7 +669,7 @@ fun graphbuild optinfo g =
                                 g
                   end
           in
-            if not (#phony nI) andalso
+            if not changed andalso not (#phony nI) andalso
                hm_target.tgtexists_readable (#target nI) andalso
                #seqnum nI = 0
                (* necessary to avoid dropping out of a multi-command execution

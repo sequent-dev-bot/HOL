@@ -84,9 +84,10 @@ sig
   val updnode_fully : node * 'a nodeInfo -> 'a t -> 'a t
 
   (* Called in the target directory. Return the graph for subsequent
-     key walks, the full load list, and whether all inputs are tracked. *)
+     key walks, the load list, cache eligibility and rebuild decision. *)
   val refresh_imports : ((unit -> string) -> unit) ->
-      node * 'a nodeInfo -> 'a t -> 'a t * dep list * bool
+      node * 'a nodeInfo -> 'a t ->
+      'a t * dep list * {tracked:bool, changed:bool}
 
   val add_dependency : node -> (node * dep) -> 'a t -> 'a t
     (* Append (dep_node, dep_target) to `node`'s `#dependencies` list.
