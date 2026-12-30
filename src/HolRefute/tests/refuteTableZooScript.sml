@@ -96,6 +96,15 @@ Definition replay_record_case_def[simp]:
   replay_record_case (zoo_record n bit) = T
 End
 
+(* A field update and a record literal that only a definition shows. *)
+Definition zoo_record_bump_def:
+  zoo_record_bump r = r with zoo_num := SUC r.zoo_num
+End
+
+Definition zoo_record_literal_def:
+  zoo_record_literal n = <| zoo_num := n; zoo_bit := T |>
+End
+
 Datatype:
   zoo_poly_record = <| zoo_poly : 'a; zoo_poly_bit : bool |>
 End

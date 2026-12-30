@@ -2832,6 +2832,21 @@ val _ = test "existential replay is certified" (fn () =>
   unknown_with "allow_existentials"
     (refute (nar |> upd_size 2 |> upd_allow_existentials false) exists_goal))
 
+(* A record value is its constructor applied to the fields.  Evaluation has
+   to update a field of that form, and to bring a record literal, which is
+   a chain of updates of [ARB], to it. *)
+val _ = test "record updates and literals a definition shows are certified"
+  (fn () =>
+    List.all (fn (goal, true_goal) =>
+      List.all (fn cfg =>
+        cex_where (certifies goal) (refute cfg goal) andalso
+        not_refuted (refute (cfg |> upd_size 2) true_goal))
+        [exhaustive, nar])
+      [(``zoo_record_bump r = r``,
+        ``(zoo_record_bump r).zoo_bit = r.zoo_bit``),
+       (``zoo_record_literal n = zoo_record n b``,
+        ``zoo_record_literal n = zoo_record n T``)])
+
 (* With no current theory, a tactic proof fails.  Given the hints [0] and
    [40], the model replay first splits on the existential's instance and
    cannot combine the split; it must go on to the witness [40] and certify

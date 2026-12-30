@@ -51,25 +51,68 @@ structure Refute_Cert :> Refute_Cert = struct
      definitions.  A write into the installed compset's own cells (an
      unsealed one, after [computeLib.del_funs]) keeps its pointer and is
      not seen until a theory changes.  A copy is never changed once
-     made, since other threads may be evaluating in it. *)
+     made, since other threads may be evaluating in it.  Every copy also
+     has the field-update laws of each record type in the type base
+     ([TypeBasePure.updates_of], and [updates_at_arb] for record literals):
+     a record value is its constructor applied to the fields, and neither
+     [the_compset ()] nor the stateful simpset updates a field of that form
+     or brings a literal to it, while an update may appear only once a
+     definition is evaluated.  So the keys are kept for the same type base
+     too. *)
   local
     type defined =
       {base : computeLib.compset,
+       types : TypeBasePure.typeBase,
        start : computeLib.compset,
        known : Refute_Core.constant_key Redblackset.set,
        defined : Refute_Core.constant_key list,
        compset : computeLib.compset}
     val cache = Synchronized.var "Refute_Cert.defined" (NONE : defined option)
-    (* [base] with [Refute_Core.executable_equation_theorems], which every
-       copy starts from *)
-    fun fresh base =
+    (* [f_fupd g ARB = C ARB.f1 .. (g ARB.f) .. ARB.fn] for each field [f]
+       of a record type: a record literal is a chain of updates of [ARB].
+       [ARB = C ARB.f1 .. ARB.fn] itself would loop.  A type whose facts
+       don't have this form gets none. *)
+    fun updates_at_arb info =
+      if null (TypeBasePure.fields_of info) then []
+      else
+        let
+          val arb = boolSyntax.mk_arb (TypeBasePure.ty_of info)
+          val cases = Drule.ISPEC arb (TypeBasePure.nchotomy_of info)
+          val (fields, body) = boolSyntax.strip_exists (Thm.concl cases)
+          val value = Thm.ASSUME body
+          val rebuilt = Term.list_mk_comb
+            (#1 (boolSyntax.strip_comb (boolSyntax.rhs body)),
+             map (fn (_, {accessor, ...}) => Term.mk_comb (accessor, arb))
+               (TypeBasePure.fields_of info))
+          val split = Drule.PROVE_HYP cases
+            (Drule.EXISTS_LEFT (List.rev fields) (Thm.TRANS value (Thm.SYM
+              (Rewrite.PURE_REWRITE_CONV
+                 (value :: TypeBasePure.accessors_of info) rebuilt))))
+          fun law update =
+            Drule.GEN_ALL
+              (Conv.CONV_RULE (Conv.RAND_CONV (Conv.REWR_CONV update))
+                (Thm.AP_TERM (Term.rator (boolSyntax.lhs
+                   (#2 (boolSyntax.strip_forall (Thm.concl update))))) split))
+        in
+          map law (TypeBasePure.updates_of info)
+        end
+        handle Feedback.HOL_ERR _ => []
+    (* [base] with [Refute_Core.executable_equation_theorems] and the record
+       laws of [types], which every copy starts from; a theorem the compset
+       can't take is left out *)
+    fun fresh base types =
       let
-        val start =
-          case Refute_Core.executable_equation_theorems () of
-            [] => base
-          | theorems => computeLib.add_thms theorems (computeLib.copy base)
+        val updates = List.filter Refute_Util.trusted
+          (List.concat (map (fn info =>
+             TypeBasePure.updates_of info @ updates_at_arb info)
+             (TypeBasePure.listItems types)))
+        fun add (theorem, compset) =
+          computeLib.add_thms [theorem] compset
+          handle Feedback.HOL_ERR _ => compset
+        val start = List.foldl add (computeLib.copy base)
+          (Refute_Core.executable_equation_theorems () @ updates)
       in
-        {base = base, start = start,
+        {base = base, types = types, start = start,
          known = Refute_Core.executable_keys start, defined = [],
          compset = start}
       end
@@ -89,12 +132,15 @@ structure Refute_Cert :> Refute_Cert = struct
     fun default_compset tm =
       let
         val base = computeLib.the_compset ()
+        val types = Refute_TypeBase.theTypeBase ()
         val cached =
           case Synchronized.value cache of
-            SOME (cached as {base = cached_base, ...}) =>
-              if PolyML.pointerEq (cached_base, base) then cached
-              else fresh base
-          | NONE => fresh base
+            SOME (cached as {base = cached_base, types = cached_types, ...}) =>
+              if PolyML.pointerEq (cached_base, base) andalso
+                 PolyML.pointerEq (cached_types, types)
+              then cached
+              else fresh base types
+          | NONE => fresh base types
         val {defined, definitions, ...} =
           Refute_Core.definition_closure (#known cached) [tm]
         val keys = map Refute_Core.constant_key defined
@@ -105,8 +151,8 @@ structure Refute_Cert :> Refute_Cert = struct
                  (computeLib.copy (#start cached))
       in
         Synchronized.change cache (fn _ =>
-          SOME {base = base, start = #start cached, known = #known cached,
-                defined = keys, compset = compset});
+          SOME {base = base, types = types, start = #start cached,
+                known = #known cached, defined = keys, compset = compset});
         compset
       end
   end
