@@ -1871,34 +1871,6 @@ Proof
   strip_tac >> qexistsl [`u`, `[]`] >> simp [reglan_kstar_nil]
 QED
 
-Theorem reglan_star_subsume_right_lang:
-  reglan_dot
-    (reglan_kstar (re_lang r))
-    (reglan_kstar (\u. ?c. c <= 196607 /\ u = [c])) s <=>
-  reglan_kstar (\u. ?c. c <= 196607 /\ u = [c]) s
-Proof
-  simp [re_lang_def, reglan_dot_def, reglan_kstar_allchar] >> eq_tac
-  >- (rw [] >>
-      `EVERY (\c. c <= 196607) u` by
-        (irule reglan_kstar_wf >> simp [] >> metis_tac [re_lang_wf]) >>
-      simp []) >>
-  strip_tac >> qexistsl [`[]`, `s`] >> simp [reglan_kstar_nil]
-QED
-
-Theorem reglan_star_subsume_left_lang:
-  reglan_dot
-    (reglan_kstar (\u. ?c. c <= 196607 /\ u = [c]))
-    (reglan_kstar (re_lang r)) s <=>
-  reglan_kstar (\u. ?c. c <= 196607 /\ u = [c]) s
-Proof
-  simp [re_lang_def, reglan_dot_def, reglan_kstar_allchar] >> eq_tac
-  >- (rw [] >>
-      `EVERY (\c. c <= 196607) v` by
-        (irule reglan_kstar_wf >> simp [] >> metis_tac [re_lang_wf]) >>
-      simp []) >>
-  strip_tac >> qexistsl [`s`, `[]`] >> simp [reglan_kstar_nil]
-QED
-
 Theorem reglan_dot_left_cong:
   (!u. p u <=> q u) ==>
   (reglan_dot p r s <=> reglan_dot q r s)
@@ -1922,34 +1894,6 @@ Proof
   irule reglan_dot_left_cong >> simp [reglan_kstar_dot_subsume]
 QED
 
-Theorem reglan_star_subsume_right_suffix:
-  reglan_dot (reglan_kstar (re_lang r))
-    (reglan_dot (reglan_kstar
-      (\u. ?c. c <= 196607 /\ u = [c])) q) s <=>
-  reglan_dot (reglan_kstar
-    (\u. ?c. c <= 196607 /\ u = [c])) q s
-Proof
-  Rewrite.PURE_REWRITE_TAC [GSYM reglan_dot_assoc] >>
-  irule reglan_dot_left_cong >>
-  MATCH_ACCEPT_TAC
-    (CONV_RULE (DEPTH_CONV ETA_CONV)
-      reglan_star_subsume_right_lang)
-QED
-
-Theorem reglan_star_subsume_left_suffix:
-  reglan_dot (reglan_kstar
-      (\u. ?c. c <= 196607 /\ u = [c]))
-    (reglan_dot (reglan_kstar (re_lang r)) q) s <=>
-  reglan_dot (reglan_kstar
-    (\u. ?c. c <= 196607 /\ u = [c])) q s
-Proof
-  Rewrite.PURE_REWRITE_TAC [GSYM reglan_dot_assoc] >>
-  irule reglan_dot_left_cong >>
-  MATCH_ACCEPT_TAC
-    (CONV_RULE (DEPTH_CONV ETA_CONV)
-      reglan_star_subsume_left_lang)
-QED
-
 Theorem reglan_star_swap_suffix_fun:
   reglan_dot (reglan_kstar p) (reglan_dot p q) =
   reglan_dot p (reglan_dot (reglan_kstar p) q)
@@ -1964,60 +1908,6 @@ Proof
   simp [FUN_EQ_THM, reglan_star_repeat_suffix]
 QED
 
-Theorem reglan_star_subsume_right_suffix_fun:
-  reglan_dot (reglan_kstar (re_lang r))
-    (reglan_dot (reglan_kstar
-      (\u. ?c. c <= 196607 /\ u = [c])) q) =
-  reglan_dot (reglan_kstar
-    (\u. ?c. c <= 196607 /\ u = [c])) q
-Proof
-  simp [FUN_EQ_THM] >> CONV_TAC (DEPTH_CONV ETA_CONV) >>
-  simp [reglan_star_subsume_right_suffix]
-QED
-
-Theorem reglan_star_subsume_left_suffix_fun:
-  reglan_dot (reglan_kstar
-      (\u. ?c. c <= 196607 /\ u = [c]))
-    (reglan_dot (reglan_kstar (re_lang r)) q) =
-  reglan_dot (reglan_kstar
-    (\u. ?c. c <= 196607 /\ u = [c])) q
-Proof
-  simp [FUN_EQ_THM] >> CONV_TAC (DEPTH_CONV ETA_CONV) >>
-  simp [reglan_star_subsume_left_suffix]
-QED
-
-Theorem reglan_equiv_star_subsume_right_suffix:
-  reglan_equiv
-    (reglan_concat (reglan_star r)
-      (reglan_concat (reglan_star reglan_allchar) q))
-    (reglan_concat (reglan_star reglan_allchar) q)
-Proof
-  simp [reglan_equiv_def, re_lang_def] >>
-  CONV_TAC (DEPTH_CONV ETA_CONV) >>
-  simp [reglan_star_subsume_right_suffix]
-QED
-
-Theorem reglan_equiv_star_subsume_left_suffix:
-  reglan_equiv
-    (reglan_concat (reglan_star reglan_allchar)
-      (reglan_concat (reglan_star r) q))
-    (reglan_concat (reglan_star reglan_allchar) q)
-Proof
-  simp [reglan_equiv_def, re_lang_def] >>
-  CONV_TAC (DEPTH_CONV ETA_CONV) >>
-  simp [reglan_star_subsume_left_suffix]
-QED
-
-Theorem reglan_concat_literals_suffix_fun:
-  reglan_dot (re_lang (reglan_to_re s))
-    (reglan_dot (re_lang (reglan_to_re t)) q) =
-  reglan_dot (re_lang (reglan_to_re (smtstr_concat s t))) q
-Proof
-  simp [FUN_EQ_THM, re_lang_def, smtstr_rep_def,
-        smtstr_concat_def, reglan_dot_def] >>
-  metis_tac [listTheory.APPEND_ASSOC]
-QED
-
 Theorem reglan_concat_literals_suffix_rep_fun:
   reglan_dot (\u. u = smtstr_rep s)
     (reglan_dot (\u. u = smtstr_rep t) q) =
@@ -2028,36 +1918,11 @@ Proof
   metis_tac [listTheory.APPEND_ASSOC]
 QED
 
-Theorem reglan_star_union_allchar_lang:
-  reglan_kstar
-    (\u. re_lang r u \/ re_lang reglan_allchar u) s <=>
-  reglan_kstar (\u. re_lang reglan_allchar u) s
-Proof
-  simp [re_lang_def, reglan_kstar_allchar] >> eq_tac >> strip_tac
-  >- (irule reglan_kstar_wf >>
-      qexists `\x. re_lang r x \/
-        ?c. c <= 196607 /\ x = [c]` >>
-      conj_tac
-      >- (gen_tac >> strip_tac >> fs [] >>
-          metis_tac [re_lang_wf]) >>
-      first_assum ACCEPT_TAC) >>
-  fs [reglan_kstar_relaxed] >>
-  qexists `MAP (\c. [c]) s` >>
-  simp [listTheory.EVERY_MAP, flat_map_singleton] >>
-  fs [listTheory.EVERY_MEM] >> metis_tac []
-QED
-
 Theorem reglan_equiv_union_const:
   smt_in_re s r ==>
   reglan_equiv (reglan_union (reglan_to_re s) r) r
 Proof
   simp [reglan_equiv_def, re_lang_def, smt_in_re_rep] >> metis_tac []
-QED
-
-Theorem smt_in_re_inter_left:
-  smt_in_re s (reglan_inter r q) ==> smt_in_re s r
-Proof
-  simp [smt_in_re_def]
 QED
 
 Theorem reglan_equiv_inter_cstring_step:
@@ -2075,29 +1940,93 @@ Proof
   metis_tac [arithmeticTheory.LE_ANTISYM]
 QED
 
-Theorem reglan_equiv_power_zero:
-  reglan_equiv (reglan_power r 0) (reglan_to_re (SmtStr []))
+Triviality reglan_repeat_suc_right:
+  reglan_repeat p (SUC n) s <=>
+    reglan_dot (reglan_repeat p n) p s
 Proof
-  simp [reglan_equiv_def, re_lang_def, reglan_repeat_zero,
-        smtstr_rep_def]
+  simp [reglan_repeat_def, reglan_dot_def] >> eq_tac
+  >- (rw [] >> Cases_on `ss` using listTheory.SNOC_CASES >>
+      fs [rich_listTheory.FLAT_SNOC] >>
+      qexistsl [`FLAT l`, `x`] >> simp [] >>
+      qexists `l` >> simp []) >>
+  rw [] >> qexists `ss ++ [v]` >> simp [listTheory.EVERY_APPEND]
 QED
 
-Theorem reglan_equiv_power_one:
-  reglan_equiv (reglan_power r 1) r
+Definition reglan_concat_power_def:
+  (reglan_concat_power r 0 = reglan_to_re (SmtStr [])) /\
+  (reglan_concat_power r (SUC n) =
+    if n = 0 then r else reglan_concat (reglan_concat_power r n) r)
+End
+
+Triviality reglan_concat_power_lang:
+  re_lang (reglan_concat_power r n) u <=>
+    reglan_repeat (\s. re_lang r s) n u
 Proof
-  simp [reglan_equiv_def, re_lang_def] >>
-  CONV_TAC (DEPTH_CONV ETA_CONV) >>
-  PURE_REWRITE_TAC [arithmeticTheory.ONE, reglan_repeat_one] >>
-  simp []
+  qid_spec_tac `u` >> Induct_on `n`
+  >- simp [reglan_concat_power_def, re_lang_def, smtstr_rep_def,
+           reglan_repeat_zero] >>
+  Cases_on `n = 0` >>
+  simp [reglan_concat_power_def, re_lang_def, reglan_repeat_one,
+        reglan_repeat_suc_right, reglan_repeat_zero, reglan_dot_def]
 QED
 
-Theorem reglan_equiv_power_suc:
-  reglan_equiv (reglan_power r (SUC n))
-    (reglan_concat r (reglan_power r n))
+(* The fold carries the next power and the union built so far. *)
+Definition reglan_power_union_pair_def:
+  (reglan_power_union_pair r lo 0 =
+    (reglan_concat_power r lo, reglan_none)) /\
+  (reglan_power_union_pair r lo (SUC n) =
+    let (power, union) = reglan_power_union_pair r lo n in
+      (if lo + n = 0 then r else reglan_concat power r,
+       if n = 0 then power else reglan_union union power))
+End
+
+Definition reglan_power_union_def:
+  reglan_power_union r lo n =
+    if n = 0 then reglan_none else SND (reglan_power_union_pair r lo n)
+End
+
+Triviality reglan_power_union_pair_power:
+  FST (reglan_power_union_pair r lo n) = reglan_concat_power r (lo + n)
 Proof
-  simp [reglan_equiv_def, re_lang_def, reglan_repeat_suc] >>
-  CONV_TAC (DEPTH_CONV ETA_CONV) >>
-  simp []
+  Induct_on `n` >>
+  simp [reglan_power_union_pair_def, pairTheory.ELIM_UNCURRY,
+        arithmeticTheory.ADD_CLAUSES, reglan_concat_power_def]
+QED
+
+Triviality reglan_power_union_rec:
+  (reglan_power_union r lo 0 = reglan_none) /\
+  (reglan_power_union r lo (SUC n) =
+    if n = 0 then reglan_concat_power r lo
+    else reglan_union (reglan_power_union r lo n)
+      (reglan_concat_power r (lo + n)))
+Proof
+  simp [reglan_power_union_def, reglan_power_union_pair_def,
+        pairTheory.ELIM_UNCURRY, reglan_power_union_pair_power]
+QED
+
+Triviality reglan_power_union_lang:
+  re_lang (reglan_power_union r lo n) u <=>
+    ?k. k < n /\ reglan_repeat (\s. re_lang r s) (lo + k) u
+Proof
+  Induct_on `n`
+  >- simp [reglan_power_union_rec, re_lang_def] >>
+  Cases_on `n = 0` >>
+  simp [reglan_power_union_rec, re_lang_def, reglan_concat_power_lang,
+        prim_recTheory.LESS_THM, RIGHT_AND_OVER_OR, EXISTS_OR_THM,
+        DISJ_COMM]
+QED
+
+Theorem reglan_equiv_loop_powers:
+  !r lo hi.
+    reglan_equiv (reglan_loop r lo hi) (reglan_power_union r lo (SUC hi - lo))
+Proof
+  rpt gen_tac >>
+  simp [reglan_equiv_def, re_lang_def, reglan_loop_lang_bounds,
+        reglan_power_union_lang] >>
+  gen_tac >> eq_tac >> strip_tac
+  >- (qexists `j - lo` >> `lo + (j - lo) = j` by decide_tac >>
+      simp [] >> decide_tac) >>
+  qexists `lo + k` >> simp [] >> decide_tac
 QED
 
 Theorem reglan_equiv_plus:
@@ -2126,40 +2055,6 @@ Theorem reglan_equiv_all:
   reglan_equiv reglan_all (reglan_star reglan_allchar)
 Proof
   simp [reglan_equiv_def, re_lang_def, reglan_kstar_allchar]
-QED
-
-Theorem reglan_equiv_union_star_all:
-  reglan_equiv
-    (reglan_union r (reglan_star reglan_allchar))
-    (reglan_star reglan_allchar)
-Proof
-  simp [reglan_equiv_def, re_lang_def, reglan_kstar_allchar] >>
-  metis_tac [re_lang_wf]
-QED
-
-Theorem reglan_equiv_union_star_all_left:
-  reglan_equiv
-    (reglan_union (reglan_star reglan_allchar) r)
-    (reglan_star reglan_allchar)
-Proof
-  simp [reglan_equiv_def, re_lang_def, reglan_kstar_allchar] >>
-  metis_tac [re_lang_wf]
-QED
-
-Theorem reglan_equiv_inter_star_all:
-  reglan_equiv
-    (reglan_inter r (reglan_star reglan_allchar)) r
-Proof
-  simp [reglan_equiv_def, re_lang_def, reglan_kstar_allchar] >>
-  metis_tac [re_lang_wf]
-QED
-
-Theorem reglan_equiv_inter_star_all_left:
-  reglan_equiv
-    (reglan_inter (reglan_star reglan_allchar) r) r
-Proof
-  simp [reglan_equiv_def, re_lang_def, reglan_kstar_allchar] >>
-  metis_tac [re_lang_wf]
 QED
 
 Theorem reglan_equiv_concat_assoc:

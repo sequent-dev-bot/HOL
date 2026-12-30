@@ -2166,11 +2166,11 @@ in
     (``foo <> bar``, [thm_AUTO, thm_CVCp, thm_YO, thm_Z3p, thm_Z3p_v4]),
     (``foo <> baz``, [thm_AUTO, thm_YO, thm_Z3p, thm_Z3p_v4, thm_CVCp]),
     (``bar <> baz``, [thm_AUTO, thm_YO, thm_Z3p, thm_Z3p_v4, thm_CVCp]),
-    (``[] <> x::xs``, [thm_AUTO, thm_YO, thm_Z3p, thm_Z3p_v4]),
+    (``[] <> x::xs``, [thm_AUTO, thm_YO, thm_Z3p, thm_Z3p_v4, thm_CVCp]),
     (``NONE <> SOME (x:'a)``, [thm_AUTO, thm_Z3p, thm_Z3p_v4, thm_CVCp]),
-    (``h::l <> l``, [thm_Z3p, thm_Z3p_v4]),
+    (``h::l <> l``, [thm_Z3p, thm_Z3p_v4, thm_CVCp]),
     (``dtConsF t f <> f``, [thm_Z3p, thm_Z3p_v4, thm_CVCp]),
-    (``xs <> x::xs``, [thm_AUTO, thm_YO, thm_Z3p, thm_Z3p_v4]),
+    (``xs <> x::xs``, [thm_AUTO, thm_YO, thm_Z3p, thm_Z3p_v4, thm_CVCp]),
     (* cvc5 proves these with its sequence rewrites *)
     (``isPREFIX (x:'a list) x``, [thm_CVCp]),
     (``!x:int list. isPREFIX x x``, [thm_CVCp]),
@@ -3036,6 +3036,35 @@ val _ = block (fn () =>
   List.app (fn goal => proves cvc ([], goal))
     [``(s = STRCAT s t) <=> (t = "")``,
      ``(s = STRCAT t s) <=> (t = "")``])
+
+val _ = block (fn () =>
+  let
+    fun step (goal as (asms, target)) =
+      ACCEPT_TAC (SmtStepProve.prove (map ASSUME asms) target) goal
+    val checked = ("checked SMT step", true, step)
+    val bounds =
+      ``0 <= (i:int) /\ 0 <= (j:int) /\ 0 <= (m - j) - n``
+    val nullable =
+      ``(p:bool) /\ n <= smtstr_len s /\ smt_in_re (SmtStr []) r /\ -1 <= n``
+  in
+    List.app (fn goal => proves cvc ([], goal))
+      [``~((x:'a) :: xs = [])``,
+       ``STRCAT s t = "" ==> s = ""``,
+       ``smtstr_contains (smtstr_replace s t r) r <=>
+           smtstr_contains s t \/ smtstr_contains s r``];
+    List.app (proves checked)
+      [([bounds], ``smtstr_substr (smtstr_substr s i m) j n =
+                    smtstr_substr s (i + j) n``),
+       ([bounds], ``smt_seq_extract (smt_seq_extract (s:num list) i m) j n =
+                    smt_seq_extract s (i + j) n``),
+       ([nullable], ``smtstr_indexof_re s r n = n``),
+       ([], ``smtstr_indexof_re s (reglan_union reglan_none reglan_none) n =
+               -1``),
+       ([], ``smtstr_replace_re s (reglan_union reglan_none reglan_none) u =
+               s``),
+       ([], ``smtstr_replace_re_all s
+               (reglan_union reglan_none reglan_none) u = s``)]
+  end)
 
 val _ = new_constant ("eq_num_f", ``:num -> num``)
 val _ = new_constant ("eq_num_g", ``:num -> num``)
@@ -5565,18 +5594,16 @@ val _ = block (fn () =>
         if Term.aconv goal (Thm.concl th) andalso null (Thm.hyp th)
         then () else die "unexpected str-contains-refl theorem"
       end
-    fun reject declared premises expected =
-      (ignore (replay declared premises "");
-       die "accepted bad str-contains-refl")
-      handle Feedback.HOL_ERR e =>
-        if String.isSubstring expected (Feedback.message_of e) then ()
-        else die (Feedback.message_of e)
+    fun reject premises =
+      (ignore (replay "false" premises "");
+       die "accepted false CPC conclusion")
+      handle Feedback.HOL_ERR error =>
+        if String.isSubstring "CPC step @p2" (Feedback.message_of error)
+        then () else raise Feedback.HOL_ERR error
     val _ = check "" ""
     val _ = check result ""
     val _ = check "" ":premises (@p1)"
-    val _ = reject "false" "" "final CPC conclusion is not F"
-    val _ = reject "false" ":premises (@refl)"
-      "premises do not match its synthesized theorem hypotheses"
+    val _ = List.app reject ["", ":premises (@refl)"]
   in testutils.OK () end)
 
 (* A split preserves the compound pivot as one clause literal. *)
@@ -7875,6 +7902,15 @@ val _ = block (fn () =>
      ``abs (x:real) = if x < 0 then -x else x``,
      ``(?x:'a. P x /\ Q x) ==> (?x. P x) /\ ?x. Q x``,
      ``s SUBSET t /\ t SUBSET u ==> s SUBSET (u:'a set)``])
+
+val _ = block (fn () =>
+  List.app (fn goal => proves cvc ([], goal))
+    [``smtstring$smt_in_re (smtstring$SmtStr [97; 97])
+         (smtstring$reglan_loop
+           (smtstring$reglan_to_re (smtstring$SmtStr [97])) 1 3)``,
+     ``~smtstring$smt_in_re s
+         (smtstring$reglan_loop
+           (smtstring$reglan_to_re (smtstring$SmtStr [97])) 3 1)``])
 
 val () =
   case List.rev (!failures) of

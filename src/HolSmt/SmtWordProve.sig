@@ -62,4 +62,7 @@ sig
      bit-blasting with the shared word abstractions. *)
   val prove : Term.term -> Thm.thm
 
+  (* The full prover after rewriting has already been tried on this target. *)
+  val prove_after_rewrite : Term.term -> Thm.thm
+
 end

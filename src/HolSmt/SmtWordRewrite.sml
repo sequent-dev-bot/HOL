@@ -1,16 +1,20 @@
 (* Copyright (c) 2026 The HOL4 contributors. *)
 
 structure SmtWordRewrite : sig
-  val word_muldiv_laws : Thm.thm list
+  val word_laws : Thm.thm list
+  val match_law : (Term.term -> Thm.thm option) ->
+    Thm.thm -> Term.term -> Thm.thm
   val prove : Term.term -> Thm.thm
 end =
 struct
   open boolSyntax wordsSyntax
   infix 8 ++
   val op ++ = simpLib.++
+  infix 3 |->
+  val op |-> = Lib.|->
 
   val ERR = Feedback.mk_HOL_ERR "SmtWordRewrite"
-  val word_muldiv_laws = Drule.CONJUNCTS cpcRewriteTheory.word_muldiv_laws
+  val word_laws = Drule.CONJUNCTS cpcRewriteTheory.word_laws
   val normalized_laws =
     [cpcRewriteTheory.lsl_concat_width, cpcRewriteTheory.neg_lsl_concat_width,
      cpcRewriteTheory.highest_lsl_concat_width,
@@ -30,14 +34,14 @@ struct
           SOME tm => Net.insert (tm, (tm, theorem)) net
         | NONE => net
       end) Net.empty laws
-  val equations = indexed (SOME o #2) (word_muldiv_laws @ normalized_laws)
+  val equations = indexed (SOME o #2) (word_laws @ normalized_laws)
   val rewrites = indexed (fn (law, result) =>
     let val source = lhs result in
       if List.all (fn x => Term.free_in x source) (Term.free_vars law) andalso
          List.all (fn ty => Lib.mem ty (Term.type_vars_in_term source))
            (Term.type_vars_in_term law)
       then SOME source else NONE
-    end) word_muldiv_laws
+    end) word_laws
 
   val log2 = Term.prim_mk_const {Thy = "bit", Name = "LOG2"}
   fun log2_literal tm =
@@ -96,6 +100,42 @@ struct
                     (SmtReplayCanon.ground_reduce_conv remaining)
           in Thm.EQ_MP (Thm.SYM reduced) proof end
 
+  fun instantiate_law lookup pattern theorem target =
+    let
+      val instance = Drule.INST_TY_TERM
+        (Term.match_term pattern target) theorem
+      val (prems, _) = strip_imp (Thm.concl instance)
+    in Drule.LIST_MP (List.map (guard lookup) prems) instance end
+
+  (* For the optional CPC fast path, admit native matching only on the
+     schema's fixed constructors and small comparisons of distinct operands.
+     The first occurrence of a variable and pointer-identical repetitions
+     need no inspection of the operand body. *)
+  fun match_law lookup theorem target =
+    let
+      val pattern = #2 (strip_imp (Thm.concl theorem))
+      val operands = ref []
+      fun admit pattern term =
+        if Term.is_var pattern then
+          (case List.find (fn (variable, _) => Term.aconv variable pattern)
+                  (!operands) of
+             NONE =>
+               if SmtSkeletonProve.small_comparison term term then
+                 (operands := (pattern, term) :: !operands; true)
+               else false
+           | SOME (_, first) =>
+               Portable.pointer_eq (first, term) orelse
+               SmtSkeletonProve.small_comparison first term)
+        else if Term.is_comb pattern andalso Term.is_comb term then
+          let
+            val (head, arg) = Term.dest_comb pattern
+            val (operator, operand) = Term.dest_comb term
+          in admit head operator andalso admit arg operand end
+        else Term.is_const pattern andalso Term.is_const term andalso
+             SmtSkeletonProve.small_comparison term term
+      val _ = if admit pattern target then () else raise Conv.UNCHANGED
+    in instantiate_law lookup pattern theorem target end
+
   fun first_match net align share lookup source =
     case Net.match source net of
       [] => NONE
@@ -104,13 +144,7 @@ struct
           val bridge = share source
           val tm = right bridge
           fun candidate (pattern, theorem) =
-            let
-              val instance = Drule.INST_TY_TERM
-                (Term.match_term pattern tm) theorem
-              val (prems, _) = strip_imp (Thm.concl instance)
-            in
-              SOME (Drule.LIST_MP (List.map (guard lookup) prems) instance)
-            end
+            SOME (instantiate_law lookup pattern theorem tm)
             handle Feedback.HOL_ERR _ => NONE
                  | Conv.UNCHANGED => NONE
           fun first [] = NONE
@@ -134,8 +168,9 @@ struct
     [w2n_tm, integer_wordSyntax.i2w_tm, integer_wordSyntax.w2i_tm]
   val binary_heads =
     [word_mul_tm, word_div_tm, word_mod_tm, word_rem_tm, word_quot_tm,
-     integer_wordSyntax.word_smod_tm, smt_div, holsmt "smt_bvsdiv",
-     holsmt "smt_bvsmod"]
+     word_lo_tm, word_concat_tm, word_and_tm, word_or_tm, word_xor_tm,
+     word_xnor_tm, integer_wordSyntax.word_smod_tm, smt_div,
+     holsmt "smt_bvsdiv", holsmt "smt_bvsmod"]
 
   fun power n =
     if n = Arbnum.zero then NONE
@@ -168,6 +203,61 @@ struct
     (Conv.GSYM wordsTheory.WORD_DIV_LSR)
   val mod_extract = Library.specialised_law
     cpcRewriteTheory.urem_pow2_extract
+
+  val move_one_left = Conv.REWR_CONV cpcRewriteTheory.word_add_one_left
+  val move_one_right = Conv.REWR_CONV cpcRewriteTheory.word_add_one_right
+  val add_commute = Conv.REWR_CONV wordsTheory.WORD_ADD_COMM
+
+  val successor_law = Conv.REWR_CONV
+    (Conv.CONV_RULE (Conv.RAND_CONV (Rewrite.REWRITE_CONV
+       [cpcRewriteTheory.uf_int2bv_bvult_equiv]))
+       (Drule.SPEC_ALL cpcRewriteTheory.word_lo_add_one))
+  val additive_zero = Conv.REWR_CONV
+    (Conv.GSYM (Thm.CONJUNCT2 wordsTheory.WORD_ADD_0))
+
+  (* Pull one successor out of the unsigned bound, preserving the order
+     and sharing of its other summands. *)
+  fun successor_bounds () =
+    let
+      val seen = SmtReplayCanon.new_pointer_table ()
+      fun one word =
+        case Lib.total dest_mod_word_literal word of
+          SOME (value, _) => value = Arbnum.one
+        | NONE => false
+      fun pull tm = SmtPointerTable.memo seen tm (fn () =>
+        if not (is_word_add tm) then NONE
+        else
+          let val (a, b) = dest_word_add tm in
+            if one b then SOME (Thm.REFL tm)
+            else if one a then SOME (add_commute tm)
+            else
+              case pull a of
+                SOME theorem =>
+                  SOME (Thm.TRANS (Thm.AP_THM
+                    (Thm.AP_TERM (Term.rator (Term.rator tm)) theorem) b)
+                    (move_one_left (mk_word_add (rhs (Thm.concl theorem), b))))
+              | NONE =>
+                  Option.map
+                    (fn theorem =>
+                      Thm.TRANS (Thm.AP_TERM (Term.rator tm) theorem)
+                        (move_one_right
+                          (mk_word_add (a, rhs (Thm.concl theorem)))))
+                    (pull b)
+          end)
+    in
+      fn tm =>
+        if not (is_word_lo tm) then NONE
+        else
+          let
+            val bound = Term.rand tm
+            val moved = if one bound then SOME (additive_zero bound)
+                        else pull bound
+            fun rewrite theorem =
+              let val equality = Thm.AP_TERM (Term.rator tm) theorem in
+                Thm.TRANS equality (successor_law (right equality))
+              end
+          in Option.map rewrite moved end
+    end
 
   fun evaluate_coefficient tm =
     let
@@ -430,11 +520,301 @@ struct
         {whole = whole, node = fn _ => NONE} root
     end
 
+  fun width word = fcpLib.index_to_num (dim_of word)
+
+  (* Set all widths before inserting the operands, including widths that
+     appear only in the conclusion or guards. *)
+  fun instantiate_widths types args (variables, theorem) =
+    Library.law_specl
+      (List.map (Term.inst types) variables, Thm.INST_TYPE types theorem)
+      args
+
+  val concat_assoc = Library.specialised_law wordsTheory.word_concat_assoc
+  val adjacent_extracts =
+    Library.specialised_law cpcRewriteTheory.concat_adjacent_extracts
+
+  fun guarded lookup theorem =
+    Thm.MP theorem (guard lookup (#1 (dest_imp (Thm.concl theorem))))
+
+  fun concat_parts lookup tm =
+    let
+      val (a, bc) = dest_word_concat tm
+      val (b, c) = dest_word_concat bc
+      val ab = mk_word_concat (a, b)
+      open Type
+      val types = [alpha |-> dim_of a, beta |-> dim_of b, gamma |-> dim_of c,
+                   delta |-> dim_of ab, mk_vartype "'e" |-> dim_of bc,
+                   mk_vartype "'f" |-> dim_of tm]
+    in Thm.SYM (guarded lookup
+         (instantiate_widths types [a, b, c] concat_assoc)) end
+
+  fun compact_pair share lookup tm =
+    let val (a, b) = dest_word_concat tm in
+      if is_word_literal a andalso is_word_literal b then
+        wordsLib.WORD_EVAL_CONV tm
+      else
+        let
+          val (hi, a_lo, x, _) = dest_word_extract a
+          val (mid, lo, y, _) = dest_word_extract b
+          val x = rhs (Thm.concl (share x))
+          val y = rhs (Thm.concl (share y))
+          val _ = Portable.pointer_eq (x, y) andalso
+            numSyntax.dest_numeral a_lo =
+              Arbnum.plus1 (numSyntax.dest_numeral mid)
+            orelse raise Conv.UNCHANGED
+          open Type
+          val types = [beta |-> dim_of a, gamma |-> dim_of b,
+                       delta |-> dim_of tm]
+          val theorem =
+            instantiate_widths types [x, hi, mid, lo, a_lo] adjacent_extracts
+        in guarded lookup theorem end
+    end
+
+  val bitwise_distribute = List.map Library.specialised_law
+    (Drule.CONJUNCTS cpcRewriteTheory.bitwise_concat)
+  val bitwise_move = Drule.CONJUNCTS cpcRewriteTheory.bitwise_move_middle
+  val bitwise_assoc = List.map (Conv.REWR_CONV o Conv.GSYM)
+    [wordsTheory.WORD_AND_ASSOC, wordsTheory.WORD_OR_ASSOC,
+     wordsTheory.WORD_XOR_ASSOC]
+  val bitwise_commute = List.map Conv.REWR_CONV
+    [wordsTheory.WORD_AND_COMM, wordsTheory.WORD_OR_COMM,
+     wordsTheory.WORD_XOR_COMM]
+  val bitwise_heads = [word_and_tm, word_or_tm, word_xor_tm]
+  val bitwise = ListPair.zip
+    (bitwise_heads, ListPair.zip
+      (bitwise_distribute, ListPair.zip
+        (List.map Conv.REWR_CONV bitwise_move,
+         ListPair.zip (bitwise_assoc, bitwise_commute))))
+
+  (* Move a selected associative operand to the final position, retaining
+     the source order and grouping of the other operands. *)
+  fun bitwise_pull selected head (middle, (assoc, commute)) =
+    let
+      val moved = SmtReplayCanon.new_pointer_table ()
+      fun pull tm =
+        case binary tm of
+          SOME (opn, a, b) =>
+            if not (Term.same_const opn head) then NONE
+            else SmtPointerTable.memo moved tm (fn () =>
+              if selected b then SOME (Thm.REFL tm)
+              else if selected a then SOME (commute tm)
+              else
+                case pull a of
+                  SOME theorem =>
+                    let val step = Thm.AP_THM (Thm.AP_TERM
+                      (Term.rator (Term.rator tm)) theorem) b
+                    in SOME (Thm.TRANS step (middle (right step))) end
+                | NONE =>
+                    Option.map (fn theorem =>
+                      let val step = Thm.AP_TERM (Term.rator tm) theorem
+                      in Thm.TRANS step (assoc (right step)) end)
+                      (pull b))
+        | NONE => NONE
+    in pull end
+
+  fun bitwise_slices lookup =
+    let
+      val methods = List.map (fn (head, (law, methods)) =>
+        (head, (law, bitwise_pull is_word_concat head methods))) bitwise
+      fun apply tm =
+        case binary tm of
+          SOME (opn, _, _) =>
+            (case List.find (Term.same_const opn o #1) methods of
+               SOME (_, (law, pull)) =>
+                 (case pull tm of
+                    SOME moved =>
+                      let
+                        val (operand, split) = (Term.rand
+                          (Term.rator (right moved)), Term.rand (right moved))
+                        val (hi, lo) = dest_word_concat split
+                        val k = width lo
+                        fun num n = numSyntax.mk_numeral n
+                        val args = [operand, hi, lo,
+                                    num (Arbnum.less1 (width split)), num k,
+                                    num (Arbnum.less1 k)]
+                        open Type
+                        val types = [alpha |-> dim_of hi, beta |-> dim_of lo,
+                                     gamma |-> dim_of split]
+                        val th = instantiate_widths types args law
+                      in SOME (Thm.TRANS moved (guarded lookup th)) end
+                  | NONE => NONE)
+             | NONE => NONE)
+        | NONE => NONE
+    in apply end
+
+  val [and_cancel, or_cancel, xor_same, xor_cancel] =
+    List.map Conv.REWR_CONV
+      (Drule.CONJUNCTS cpcRewriteTheory.word_bitwise_cancellation)
+  val xor_equal = Conv.REWR_CONV
+    (List.last (Drule.CONJUNCTS (Drule.SPEC_ALL wordsTheory.WORD_XOR_CLAUSES)))
+  val bitwise_cancellations = [
+    (word_and_tm, (Conv.REWR_CONV wordsTheory.WORD_AND_COMP, and_cancel)),
+    (word_or_tm, (Conv.REWR_CONV wordsTheory.WORD_OR_COMP, or_cancel)),
+    (word_xor_tm, (Conv.REWR_CONV wordsTheory.WORD_XOR_COMP, xor_cancel))]
+
+  (* Traverse each shared operand once when looking for a cancelling pair.
+     Record both whole operands and their associative factors. *)
+  fun cancelling_pair id head tm =
+    let
+      val xor = Term.same_const head word_xor_tm
+      val seen = SmtReplayCanon.new_pointer_table ()
+      val factors = ref (Redblackmap.mkDict Int.compare)
+      fun find word =
+        let
+          val negative = is_word_1comp word
+          val key = id (if negative then dest_word_1comp word else word)
+          val prior = Redblackmap.peek (!factors, key)
+          fun below () =
+            if not (SmtPointerTable.mark seen word) then NONE
+            else case binary word of
+              SOME (opn, a, b) =>
+                if not (Term.same_const opn head) then NONE
+                else (case find a of SOME pair => SOME pair | NONE => find b)
+            | NONE => NONE
+        in
+          case prior of
+            SOME (other, neg) =>
+              if negative <> neg then
+                SOME (if negative then (other, word, false)
+                      else (word, other, false))
+              else if xor then SOME (word, other, true)
+              else below ()
+          | NONE =>
+              (factors := Redblackmap.insert (!factors, key, (word, negative));
+               below ())
+        end
+    in
+      case binary tm of
+        SOME (_, a, b) =>
+          (case find a of SOME pair => SOME pair | NONE => find b)
+      | NONE => NONE
+    end
+
+  fun cancel_bitwise id tm =
+    case binary tm of
+      SOME (head, _, _) =>
+        (case List.find (Term.same_const head o #1) bitwise_cancellations of
+           SOME (_, (pair_law, nested_law)) =>
+             (case cancelling_pair id head tm of
+                SOME (first, last, same) =>
+                  let
+                    val (_, (_, methods)) =
+                      valOf (List.find (Term.same_const head o #1) bitwise)
+                    fun matches x = fn y => id x = id y
+                    fun pull selected = bitwise_pull (matches selected)
+                      head methods
+                    fun cancel outer =
+                      let
+                        val (opn, left, b) = valOf (binary (right outer))
+                      in
+                        if matches first left then
+                          Thm.TRANS outer
+                            ((if same then xor_equal else pair_law)
+                              (right outer))
+                        else
+                          let
+                            val inner = valOf (pull first left)
+                            val grouped = Thm.AP_THM (Thm.AP_TERM opn inner) b
+                          in
+                            Thm.TRANS outer (Thm.TRANS grouped
+                              ((if same then xor_same else nested_law)
+                                (right grouped)))
+                          end
+                      end
+                  in Option.map cancel (pull last tm) end
+              | NONE => NONE)
+         | NONE => NONE)
+    | NONE => NONE
+
+  fun cancel_bitwise_equality id tm =
+    if is_eq tm then
+      let
+        val (left, right) = dest_eq tm
+        val a = cancel_bitwise id left
+        val b = cancel_bitwise id right
+      in
+        if Option.isSome a orelse Option.isSome b then
+          SOME (Thm.MK_COMB (Thm.AP_TERM (Term.rator (Term.rator tm))
+            (Option.getOpt (a, Thm.REFL left)),
+            Option.getOpt (b, Thm.REFL right)))
+        else NONE
+      end
+    else NONE
+
+  val compose_extract = Conv.REWR_CONV wordsTheory.WORD_EXTRACT_COMP_THM
+  val index_reduce = simpLib.SIMP_CONV
+    (boolSimps.bool_ss ++ wordsLib.SIZES_ss ++ numSimps.REDUCE_ss) []
+  val ground_word = SmtReplayCanon.ground_reduce_conv
+
+  fun slice_conv share lookup root =
+    let
+      val distribute = bitwise_slices lookup
+      fun compact tm = Lib.total (compact_pair share lookup) tm
+      fun node tm =
+        if is_word_concat tm then
+          let val (a, b) = dest_word_concat tm in
+            case compact tm of
+              SOME proof => SOME proof
+            | NONE =>
+                if is_word_concat b then SOME (concat_parts lookup tm)
+                else if is_word_concat a then
+                  let
+                    val (prefix, hi) = dest_word_concat a
+                    val pair = mk_word_concat (hi, b)
+                  in
+                    case compact pair of
+                      SOME th =>
+                        let
+                          val associated = concat_parts lookup
+                            (mk_word_concat (prefix, pair))
+                          val append = Term.rator (lhs (Thm.concl associated))
+                        in SOME (Thm.TRANS (Thm.SYM associated)
+                          (Thm.AP_TERM append th)) end
+                    | NONE => NONE
+                  end
+                else NONE
+          end
+        else if is_word_extract tm then
+          let val (_, _, word, _) = dest_word_extract tm in
+            if is_word_literal word then SOME (wordsLib.WORD_EVAL_CONV tm)
+            else if is_word_extract word then
+              SOME (Conv.CONV_RULE (Conv.RAND_CONV
+                (Conv.THENC
+                  (Conv.RATOR_CONV (Conv.RATOR_CONV
+                    (Conv.RAND_CONV index_reduce)),
+                   Conv.RATOR_CONV (Conv.RAND_CONV index_reduce))))
+                (compose_extract tm))
+            else NONE
+          end
+        else if integer_wordSyntax.is_i2w tm andalso
+                not (SmtReplayImport.has_free_variables_dag tm) then
+          SOME (ground_word tm)
+        else distribute tm
+      fun rewritten visit tm =
+        case Lib.total node tm of
+          SOME (SOME proof) =>
+            SOME (case visit (right proof) of
+                NONE => proof
+              | SOME next => Thm.TRANS proof next)
+        | _ => NONE
+    in
+      SmtReplayCanon.new_shared_rewriter_with_binders
+        (fn _ => fn _ => NONE) SmtReplayCanon.exact_left
+        {whole = fn visit => Option.map SOME o rewritten visit,
+         node = rewritten} root
+    end
+
   val finish_rules = SmtSharedSimp.rules (boolSimps.bool_ss ++
     wordsLib.SIZES_ss ++ numSimps.REDUCE_ss ++
     simpLib.rewrites [wordsTheory.WORD_ADD_0, wordsTheory.WORD_SUB_RZERO,
                       wordsTheory.WORD_2COMP_LSL, wordsTheory.SHIFT_ZERO,
+                      wordsTheory.WORD_NOT_0, wordsTheory.WORD_LO_word_0,
                       wordsTheory.EXTRACT_ALL_BITS, wordsTheory.w2w_id])
+  val word_logic_rules = SmtSharedSimp.rules (boolSimps.bool_ss ++
+    wordsLib.WORD_UINT_MAX_ss ++ simpLib.rewrites
+      [wordsTheory.WORD_NEG_1, wordsTheory.WORD_AND_CLAUSES,
+       wordsTheory.WORD_OR_CLAUSES, wordsTheory.WORD_XOR_CLAUSES,
+       wordsTheory.WORD_NOT_XOR, wordsTheory.WORD_NOT_0])
 
   fun relevant tm =
     Term.is_comb tm andalso
@@ -504,6 +884,7 @@ struct
       fun by_rewriting () =
         let
           val matched = SmtReplayCanon.new_pointer_table ()
+          val successor = successor_bounds ()
           val _ = SmtPointerTable.insert matched conclusion NONE
           fun equation tm =
             if is_eq tm then SmtPointerTable.memo matched tm
@@ -515,7 +896,10 @@ struct
             | NONE =>
                 case normalize_power lookup tm of
                   SOME theorem => SOME theorem
-                | NONE => first_match rewrites Thm.TRANS share lookup tm
+                | NONE =>
+                    case successor tm of
+                      SOME theorem => SOME theorem
+                    | NONE => first_match rewrites Thm.TRANS share lookup tm
           fun canonicalize tm theorem = SmtReplayCanon.exact_left tm
             (Thm.TRANS theorem (share (right theorem)))
           fun compose (NONE, equation) = equation
@@ -559,32 +943,51 @@ struct
             | conclude (SOME theorem) =
                 Option.map (Thm.EQ_MP (Thm.SYM theorem))
                   (reflexive (right theorem))
-          val result = simplify (apply law_rewrite coefficients)
+          val cancelled = apply (cancel_bitwise_equality id) coefficients
+          val result = simplify (apply law_rewrite cancelled)
         in
           case conclude result of
             SOME theorem => theorem
           | NONE =>
-              if not (!saw_product) then no_proof ()
-              else
-                let
-                  val common = apply (product_coefficients share lookup) result
-                in case conclude common of
-                     SOME theorem => theorem
-                   | NONE =>
-                       let val canon =
-                         apply (canonical_products share order) common
-                       in
-                         case conclude canon of
-                           SOME theorem => theorem
-                         | NONE =>
-                             let val reduced =
-                               simplify (apply law_rewrite canon)
-                             in case conclude reduced of
-                                  SOME theorem => theorem
-                                | NONE => no_proof ()
-                             end
-                       end
-                end
+              let
+                val normalized =
+                  if SmtResource.exists_dag is_word_concat (current result)
+                  then apply (slice_conv share lookup) result
+                  else result
+                val sliced =
+                  if Option.isSome normalized orelse
+                     SmtResource.exists_dag is_word_xor (current normalized)
+                  then apply (SmtSharedSimp.normal_form word_logic_rules [])
+                         normalized
+                  else normalized
+              in
+                case conclude sliced of
+                  SOME theorem => theorem
+                | NONE =>
+                    if not (!saw_product) then no_proof ()
+                    else
+                      let
+                        val common =
+                          apply (product_coefficients share lookup) result
+                      in
+                        case conclude common of
+                          SOME theorem => theorem
+                        | NONE =>
+                            let val canon =
+                              apply (canonical_products share order) common
+                            in
+                              case conclude canon of
+                                SOME theorem => theorem
+                              | NONE =>
+                                  let val reduced =
+                                    simplify (apply law_rewrite canon)
+                                  in case conclude reduced of
+                                       SOME theorem => theorem
+                                     | NONE => no_proof ()
+                                  end
+                            end
+                      end
+              end
         end
     in
       case exact share lookup conclusion of

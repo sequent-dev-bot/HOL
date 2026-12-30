@@ -1885,7 +1885,7 @@ Proof
              smt_seq_replace_no_change_reverse]
 QED
 
-Theorem smt_seq_replace_equal_length[local]:
+Theorem smt_seq_replace_equal_length:
   (LENGTH (t : 'a list) = LENGTH r) ==>
   (LENGTH (smt_seq_replace s t r) = LENGTH s)
 Proof
@@ -4841,7 +4841,7 @@ Theorem REAL_POW_3 =
           (Thm.SPEC (Term.mk_var ("x", realSyntax.real_ty))
             (Thm.CONJUNCT2 realTheory.pow)))))
 
-(* The arith-mod-over-mod rules over any operands: a remainder stands
+(* Nested remainder laws over any operands: a remainder stands
    for its dividend inside a remainder by the same divisor, and terms
    with equal remainders keep them in a sum or product with the same
    term on either side. *)

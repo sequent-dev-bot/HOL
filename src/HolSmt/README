@@ -11,7 +11,8 @@ CPC_ProofReplay.sml     Kernel-checked replay of supported CPC rules.
 CPC_RareInstance.{sig,sml}
                         Instances of cvc5's RARE rewrite rules, built as
                         unelaborated CPC terms.
-CPC_RareRules.sml       Generated table of cvc5's RARE rewrite rules.
+CPC_RareRules.sml       This table is generated from cvc5's Rewrites.eo.
+                        HOL proves every instance used in replay.
 Holmakefile             Makefile for Holmake.  Also builds the smtheap HOL
                         heap, the preloaded smtreplayheap for proof drivers,
                         and smtfloat-diff.exe.

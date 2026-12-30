@@ -1883,7 +1883,10 @@ struct
              seq_rules [] (fn _ => typed_today) t)))
 
   fun seq_prove t =
-    if has_seq_type t then SmtSeqEquations.with_split typed_seq_prove t
+    if has_seq_type t then
+      SmtResource.or_else (fn () =>
+        (admit t; theorem (SmtLawMatch.string_implication t)))
+        (fn () => SmtSeqEquations.with_split typed_seq_prove t)
     else unsupported t
   in
     {prove=protect seq_prove,typed=protect typed_seq_prove,

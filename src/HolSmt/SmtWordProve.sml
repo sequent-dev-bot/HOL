@@ -827,17 +827,21 @@ struct
         SmtWordDivider.prove_division cache words false target
     in SmtWordDivider.discharge (#dividers elimination) theorem end
 
+  fun with_rewrite rewrite target fallback =
+    if rewrite then SmtResource.or_else
+      (fn () => SmtWordRewrite.prove target) fallback
+    else fallback ()
+
   (* This route takes an already admitted goal. Its failure returns to
      the caller without restarting the shared naming pass. *)
-  fun prove_native target =
+  fun prove_native rewrite target =
     let
       val blast = SmtNonlinearAbstract.prove bv_th_lemma_prove_raw
       fun bitblast target = SmtResource.or_else
         (fn () => blast target)
         (fn () => normalized_blast blast target)
     in
-      SmtResource.or_else
-        (fn () => SmtWordRewrite.prove target)
+      with_rewrite rewrite target
         (fn () => SmtResource.or_else
           (fn () => bv_resource_prove_after_admission
             "bv-th-lemma" bv_concat_schema_prove target)
@@ -1285,7 +1289,7 @@ struct
           end
     in align (boolSyntax.dest_eq target) end
 
-  fun prove target =
+  fun prove_with_rewrite rewrite target =
     let
       val quantified = boolSyntax.is_forall target
       val _ = if quantified then
@@ -1295,16 +1299,16 @@ struct
     in
       let
         fun ordinary () =
-          if quantified orelse native_word_tree target then prove_native target
+          if quantified orelse native_word_tree target then
+            prove_native rewrite target
           else SmtResource.or_else
             (fn () => SmtWordGraph.prove_with_retained target)
-            (fn () => SmtResource.or_else
-              (fn () => SmtWordRewrite.prove target)
+            (fn () => with_rewrite rewrite target
               (fn () =>
                  case name_word_circuit false target of
                    SOME (named, justify) =>
                      (require_native_tree "bv-th-lemma" named;
-                      justify (prove_native named))
+                      justify (prove_native true named))
                  | NONE => raise ERR "bv-th-lemma"
                      "no shared names reduce the unfolded term"))
         fun scalar () =
@@ -1345,4 +1349,6 @@ struct
       end
     end
 
+  val prove = prove_with_rewrite true
+  val prove_after_rewrite = prove_with_rewrite false
 end

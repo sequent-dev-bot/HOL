@@ -3764,374 +3764,6 @@ local
   fun raw_token_stream raw exhausted =
     raw_token_stream_using (fn _ => ()) raw exhausted
 
-  (* Shared syntax-only validation; no term elaboration or mutable
-     parser dictionaries enter this check. *)
-  fun validate_raw_term raw_error raw =
-    let
-    fun member token choices = List.exists (Lib.equal token) choices
-    fun quoted_symbol token =
-      SmtLib_Parser.proof_quoted_symbol_token token
-    fun token_text token =
-      Option.getOpt (quoted_symbol token, token)
-    fun unquoted_is expected token =
-      not (Option.isSome (quoted_symbol token)) andalso token = expected
-    fun string_literal token =
-      Option.isSome (SmtLib_Parser.proof_string_token token)
-    val reserved = cpc_term_syntax_names
-    fun all_chars predicate text =
-      List.all predicate (String.explode text)
-    fun ascii_letter c =
-      (#"a" <= c andalso c <= #"z") orelse
-      (#"A" <= c andalso c <= #"Z")
-    fun simple_initial c =
-      ascii_letter c orelse
-      member c [#"~", #"!", #"@", #"$", #"%", #"^", #"&",
-        #"*", #"_", #"-", #"+", #"=", #"<", #">", #".",
-        #"?", #"/"]
-    fun simple_symbol text =
-      String.size text > 0 andalso
-      simple_initial (String.sub (text, 0)) andalso
-      all_chars (fn c => simple_initial c orelse Char.isDigit c) text
-    fun keyword token =
-      not (Option.isSome (quoted_symbol token)) andalso
-      String.size token > 1 andalso String.sub (token, 0) = #":" andalso
-      simple_symbol (String.extract (token, 1, NONE))
-    fun digits text =
-      String.size text > 0 andalso all_chars Char.isDigit text
-    fun numeral text =
-      text = "0" orelse
-      (String.size text > 0 andalso String.sub (text, 0) <> #"0" andalso
-       digits text)
-    fun decimal text =
-      case String.fields (Lib.equal #".") text of
-        [whole, fraction] => numeral whole andalso digits fraction
-      | _ => false
-    fun radix_literal prefix predicate text =
-      String.isPrefix prefix text andalso String.size text > 2 andalso
-      all_chars predicate (String.extract (text, 2, NONE))
-    fun hex_digit c =
-      Char.isDigit c orelse (#"a" <= c andalso c <= #"f") orelse
-      (#"A" <= c andalso c <= #"F")
-    fun hexadecimal text =
-      radix_literal "#x" hex_digit text
-    fun binary text =
-      radix_literal "#b" (fn c => c = #"0" orelse c = #"1") text
-    fun unsigned_number text = numeral text orelse decimal text
-    fun signed_number text =
-      String.size text > 1 andalso String.sub (text, 0) = #"-" andalso
-      unsigned_number (String.extract (text, 1, NONE))
-    fun rational text =
-      case String.fields (Lib.equal #"/") text of
-        [numerator, denominator] =>
-          (numeral numerator orelse signed_number numerator) andalso
-          numeral denominator andalso denominator <> "0"
-      | _ => false
-    fun literal token =
-      string_literal token orelse numeral token orelse decimal token orelse
-      hexadecimal token orelse binary token orelse signed_number token orelse
-      rational token
-    fun valid_quoted text =
-      (SmtLib_String_Literal.validate_lexical_text true text; true)
-      handle SmtLib_String_Literal.InvalidStringLiteral _ => false
-    fun validate_symbol description token =
-      case SmtLib_Parser.proof_string_token token of
-        SOME _ => raw_error
-          ("string literal is not a valid " ^ description)
-      | NONE =>
-          (case quoted_symbol token of
-             SOME text =>
-               if valid_quoted text then ()
-               else raw_error ("invalid quoted " ^ description)
-           | NONE =>
-               if simple_symbol token andalso not (keyword token) andalso
-                  not (member token reserved)
-               then ()
-               else raw_error
-                 ("invalid " ^ description ^ " '" ^ token ^ "'"))
-    val validate_identifier_symbol = validate_symbol
-    fun validate_index raw =
-      case raw of
-        RawAtom token =>
-          if Option.isSome (quoted_symbol token) then
-            validate_symbol "indexed-identifier index" token
-          else if numeral token then ()
-          else validate_identifier_symbol
-            "indexed-identifier index" token
-      | RawList _ => raw_error "indexed-identifier index is not atomic"
-    fun validate_simple_identifier description raw =
-      case raw of
-        RawAtom token => validate_identifier_symbol description token
-      | RawList (RawAtom marker :: RawAtom name :: indices) =>
-          if unquoted_is "_" marker then
-            (validate_identifier_symbol
-               ("indexed " ^ description ^ " name") name;
-             if List.null indices then
-               raw_error ("indexed " ^ description ^
-                 " requires at least one index")
-             else List.app validate_index indices)
-          else raw_error
-            (description ^ " is not a simple/indexed identifier")
-      | RawList _ =>
-          raw_error (description ^ " is not a simple/indexed identifier")
-    fun validate_sort raw =
-      case raw of
-        RawAtom _ => validate_simple_identifier "sort identifier" raw
-      | RawList (RawAtom marker :: RawAtom _ :: _) =>
-          if unquoted_is "_" marker then
-            validate_simple_identifier "sort identifier" raw
-          else validate_sort_application raw
-      | RawList [] => raw_error "empty sort"
-      | RawList _ => validate_sort_application raw
-    and validate_sort_application raw =
-      case raw of
-        RawList (head :: arguments) =>
-          (validate_simple_identifier "sort application head" head;
-           if List.null arguments then
-             raw_error "sort application requires at least one argument"
-           else List.app validate_sort arguments)
-      | _ => raw_error "malformed sort application"
-    fun validate_identifier raw =
-      case raw of
-        RawAtom _ => validate_simple_identifier "identifier" raw
-      | RawList [RawAtom marker, identifier, sort] =>
-          if unquoted_is "as" marker then
-            (validate_simple_identifier "ascribed identifier" identifier;
-             validate_sort sort)
-          else if unquoted_is "_" marker then
-            validate_simple_identifier "identifier" raw
-          else raw_error
-            "application head is not a qualified identifier"
-      | RawList (RawAtom marker :: _) =>
-          if unquoted_is "as" marker then
-            raw_error
-              "qualified identifier 'as' expects an identifier and sort"
-          else if unquoted_is "_" marker then
-            validate_simple_identifier "identifier" raw
-          else raw_error
-            "application head is not a qualified identifier"
-      | RawList _ => raw_error
-          "application head is not a qualified identifier"
-    fun validate_sorted_variable raw =
-      case raw of
-        RawList [RawAtom name, sort] =>
-          (validate_symbol "bound variable" name; validate_sort sort)
-      | _ => raw_error
-          "sorted variable must have the form (name sort)"
-    fun validate_cpc_var name sort =
-      (case SmtLib_Parser.proof_string_token name of
-         SOME _ => ()
-       | NONE => validate_symbol "bound variable" name;
-       validate_sort sort)
-    fun validate_binders binders =
-      case binders of
-        RawAtom alias => validate_symbol "CPC binder-list alias" alias
-      | RawList (RawAtom marker :: variables) =>
-          if unquoted_is "@list" marker then
-            if List.null variables then
-              raw_error "CPC binder list must be nonempty"
-            else List.app (fn variable =>
-              case variable of
-                RawAtom alias =>
-                  validate_symbol "CPC bound-variable alias" alias
-              | RawList [RawAtom var_marker, RawAtom name, sort] =>
-                  if unquoted_is "@var" var_marker then
-                    validate_cpc_var name sort
-                  else raw_error
-                    "CPC binder must be an alias or (@var name sort)"
-              | _ => raw_error
-                  "CPC binder must be an alias or (@var name sort)")
-              variables
-          else validate_sorted_variables binders
-      | RawList _ => validate_sorted_variables binders
-    and validate_sorted_variables binders =
-      case binders of
-        RawList variables =>
-          if List.null variables then
-            raw_error "sorted-variable list must be nonempty"
-          else List.app validate_sorted_variable variables
-      | _ => raw_error "sorted-variable list must be parenthesized"
-    fun validate_pattern pattern =
-      case pattern of
-        RawAtom name => validate_symbol "match pattern" name
-      | RawList (RawAtom constructor :: variables) =>
-          (validate_symbol "match constructor" constructor;
-           if List.null variables then
-             raw_error "constructor pattern requires at least one variable"
-           else List.app (fn variable => case variable of
-               RawAtom name => validate_symbol "match binder" name
-             | RawList _ => raw_error "match binder is not atomic")
-             variables)
-      | RawList _ => raw_error "malformed match pattern"
-    fun validate_sexp sexp =
-      case sexp of
-        RawAtom token =>
-          if literal token orelse keyword token then ()
-          else validate_symbol "annotation s-expression atom" token
-      | RawList entries => List.app validate_sexp entries
-    fun validate_attributes attributes =
-      let
-        fun loop [] = ()
-          | loop (RawAtom attribute :: rest) =
-              if not (keyword attribute) then
-                raw_error "annotation expects an attribute keyword"
-              else
-                (case rest of
-                   RawAtom next :: _ =>
-                     if keyword next then loop rest
-                     else (validate_sexp (List.hd rest);
-                           loop (List.tl rest))
-                 | RawList value :: tail =>
-                     (validate_sexp (RawList value); loop tail)
-                 | [] => ())
-          | loop _ = raw_error "annotation expects an attribute keyword"
-      in
-        if List.null attributes then
-          raw_error "annotation requires at least one attribute"
-        else loop attributes
-      end
-    fun validate_application_arity head operands =
-      let
-        fun exact expected =
-          if List.length operands = expected then ()
-          else raw_error ("'" ^ head ^ "' expects exactly " ^
-            Int.toString expected ^ " operand(s)")
-        fun at_least expected =
-          if List.length operands >= expected then ()
-          else raw_error ("'" ^ head ^ "' expects at least " ^
-            Int.toString expected ^ " operand(s)")
-      in
-        case head of
-          "true" => raw_error "'true' must be an atomic term"
-        | "false" => raw_error "'false' must be an atomic term"
-        | "not" => exact 1
-        | "ite" => exact 3
-        | "=" => at_least 2
-        | "distinct" => at_least 2
-        | "=>" => at_least 2
-        | "and" => at_least 2
-        | "or" => at_least 2
-        | "xor" => at_least 2
-        | _ => at_least 1
-      end
-    fun validate_raw raw =
-      case raw of
-        RawAtom token =>
-          if literal token then ()
-          else validate_identifier_symbol "term identifier" token
-      | RawList (RawAtom marked_head :: rest) =>
-          let
-            val head = token_text marked_head
-            val special =
-              not (Option.isSome (quoted_symbol marked_head))
-            fun special_head name = special andalso head = name
-          in
-            if special_head "as" then
-              (case rest of
-                 [identifier, sort] =>
-                   (validate_simple_identifier
-                      "ascribed identifier" identifier;
-                    validate_sort sort)
-               | _ => raw_error
-                   ("qualified identifier 'as' expects an identifier " ^
-                    "and sort"))
-            else if special_head "_" then
-              validate_simple_identifier "identifier" raw
-            else if member head ["forall", "exists", "lambda"] andalso
-                    special then
-              (case rest of
-                 [binders, body] =>
-                   (validate_binders binders; validate_raw body)
-               | _ => raw_error ("malformed " ^ head ^ " binder"))
-            else if special_head "let" then
-              (case rest of
-                 [RawList bindings, body] =>
-                   (if List.null bindings then
-                      raw_error "let requires at least one binding"
-                    else List.app (fn binding => case binding of
-                        RawList [RawAtom name, rhs] =>
-                          (validate_symbol "let variable" name;
-                           validate_raw rhs)
-                      | _ => raw_error
-                          "let binding must have the form (name term)")
-                      bindings;
-                    validate_raw body)
-               | _ => raw_error "malformed let term")
-            else if special_head "!" then
-              (case rest of
-                 term :: attributes =>
-                   (validate_raw term; validate_attributes attributes)
-               | [] => raw_error "annotation is missing its term")
-            else if special_head "match" then
-              (case rest of
-                 [scrutinee, RawList branches] =>
-                   (validate_raw scrutinee;
-                    if List.null branches then
-                      raw_error "match requires at least one branch"
-                    else List.app (fn branch => case branch of
-                        RawList [pattern, body] =>
-                          (validate_pattern pattern; validate_raw body)
-                      | _ => raw_error
-                          "match branch must have pattern and body")
-                        branches)
-               | _ => raw_error
-                   "match expects a scrutinee and parenthesized branches")
-            else if special_head "set.comprehension" then
-              (case rest of
-                 [binders as RawList (RawList _ :: _), predicate, value] =>
-                   (validate_binders binders;
-                    validate_raw predicate;
-                    validate_raw value)
-               | _ =>
-                   (validate_identifier_symbol
-                      "application head" marked_head;
-                    validate_application_arity head rest;
-                    List.app validate_raw rest))
-            else if special_head "@list" then List.app validate_raw rest
-            else if special_head "@" then
-              (case rest of
-                 rator :: arguments =>
-                   if List.null arguments then
-                     raw_error "'@' expects a rator and at least one operand"
-                   else
-                     (validate_raw rator; List.app validate_raw arguments)
-               | [] => raw_error
-                   "'@' expects a rator and at least one operand")
-            else if special_head "@var" then
-              (case rest of
-                 [RawAtom name, sort] => validate_cpc_var name sort
-               | _ => raw_error "@var expects a name and sort")
-            else if special_head "is" then
-              let
-                fun tester constructor scrutinee =
-                  (validate_symbol "tester constructor" constructor;
-                   validate_raw scrutinee)
-              in
-                case rest of
-                  [RawAtom constructor, scrutinee] =>
-                    tester constructor scrutinee
-                | [RawList [RawAtom "as", RawAtom constructor, sort],
-                   scrutinee] =>
-                    (validate_sort sort; tester constructor scrutinee)
-                | _ => raw_error
-                    "CPC datatype tester expects a constructor and scrutinee"
-              end
-            else
-              (validate_identifier_symbol "application head" marked_head;
-               if special then validate_application_arity head rest else
-                 if List.null rest then
-                   raw_error
-                     "function application requires at least one argument"
-                 else ();
-               List.app validate_raw rest)
-          end
-      | RawList (head :: operands) =>
-          (validate_identifier head;
-           if List.null operands then
-             raw_error "function application requires at least one argument"
-           else List.app validate_raw operands)
-      | RawList [] => raw_error "empty term"
-    in validate_raw raw end
-
   fun exact_application head operands =
     ApplicationProvenance (head, operands)
 
@@ -5596,7 +5228,7 @@ local
     else raise ERR "parse_step"
       ("unknown premise ID '" ^ premise ^ "' in CPC step " ^ id)
 
-  fun parse_step dicts_ref version known_ids record_unsupported
+  fun parse_step dicts_ref version known_ids
       pop_scope id get_token =
     let
       val first = get_token ()
@@ -5618,15 +5250,14 @@ local
         | NONE =>
             if cpc_simple_symbol rule_token then rule_token
             else raise ERR "parse_step" "expected a CPC rule name"
-      val unsupported_diagnostic = rare_unsupported_diagnostic rule_name
       val rule =
-        case (lookup_rule version rule_name, raw_conclusion,
-              unsupported_diagnostic) of
-          (SOME rule, _, NONE) => rule
-        | (_, SOME _, _) => mk_rule ProofRule (rule_name, HStepProve)
-        | (SOME rule, NONE, SOME _) => rule
-        | (NONE, NONE, _) => raise ERR "parse_step"
-            (registry_lookup_failure version rule_name)
+        case lookup_rule version rule_name of
+          SOME rule => rule
+        | NONE =>
+            if Option.isSome raw_conclusion then
+              mk_rule ProofRule (rule_name, HStepProve)
+            else raise ERR "parse_step"
+              (registry_lookup_failure version rule_name)
       val stated_only = #replay_handler rule = HStepProve andalso
         Option.isSome raw_conclusion
       fun argument_value () =
@@ -5637,85 +5268,6 @@ local
             if String.isPrefix ":" token then
               raise ERR "parse_step" "missing CPC step attribute value"
             else ()
-      (* Unsupported entries may contain symbols for which HOL deliberately
-         has no dictionary entry.  They still have to be valid CPC steps:
-         consume and check every premise/argument occurrence, every attribute,
-         and the step's own closing delimiter before issuing the registered
-         semantic diagnostic. *)
-      fun structural_token context =
-        get_token () handle SmtLib_Parser.CPCProofEOF =>
-          raise ERR "parse_step"
-            ("unexpected end of unsupported CPC step " ^ id ^ " " ^ context)
-      (* This is a syntax-only CST validator.  Exact unsupported rules may
-         mention operators that cannot be elaborated to HOL, but they do not
-         get a weaker term language: applications, qualified identifiers,
-         binders, lets, matches and annotations must still satisfy the
-         SMT-LIB/CPC grammar accepted by this parser. *)
-      fun raw_error detail = raise ERR "parse_step"
-        ("malformed raw term in unsupported CPC step " ^ id ^ ": " ^
-         detail)
-      val validate_raw = validate_raw_term raw_error
-      fun structural_premises () =
-        let
-          val _ = if structural_token "while reading :premises" = "("
-            then ()
-            else raise ERR "parse_step"
-              ("expected parenthesized :premises in unsupported CPC step " ^
-               id)
-          fun ids () =
-            case structural_token "while reading :premises" of
-              ")" => ()
-            | "(" => raise ERR "parse_step"
-                ("invalid premise ID in unsupported CPC step " ^ id)
-            | raw_premise =>
-                let
-                  val premise =
-                    cpc_id_key "parse_step" "premise ID" raw_premise
-                in
-                  if HOLset.member (!known_ids, premise) then
-                    ids ()
-                  else raise ERR "parse_step"
-                    ("unknown premise ID '" ^
-                     SmtLib_Parser.proof_symbol_text raw_premise ^
-                     "' in unsupported CPC step " ^ id)
-                end
-        in
-          ids ()
-        end
-      fun structural_args () =
-        let
-          val _ = if structural_token "while opening :args" = "(" then ()
-            else raise ERR "parse_step"
-              ("expected parenthesized :args in unsupported CPC step " ^ id)
-          fun terms () =
-            case structural_token "while reading :args" of
-              ")" => ()
-            | token =>
-                (validate_raw (read_raw_term
-                   (Library.undo_look_ahead [token]
-                     (fn () => structural_token "while reading :args")));
-                 terms ())
-        in
-          terms ()
-        end
-      fun consume_unsupported seen_premises seen_args diagnostic =
-        case structural_token "before its closing delimiter" of
-          ")" => ()
-        | ":premises" =>
-            if seen_premises then raise ERR "parse_step"
-              ("duplicate :premises in unsupported CPC step " ^ id)
-            else (structural_premises ();
-              consume_unsupported true seen_args diagnostic)
-        | ":args" =>
-            if seen_args then raise ERR "parse_step"
-              ("duplicate :args in unsupported CPC step " ^ id)
-            else (structural_args ();
-              consume_unsupported seen_premises true diagnostic)
-        | attribute => raise ERR "parse_step"
-            ("unknown CPC step attribute " ^ attribute ^
-             " in cvc5 version " ^ version)
-      fun parse_supported () =
-      let
       val printed_conclusion =
         Option.map (fn raw => suspend_term (term_context dicts_ref)
           (fn dicts => Profile.profile "CPC(parse:printed_conclusion)"
@@ -5988,11 +5540,7 @@ local
             exists_elim_args ()
           else if rule_name = "cnf_and_pos" orelse rule_name = "cnf_or_neg" then
             connective_index ()
-          else if rule_name = "arith-mod-over-mod" orelse
-                  rule_name = "arith-mod-over-mod-mult" then
-            structured_terms []
-          else if handler = CPC_Proof.HRareInventory orelse
-                  handler = CPC_Proof.HSplit then
+          else if handler = CPC_Proof.HSplit then
             (* Preserve list arguments and aliases as HOL list wrappers
                so the replay contract can check their type and arity. *)
             structured_terms []
@@ -6062,16 +5610,7 @@ local
               ("unknown CPC step attribute " ^ attribute ^
                " in cvc5 version " ^ version)
       in
-        attrs false false [] []
-      end
-    in
-      case (unsupported_diagnostic, raw_conclusion) of
-        (SOME diagnostic, NONE) =>
-          (Option.app validate_raw raw_conclusion;
-           consume_unsupported false false diagnostic;
-           record_unsupported (rule_name, diagnostic);
-           (id, NONE))
-      | _ => (id, SOME (parse_supported ()))
+      attrs false false [] []
     end
 
   datatype command_signature =
@@ -6127,12 +5666,12 @@ local
     else (next, fn () => ())
 
   fun parse_commands dicts_ref version known_ids scope_snapshots
-      seen_steps record_unsupported get_token stop acc =
+      seen_steps get_token stop acc =
     let
       fun add_id id = known_ids := HOLset.add (!known_ids, id)
       fun recurse acc =
         parse_commands dicts_ref version known_ids scope_snapshots
-          seen_steps record_unsupported get_token stop acc
+          seen_steps get_token stop acc
       fun parse_checked_step kind =
         let
           val id = cpc_id_key "parse_step" "command ID" (get_token ())
@@ -6140,7 +5679,7 @@ local
           val (next, check) = command_tokens seen_steps
             (not (null (!scope_snapshots))) kind id get_token
           val result =
-            parse_step dicts_ref version known_ids record_unsupported
+            parse_step dicts_ref version known_ids
               (kind = "step-pop") id next
           val _ = check ()
         in
@@ -6226,21 +5765,17 @@ local
                       end
                   | "step" =>
                       let
-                        val (id, step) = parse_checked_step "step"
-                        val _ = add_id id
+                        val step = parse_checked_step "step"
+                        val _ = add_id (#id step)
                       in
-                        case step of
-                          SOME step => recurse (STEP step :: acc)
-                        | NONE => recurse acc
+                        recurse (STEP step :: acc)
                       end
                   | "step-pop" =>
                       let
-                        val (id, step) = parse_checked_step "step-pop"
-                        val _ = close_scope id
+                        val step = parse_checked_step "step-pop"
+                        val _ = close_scope (#id step)
                       in
-                        case step of
-                          SOME step => recurse (STEP step :: acc)
-                        | NONE => recurse acc
+                        recurse (STEP step :: acc)
                       end
                   | _ => raise ERR "parse_commands"
                       ("unknown CPC construct " ^ other ^
@@ -6252,7 +5787,6 @@ local
     end
 in
   val raw_token_stream = raw_token_stream
-  val validate_raw_term = validate_raw_term
   val intern_cpc_term = intern_cpc_term
   val intern_cpc_shell = intern_cpc_shell
   val with_cpc_shell_scope = with_cpc_shell_scope
@@ -6307,11 +5841,6 @@ local
       val known_ids = ref (HOLset.empty String.compare)
       val scope_snapshots = ref ([] : string HOLset.set list)
       val seen_steps = ref (Redblackmap.mkDict String.compare)
-      val pending = ref (NONE : (string * string) option)
-      fun record_unsupported diagnostic =
-        case !pending of
-          NONE => pending := SOME diagnostic
-        | SOME _ => ()
       (* CPC conclusions and arguments can contain SMT-LIB string literals.
          Preserve token kind and apply cvc5's proof lexical policy. *)
       val get_token =
@@ -6323,7 +5852,7 @@ local
             "unexpected end before CPC proof wrapper"
       val commands =
         parse_commands (ref (with_cpc_literals dicts)) version known_ids
-          scope_snapshots seen_steps record_unsupported get_token true []
+          scope_snapshots seen_steps get_token true []
         handle SmtLib_Parser.CPCProofEOF =>
           raise ERR "parse_stream_with_version"
             "unexpected end of CPC proof wrapper"
@@ -6339,10 +5868,6 @@ local
         | SOME token => raise ERR "parse_stream_with_version"
             ("second CPC proof wrapper or trailing token '" ^
              SmtLib_Parser.proof_symbol_text token ^ "'")
-      val _ =
-        case !pending of
-          SOME (rule_name, diagnostic) => raise ERR rule_name diagnostic
-        | NONE => ()
       val intern = !(cpc_term_intern ())
       val context = ref (save_parse_state ())
       fun with_context replay =

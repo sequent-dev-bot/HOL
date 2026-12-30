@@ -1828,8 +1828,13 @@ struct
       raise ERR "ground_eval_prove"
         "ground evaluation requires a closed conclusion"
 
+  val regex_string_evaluators =
+    const_name_set (smtstring_consts "smtstring"
+      ["smtstr_indexof_re", "smtstr_replace_re", "smtstr_replace_re_all"])
+
   fun rewrite_evaluation_prove t =
-    if has_regex_rewrite_term t andalso not (is_regex_goal t) then
+    if has_regex_rewrite_term t andalso not (is_regex_goal t) andalso
+       not (mentions_any regex_string_evaluators t) then
       (* Regex constructor equalities are normalized structurally.  Sending
          them through CBV unfolds the derivative engine unnecessarily. *)
       rewrite_simp_prove t
@@ -2023,14 +2028,15 @@ struct
 
   fun string_prove_canonical arith_prove t =
     let val () = check_seq_type t in
-      SmtResource.or_else (fn () =>
-      SmtSeqEquations.with_split
-        (fn target =>
-          SmtResource.or_else (fn () => evaluate_string arith_prove target)
-            (fn () => search_string symbolic_string_core target)) t)
+      SmtResource.or_else (fn () => SmtLawMatch.string_implication t)
         (fn () =>
-         (* terminal loud String/regex family boundary *)
-         profile "string(5)(unsupported)" (unsupported "seq") t)
+           SmtResource.or_else
+             (fn () => SmtSeqEquations.with_split
+               (fn target =>
+                  SmtResource.or_else
+                    (fn () => evaluate_string arith_prove target)
+                    (fn () => search_string symbolic_string_core target)) t)
+             (fn () => profile "string(5)(unsupported)" (unsupported "seq") t))
     end
 
   (* Normalize the solver's 'seq_eq' equality alias, then orient every
