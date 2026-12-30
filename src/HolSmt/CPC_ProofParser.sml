@@ -3340,6 +3340,18 @@ local
         (numSyntax.mk_numeral (Arbnum.fromInt index), witness)
     end
 
+  fun cpc_string_law_const ty string_def seq_def =
+    let
+      val string = cpc_type_eq (ty, cpc_smtstr_ty)
+      val definition = if string then string_def else seq_def
+      val head = #1 (boolSyntax.strip_comb
+        (boolSyntax.lhs (Thm.concl (Drule.SPEC_ALL definition))))
+    in
+      if string then head
+      else Term.inst
+        [{redex = Type.alpha, residue = listSyntax.dest_list_type ty}] head
+    end
+
   fun cpc_string_skolem_parsefn token indices args =
     if not (List.null indices) then
       cpc_skolem_error "cpc_string_skolem_parsefn"
@@ -3353,7 +3365,10 @@ local
            cpc_re_unfold_pos_component string regex index)
       | ("@strings_deq_diff", [left, right]) =>
           (cpc_expect_same_sequence token left right;
-           cpc_opaque_skolem token intSyntax.int_ty args)
+           Term.list_mk_comb
+             (cpc_string_law_const (Term.type_of left)
+                cpcStringTheory.cpc_str_deq_diff_def
+                cpcStringTheory.cpc_seq_deq_diff_def, args))
       | ("@strings_stoi_result", [string]) =>
           (cpc_expect_smtstr token string;
           cpc_opaque_skolem token
@@ -3386,11 +3401,9 @@ local
            cpc_opaque_skolem token
              (Type.--> (intSyntax.int_ty, Term.type_of sequence)) args)
       | ("@witness_string_length", [sort_marker]) =>
-          (ignore (cpc_sequence_element token sort_marker);
-           cpc_opaque_skolem token
-             (boolSyntax.list_mk_fun
-               ([intSyntax.int_ty, intSyntax.int_ty],
-                Term.type_of sort_marker)) args)
+          cpc_string_law_const (Term.type_of sort_marker)
+            cpcStringTheory.cpc_str_witness_length_def
+            cpcStringTheory.cpc_seq_witness_length_def
       | _ => cpc_skolem_error "cpc_string_skolem_parsefn"
           ("malformed parameterized String skolem " ^ token)
 
@@ -5525,7 +5538,14 @@ local
             end
           val handler = #replay_handler rule
         in
-          if rule_name = "resolution" then
+          if handler = CPC_Proof.HCoreLaw CPC_Proof.ExistsStringLength then
+            let
+              val sort = sort_argument []
+              val n = parse_located_term dicts_ref get_token
+              val identifier = parse_located_term dicts_ref get_token
+              val _ = Library.expect_token ")" (get_token ())
+            in [sort, n, identifier] end
+          else if rule_name = "resolution" then
             resolution_args ()
           else if rule_name = "chain_resolution" then
             chain_resolution_args ()

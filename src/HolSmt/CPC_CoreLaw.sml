@@ -37,6 +37,7 @@ struct
         [cpcCoreTheory.int_to_bv_slice, cpcCoreTheory.int_to_bv_slice_concat,
          cpcCoreTheory.int_to_bv_slice_bit]
     | theorems BvPolyNormEq = [cpcCoreTheory.bv_poly_norm_eq]
+    | theorems law = CPC_StringLaw.theorems law
 
   fun attempt f =
     SOME (f ()) handle Feedback.HOL_ERR error =>
@@ -675,6 +676,8 @@ struct
   datatype method = Schematic of Thm.thm list | Congruence | Distinct
     | WordEquation of (Term.term -> Term.term -> Thm.thm)
     | WordPolynomialEquality
+    | SequenceLaw of CPC_Proof.law
+    | RegexLaw of CPC_Proof.law
 
   fun method PairwiseCong = Congruence
     | method DistinctTrue = Distinct
@@ -684,11 +687,29 @@ struct
     | method UbvToIntElim = WordEquation ubv_to_int_elim
     | method IntToBvElim = WordEquation int_to_bv_elim
     | method BvPolyNormEq = WordPolynomialEquality
-    | method law = Schematic (theorems law)
+    | method law =
+        if CPC_StringLaw.handles law then SequenceLaw law
+        else if CPC_RegexLaw.handles law then RegexLaw law
+        else Schematic (theorems law)
 
-  fun specialized {congruence, distinct_value} method premises args target =
+  fun specialized {congruence, distinct_value, premise_sources, record_result}
+      method premises args target =
     case method of
-      Congruence => exact target (congruence ())
+      SequenceLaw law => exact target (CPC_StringLaw.prove law
+        {premise_sources = premise_sources, record_result = record_result}
+        premises args)
+    | RegexLaw law =>
+        let
+          val theorem = CPC_RegexLaw.prove law premise_sources
+            premises args target
+        in
+          case target of
+            NONE => theorem
+          | SOME tm =>
+              Thm.EQ_MP (CPC_ProofParser.align_cpc_binders
+                (Thm.concl theorem) tm) theorem
+        end
+    | Congruence => exact target (congruence ())
     | Distinct =>
         (case target of
            SOME tm => exact target (distinct_true distinct_value premises tm)
@@ -718,6 +739,9 @@ struct
     in first apply laws end
 
   fun argument_equation Congruence _ = NONE
+    | argument_equation (SequenceLaw _) _ = NONE
+    | argument_equation (RegexLaw law) [tm] =
+        if CPC_RegexLaw.premise_rule law then NONE else SOME tm
     | argument_equation _ [tm] =
         if boolSyntax.is_eq tm then SOME tm else NONE
     | argument_equation _ _ = NONE
@@ -741,25 +765,43 @@ struct
         | NONE => argument_equation method args
       val services =
         {congruence = fn () => pairwise_cong premises args,
+         premise_sources = fn () => [],
+         record_result = ignore,
          distinct_value = SmtDatatypeProve.datatype_prove_with_admission
            (SmtDatatypeProve.default_admission ())}
     in prove_target services method premises args target end
 
-  fun prove_lazy law {premises, args, stated, congruence, distinct_value} =
+  fun prove_lazy law
+      {premises, args, stated, congruence, distinct_value, premise_sources,
+       record_result} =
     let
-      val services = {congruence = congruence, distinct_value = distinct_value}
+      val services =
+        {congruence = congruence, distinct_value = distinct_value,
+         premise_sources = premise_sources, record_result = record_result}
       val method = method law
       val target = argument_equation method args
+      fun ordinary () =
+        case attempt (fn () =>
+                specialized services method premises args target) of
+          SOME theorem => theorem
+        | NONE =>
+            case stated () of
+              NONE => fallback premises target
+            | printed =>
+                (case (method, target) of
+                   (Congruence, _) => fallback premises printed
+                 | (_, SOME _) => fallback premises printed
+                 | _ => prove_target services method premises args printed)
     in
-      case attempt (fn () => specialized services method premises args target) of
-        SOME theorem => theorem
-      | NONE =>
-          case stated () of
-            NONE => fallback premises target
-          | printed =>
-              (case (method, target) of
-                 (Congruence, _) => fallback premises printed
-               | (_, SOME _) => fallback premises printed
-               | _ => prove_target services method premises args printed)
+      case method of
+        SequenceLaw law =>
+          if CPC_StringLaw.records_result law then
+            prove_target services method premises args (stated ())
+          else ordinary ()
+      | RegexLaw _ =>
+          let
+            val goal = case stated () of SOME tm => SOME tm | NONE => target
+          in prove_target services method premises args goal end
+      | _ => ordinary ()
     end
 end

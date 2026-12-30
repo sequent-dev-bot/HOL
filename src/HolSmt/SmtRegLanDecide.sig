@@ -22,6 +22,9 @@ sig
   (* smt_in_re s r = T or F. Literal ends can settle membership of a
      string with an unknown middle. *)
   val member_conv : conv
+
+  (* Show that the residual after reading the literal ends is empty. *)
+  val empty_residual_conv : conv
   (* Compare two memberships after consuming their literal ends. *)
   val shifted_equiv : term * term -> thm
   val shifted_implication : thm list -> term -> thm

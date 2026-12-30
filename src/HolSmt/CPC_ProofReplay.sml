@@ -89,39 +89,6 @@ local
      so a later CONG still has the exact source tree it must rewrite.  An
      unavailable or ambiguous occurrence is deliberately not compacted: it
      may contain a conjunction and must continue to fail closed. *)
-  val provenance_bucket_count = 4093
-
-  fun provenance_bucket item =
-    let
-      (* Bucket hints must stay cheap on wide occurrences or long names:
-         a shared occurrence can be looked up once per incoming edge. *)
-      fun string_hash string =
-        let
-          val limit = Int.min (String.size string, 32)
-          fun loop index hash =
-            if index = limit then hash
-            else loop (index + 1)
-              ((hash * 33 + Char.ord (String.sub (string, index))) mod
-               provenance_bucket_count)
-        in loop 0 5381 end
-      fun arity 0 _ = 0
-        | arity _ [] = 0
-        | arity left (_ :: rest) = 1 + arity (left - 1) rest
-      val code = case item of
-          AtomicProvenance => 0
-        | ParameterProvenance name => 59 * string_hash name
-        | ArithmeticReductionProvenance _ => 61
-        | ApplicationProvenance (head, operands) =>
-            17 * string_hash head + arity 8 operands
-        | BinderProvenance (head, _) => 31 * string_hash head + 1
-        | BinderBlockProvenance (head, size, _) =>
-            37 * string_hash head + size
-        | EqualityProvenance _ => 41
-        | ConjunctionProvenance (_, operands) => 43 + arity 8 operands
-        | UnavailableProvenance reason => 47 * string_hash reason
-        | AmbiguousProvenance reason => 53 * string_hash reason
-    in code mod provenance_bucket_count end
-
   fun may_hold_conjunction root =
     let
       fun matches (ConjunctionProvenance _) = true
@@ -196,10 +163,9 @@ local
   fun definitely_no_conjunction AtomicProvenance = true
     | definitely_no_conjunction root = not (may_hold_conjunction root)
 
-  (* Live metadata retains equality endpoints and source binder blocks because
-     semantic rules consume those exact boundaries even when no conjunction
-     occurs below them.  Other conjunction-irrelevant application and binder
-     shells can still be collapsed to keep large arithmetic proofs bounded. *)
+  (* Keep equality endpoints and source binder blocks. An enclosing shell
+     can collapse only if no conjunction or concatenation boundary needs
+     its path. *)
   fun compact_live_provenance AtomicProvenance = AtomicProvenance
     | compact_live_provenance (item as UnavailableProvenance _) = item
     | compact_live_provenance (item as AmbiguousProvenance _) = item
@@ -232,12 +198,12 @@ local
                   | AmbiguousProvenance _ => (item, false, false)
                   | EqualityProvenance (left, right) =>
                       let
-                        val (left', left_clear, left_block) = summarize left
-                        val (right', right_clear, right_block) =
+                        val (left', drop_left, left_block) = summarize left
+                        val (right', drop_right, right_block) =
                           summarize right
                       in
                         (EqualityProvenance (left', right'),
-                         left_clear andalso right_clear,
+                         drop_left andalso drop_right,
                          left_block orelse right_block)
                       end
                   | ConjunctionProvenance (source, operands) =>
@@ -268,26 +234,28 @@ local
                   | ApplicationProvenance (head, operands) =>
                       let
                         val summaries = List.map summarize operands
-                        val clear = List.all #2 summaries
                         val block = List.exists #3 summaries
-                        val compact = if clear andalso not block then
+                        val concat = head = "str.++" orelse head = "seq.++" orelse
+                          head = "re.++"
+                        val droppable = not concat andalso List.all #2 summaries
+                        val compact = if droppable andalso not block then
                             AtomicProvenance
                           else ApplicationProvenance
                             (head, List.map #1 summaries)
-                      in (compact, clear, block) end
+                      in (compact, droppable, block) end
                   | BinderProvenance (head, body) =>
                       let
-                        val (body', clear, block) = summarize body
-                        val compact = if clear andalso not block then
+                        val (body', droppable, block) = summarize body
+                        val compact = if droppable andalso not block then
                             AtomicProvenance
                           else BinderProvenance (head, body')
-                      in (compact, clear, block) end
+                      in (compact, droppable, block) end
                   | BinderBlockProvenance (head, size, body) =>
                       let
-                        val (body', clear, _) = summarize body
+                        val (body', droppable, _) = summarize body
                       in
                         (BinderBlockProvenance (head, size, body'),
-                         clear, true)
+                         droppable, true)
                       end
                 val _ = put (bucket, (item, result) :: entries bucket)
               in result end
@@ -5845,6 +5813,14 @@ local
           | NONE => if Term.aconv pattern part then NONE else mismatch ()
     in walk pattern part end
 
+  fun direct_concat_source (ApplicationProvenance (head, _)) =
+        head = "str.++" orelse head = "seq.++"
+    | direct_concat_source _ = false
+
+  fun concat_source_boundary (EqualityProvenance (left, right)) =
+        direct_concat_source left orelse direct_concat_source right
+    | concat_source_boundary source = direct_concat_source source
+
   (* cvc5's [cong] and [nary_cong]: premise i rewrites operand i of the
      source.  Where the translation of the source puts that operand follows
      from the source's metadata: its operand count for a conjunction or
@@ -5868,7 +5844,9 @@ local
           val theorem = retain_application_endpoints
             (SmtSkeletonProve.anchor_left term theorem)
         in
-          if needs_provenance (Thm.concl theorem) then
+          if needs_provenance (Thm.concl theorem) orelse
+             concat_source_boundary provenance orelse
+             concat_source_boundary right then
             exact_result (EqualityProvenance (provenance, right)) theorem
           else raw_unavailable_result "congruence checked by position" theorem
         end
@@ -11507,74 +11485,6 @@ local
         | concat_regexps (first :: rest) =
             binary_app "smtstring" "reglan_concat" first
               (concat_regexps rest)
-      fun binary_congruence operator left right =
-        Thm.MK_COMB (Thm.MK_COMB (Thm.REFL operator, left), right)
-      (* Expose only the selected edge of an outer associative spine.  The
-         selected term is an explicit stopping point, even when it is itself
-         headed by the same operator, so opaque nested operands are never
-         rewritten. *)
-      fun outer_edge_decomposition operator dest mk assoc empty
-          nil_left nil_right from_end whole selected =
-        let
-          fun root_rewrite label theorem term =
-            Conv.REWR_CONV theorem term
-            handle Feedback.HOL_ERR holerr => raise ERR "string"
-              ("outer concat " ^ label ^ " failed on " ^
-               Library.term_to_string term ^ ": " ^
-               Feedback.message_of holerr)
-          fun descend term =
-            if Term.aconv term selected then
-              if from_end then
-                let
-                  val theorem = root_rewrite "left identity" nil_left
-                    (mk (empty, selected))
-                in
-                  {theorem = Thm.SYM theorem, other = empty}
-                end
-              else
-                let
-                  val theorem = root_rewrite "right identity" nil_right
-                    (mk (selected, empty))
-                in
-                  {theorem = Thm.SYM theorem, other = empty}
-                end
-            else
-              case Lib.total dest term of
-                NONE => raise ERR "string"
-                  "concat_unify selected term is not on the outer edge"
-              | SOME (left, right) =>
-                  if from_end andalso Term.aconv right selected then
-                    {theorem = Thm.REFL term, other = left}
-                  else if not from_end andalso
-                          Term.aconv left selected then
-                    {theorem = Thm.REFL term, other = right}
-                  else if from_end then
-                    let
-                      val {theorem, other} = descend right
-                      val congruence = binary_congruence operator
-                        (Thm.REFL left) theorem
-                      val reassociate = Thm.SYM
-                        (root_rewrite "reverse associativity" assoc
-                          (mk (mk (left, other), selected)))
-                    in
-                      {theorem = Thm.TRANS congruence reassociate,
-                       other = mk (left, other)}
-                    end
-                  else
-                    let
-                      val {theorem, other} = descend left
-                      val congruence = binary_congruence operator theorem
-                        (Thm.REFL right)
-                      val reassociate = root_rewrite "front associativity"
-                        assoc
-                        (mk (mk (selected, other), right))
-                    in
-                      {theorem = Thm.TRANS congruence reassociate,
-                       other = mk (other, right)}
-                    end
-        in
-          descend whole
-        end
       (* Prove semantic right-canonicalization against the parser's exact
          desired component list.  A singleton alpha-match is an opaque stop,
          even when that component is concat-headed.  Otherwise, backtrack
@@ -11830,85 +11740,11 @@ local
               end
           | _ => unsupported ()
         end
-      fun instantiate_exact theorem target =
-        let val generic = Drule.SPEC_ALL theorem in
-          Drule.INST_TY_TERM
-            (Term.match_term (Thm.concl generic) target) generic
-        end
-      fun fixed_regex_length_theorem string regex =
-        let
-          fun membership string regex = smt_in_re string regex
-          fun implication length = boolSyntax.mk_imp
-            (membership string regex,
-             boolSyntax.mk_eq
-               (Term.mk_comb
-                  (Term.prim_mk_const
-                    {Thy = "smtstring", Name = "smtstr_len"}, string),
-                length))
-          val (head, operands) = boolSyntax.strip_comb regex
-        in
-          if same_const "smtstring" "reglan_range" head then
-            instantiate_exact smtstringTheory.smt_in_re_range_length
-              (implication (intSyntax.mk_injected
-                (numSyntax.mk_numeral Arbnum.one)))
-          else if same_const "smtstring" "reglan_allchar" head andalso
-                  List.null operands then
-            instantiate_exact
-              (Drule.iffLR smtstringTheory.smt_in_re_allchar_len)
-              (implication (intSyntax.mk_injected
-                (numSyntax.mk_numeral Arbnum.one)))
-          else if same_const "smtstring" "reglan_to_re" head then
-            (case operands of
-               [literal] => instantiate_exact
-                 smtstringTheory.smt_in_re_to_re_length
-                 (implication (Term.mk_comb
-                   (Term.prim_mk_const
-                     {Thy = "smtstring", Name = "smtstr_len"}, literal)))
-             | _ => raise ERR "string_eager_reduction"
-                 "str.to_re has wrong arity")
-          else if same_const "smtstring" "reglan_concat" head then
-            (case operands of
-               [left, right] =>
-                 let
-                   val smtstr_type = Type.mk_thy_type
-                     {Thy = "smtstring", Tyop = "smtstr", Args = []}
-                   val left_string = Term.variant
-                     (Term.free_vars regex @ Term.free_vars string)
-                     (Term.mk_var ("fixed_left", smtstr_type))
-                   val right_string = Term.variant
-                     (left_string :: Term.free_vars regex @
-                      Term.free_vars string)
-                     (Term.mk_var ("fixed_right", smtstr_type))
-                   val left_theorem = Thm.GEN left_string
-                     (fixed_regex_length_theorem left_string left)
-                   val right_theorem = Thm.GEN right_string
-                     (fixed_regex_length_theorem right_string right)
-                   val (_, left_result) = boolSyntax.dest_imp
-                     (Thm.concl (Thm.SPEC left_string left_theorem))
-                   val (_, left_length) = boolSyntax.dest_eq left_result
-                   val (_, right_result) = boolSyntax.dest_imp
-                     (Thm.concl (Thm.SPEC right_string right_theorem))
-                   val (_, right_length) = boolSyntax.dest_eq right_result
-                   val target = implication
-                     (intSyntax.mk_plus (left_length, right_length))
-                   val premise = Thm.CONJ left_theorem right_theorem
-                   val generic = Drule.SPEC_ALL
-                     smtstringTheory.smt_in_re_concat_fixed_length
-                   val specialized = Drule.INST_TY_TERM
-                     (Term.match_term (Thm.concl generic)
-                       (boolSyntax.mk_imp (Thm.concl premise, target)))
-                     generic
-                 in Thm.MP specialized premise end
-             | _ => raise ERR "string_eager_reduction"
-                 "re.++ has wrong arity")
-          else raise ERR "string_eager_reduction"
-            "regular expression has no checked fixed-length schema"
-        end
       fun string_eager_reduction_theorem argument =
         case boolSyntax.strip_comb argument of
           (head, [string, regex]) =>
             if same_const "smtstring" "smt_in_re" head then
-              fixed_regex_length_theorem string regex
+              CPC_RegexLaw.fixed_membership string regex
             else raise ERR "string_eager_reduction"
               "argument is not regular-expression membership"
         | (head, [string]) =>
@@ -12029,53 +11865,16 @@ local
                 SOME theorem => theorem
               | NONE =>
                   let
-                    val (operator, dest, mk, assoc, empty,
-                         nil_left, nil_right) =
-                      if string_carrier then
-                        let
-                          val operator = Term.prim_mk_const
-                            {Thy = "smtstring", Name = "smtstr_concat"}
-                          fun dest term =
-                            case boolSyntax.strip_comb term of
-                              (head, [left, right]) =>
-                                if Term.aconv head operator then (left, right)
-                                else raise ERR "string" "not a String concat"
-                            | _ => raise ERR "string" "not a String concat"
-                        in
-                          (operator, dest,
-                           fn (left, right) =>
-                             Term.list_mk_comb (operator, [left, right]),
-                           smtstringTheory.smtstr_concat_assoc,
-                           empty_string (),
-                           smtstringTheory.smtstr_concat_nil_left,
-                           smtstringTheory.smtstr_concat_nil_right)
-                        end
-                      else
-                        let
-                          val element = listSyntax.dest_list_type
-                            (Term.type_of left_string)
-                          val empty = listSyntax.mk_nil element
-                          val operator = Lib.fst (boolSyntax.strip_comb
-                            (listSyntax.mk_append (empty, empty)))
-                        in
-                          (operator, listSyntax.dest_append,
-                           listSyntax.mk_append,
-                           Thm.SYM
-                             (Drule.SPEC_ALL listTheory.APPEND_ASSOC),
-                           empty,
-                           Thm.CONJUNCT1 listTheory.APPEND,
-                           listTheory.APPEND_NIL)
-                        end
+                    val carrier =
+                      CPC_Concat.carrier (Term.type_of left_string)
                     val left_decomposition = stage
                       "left outer-spine decomposition" (fn () =>
-                        outer_edge_decomposition operator dest mk assoc
-                          empty nil_left nil_right from_end left_string
-                          left_selected)
+                        CPC_Concat.outer_edge_decomposition carrier
+                          from_end left_string left_selected)
                     val right_decomposition = stage
                       "right outer-spine decomposition" (fn () =>
-                        outer_edge_decomposition operator dest mk assoc
-                          empty nil_left nil_right from_end right_string
-                          right_selected)
+                        CPC_Concat.outer_edge_decomposition carrier
+                          from_end right_string right_selected)
                     val canonical_equality = Thm.TRANS
                       (Thm.SYM (#theorem left_decomposition))
                       (Thm.TRANS concat_equality
@@ -13338,14 +13137,20 @@ local
                      located_target := located;
                      Option.map (fn (tm : located_term) => #term tm) located
                    end
+                 val string_result = ref NONE
                  val theorem = CPC_CoreLaw.prove_lazy law
                    {premises = prems, args = args, stated = stated,
                     congruence = congruence,
+                    premise_sources = fn () => List.map step_provenance
+                      premise_steps,
+                    record_result = fn source => string_result := SOME source,
                     distinct_value = prove_distinct_value datatype_admit}
                in
-                 case (!positional_result, !located_target) of
-                   (SOME result, _) => result
-                 | (_, SOME located) =>
+                 case (!positional_result, !located_target, !string_result) of
+                   (SOME result, _, _) => result
+                 | (_, SOME located, _) =>
+                     located_result (#name rule) theorem located
+                 | (_, _, SOME located) =>
                      located_result (#name rule) theorem located
                  | _ =>
                      (case located_args of

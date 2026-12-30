@@ -2766,10 +2766,10 @@ struct
       (last, rest, prove)
     end
 
-  fun undecided_membership () =
+  fun undecided_membership _ _ _ =
     raise ERR "member_conv" "membership depends on a nonliteral word"
 
-  fun member s tm =
+  fun member_with undecided s tm =
     let
       val (string, regex) = dest_member tm
       val (last, rest, prefix) = read_prefix s tm regex (literal_prefix string)
@@ -2778,18 +2778,36 @@ struct
       | NONE =>
           let
             val suffix as (codes, middle, _) = literal_suffix rest
-            val _ = if null codes then undecided_membership () else ()
-            val (final, exchange) = read_suffix s last rest suffix
           in
-            case decide_at s final middle of
-              SOME proof =>
-                (fn () => compose_membership (exchange ()) (proof ()))
-            | NONE => undecided_membership ()
+            if null codes then undecided s last rest
+            else
+              let
+                val (final, exchange) = read_suffix s last rest suffix
+                val proof =
+                  case decide_at s final middle of
+                    SOME decision => decision
+                  | NONE => undecided s final middle
+              in fn () => compose_membership (exchange ()) (proof ()) end
           end
       val () = conclude s
     in compose_membership (prefix ()) (decide ()) end
 
-  val member_conv = with_nullability member
+  val member_conv = with_nullability (member_with undecided_membership)
+
+  (* Consuming a literal end can leave a residual that is empty by
+     language equivalence even when its normal form is not re.none. *)
+  fun empty_residual s r word =
+    let
+      val empty = convert s none_tm
+      val proof = relate s Equivalence (r, #1 empty)
+    in fn () =>
+      let val equality = language_at (proof ()) word in
+        TRANS equality (PURE_ONCE_REWRITE_CONV [re_lang_def]
+          (rhs (concl equality)))
+      end
+    end
+
+  val empty_residual_conv = with_nullability (member_with empty_residual)
 
   val intersection_at =
     let

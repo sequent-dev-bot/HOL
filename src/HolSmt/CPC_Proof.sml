@@ -16,6 +16,29 @@ struct
     | DistinctTrue
     | DistinctCardConflict
     | BvPolyNormEq
+    | StringLengthNonEmpty
+    | ConcatEq
+    | ConcatCsplit
+    | ConcatSplit
+    | ConcatLprop
+    | ConcatCprop
+    | StringDecompose
+    | ExistsStringLength
+    | StringCodeInj
+    | StringSeqUnitInj
+    | StringExt
+    | ReInter
+    | ReConcat
+    | ReUnfoldNeg
+    | ReUnfoldNegConcatFixed
+    | ReEqElim
+    | ReInterInclusion
+    | ReUnionInclusion
+    | StrInReConsume
+    | StrInReConcatStarChar
+    | StrInReSigma
+    | StrInReSigmaStar
+    | StrIndexofReEval
     | BvRepeatElim
     | BvUmuloElim
     | BvSmuloElim
@@ -248,8 +271,43 @@ struct
     mk_rule ProofRule ("string_eager_reduction", HString),
     mk_rule ProofRule ("string_length_pos", HString),
     mk_rule ProofRule ("string_reduction", HString),
+    mk_rule ProofRule ("string_length_non_empty", HCoreLaw StringLengthNonEmpty),
+    mk_rule ProofRule ("concat_eq", HCoreLaw ConcatEq),
+    mk_rule ProofRule ("concat_csplit", HCoreLaw ConcatCsplit),
+    mk_rule ProofRule ("concat_split", HCoreLaw ConcatSplit),
+    mk_rule ProofRule ("concat_lprop", HCoreLaw ConcatLprop),
+    mk_rule ProofRule ("concat_cprop", HCoreLaw ConcatCprop),
+    mk_rule ProofRule ("string_decompose", HCoreLaw StringDecompose),
+    mk_rule ProofRule ("exists_string_length", HCoreLaw ExistsStringLength),
+    mk_rule ProofRule ("string_code_inj", HCoreLaw StringCodeInj),
+    mk_rule ProofRule ("string_seq_unit_inj", HCoreLaw StringSeqUnitInj),
+    mk_rule ProofRule ("string_ext", HCoreLaw StringExt),
     mk_rule ProofRule ("concat_unify", HString),
     mk_rule ProofRule ("re_unfold_pos", HString),
+    mk_rule ProofRule ("re_inter",
+      HCoreLaw ReInter),
+    mk_rule ProofRule ("re_concat",
+      HCoreLaw ReConcat),
+    mk_rule ProofRule ("re_unfold_neg",
+      HCoreLaw ReUnfoldNeg),
+    mk_rule ProofRule ("re_unfold_neg_concat_fixed",
+      HCoreLaw ReUnfoldNegConcatFixed),
+    mk_rule RareRewrite ("re-eq-elim",
+      HCoreLaw ReEqElim),
+    mk_rule RareRewrite ("re-inter-inclusion",
+      HCoreLaw ReInterInclusion),
+    mk_rule RareRewrite ("re-union-inclusion",
+      HCoreLaw ReUnionInclusion),
+    mk_rule RareRewrite ("str-in-re-consume",
+      HCoreLaw StrInReConsume),
+    mk_rule RareRewrite ("str-in-re-concat-star-char",
+      HCoreLaw StrInReConcatStarChar),
+    mk_rule RareRewrite ("str-in-re-sigma",
+      HCoreLaw StrInReSigma),
+    mk_rule RareRewrite ("str-in-re-sigma-star",
+      HCoreLaw StrInReSigmaStar),
+    mk_rule RareRewrite ("str-indexof-re-eval",
+      HCoreLaw StrIndexofReEval),
     mk_rule ProofRule ("aci_norm", HAciNorm),
     mk_rule ProofRule ("bv-repeat-elim", HCoreLaw BvRepeatElim),
     mk_rule ProofRule ("bv-umulo-elim", HCoreLaw BvUmuloElim),
@@ -451,6 +509,39 @@ struct
         conjunction_source * term_provenance list
     | UnavailableProvenance of string
     | AmbiguousProvenance of string
+
+  val provenance_bucket_count = 4093
+
+  fun provenance_bucket item =
+    let
+      (* Bucket hints must stay cheap on wide occurrences or long names:
+         a shared occurrence can be looked up once per incoming edge. *)
+      fun string_hash string =
+        let
+          val limit = Int.min (String.size string, 32)
+          fun loop index hash =
+            if index = limit then hash
+            else loop (index + 1)
+              ((hash * 33 + Char.ord (String.sub (string, index))) mod
+               provenance_bucket_count)
+        in loop 0 5381 end
+      fun arity 0 _ = 0
+        | arity _ [] = 0
+        | arity left (_ :: rest) = 1 + arity (left - 1) rest
+      val code = case item of
+          AtomicProvenance => 0
+        | ParameterProvenance name => 59 * string_hash name
+        | ArithmeticReductionProvenance _ => 61
+        | ApplicationProvenance (head, operands) =>
+            17 * string_hash head + arity 8 operands
+        | BinderProvenance (head, _) => 31 * string_hash head + 1
+        | BinderBlockProvenance (head, size, _) =>
+            37 * string_hash head + size
+        | EqualityProvenance _ => 41
+        | ConjunctionProvenance (_, operands) => 43 + arity 8 operands
+        | UnavailableProvenance reason => 47 * string_hash reason
+        | AmbiguousProvenance reason => 53 * string_hash reason
+    in code mod provenance_bucket_count end
 
   type located_term = {
     term : Term.term,
