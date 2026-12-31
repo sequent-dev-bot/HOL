@@ -353,6 +353,11 @@ fun refresh_imports diag (n, nI : 'a nodeInfo) g =
             val _ = if changed then invalidate_depfile src else ()
             val {target,command,status,seqnum,phony,dir,extra,mtime,
                  local_parallelism_limit,...} = nI
+            fun same_target () =
+                case mtime of
+                    NONE => false
+                  | SOME t => (HOLFileSys.modTime (toString target) = t
+                               handle OS.SysErr _ => false)
             val next =
                 {target=target, command=command, status=status, seqnum=seqnum,
                  phony=phony, dir=dir, extra=extra, mtime=mtime,
@@ -362,7 +367,7 @@ fun refresh_imports diag (n, nI : 'a nodeInfo) g =
           in
             (if changed then updnode_fully (n,next) g else g,
              ordered, {tracked=null unknown,
-                       force=changed andalso isSome mtime})
+                       force=changed andalso same_target ()})
           end
     in
       case (#command nI, holdep_arg (filepart (#target nI))) of

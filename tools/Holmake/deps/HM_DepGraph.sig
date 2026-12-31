@@ -40,9 +40,9 @@ sig
     (* mtime is the target file's modTime at the moment the node was
        added to the graph, or NONE if the file didn't exist or the
        target is phony.  Snapshot, not live: build jobs that run
-       later won't update it.  A refreshed scan can force a rebuild
-       only for a pre-existing target. Another builder may have
-       produced a new target while we waited for its lock.
+       later won't update it.  A refreshed scan forces a rebuild only
+       if the target still has its original timestamp under the lock.
+       A peer may have rebuilt it while we waited.
 
        local_parallelism_limit is SOME n when the node's directory's
        Holmakefile sets `LOCAL_PARALLELISM_LIMIT = n' (n > 0).  The
