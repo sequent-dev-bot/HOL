@@ -1586,6 +1586,14 @@ fun read_foreign_depfile tgt =
 (* is run in a directory at a time *)
 type g = GraphExtra.t HM_DepGraph.t
 
+fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
+    case #command nI of
+        BuiltInCmd (BIC_BuildScript thy, incinfo) =>
+          pushdir (hmdir.toAbsPath (#dir nI))
+            (fn () => BuildCommand.cachekey order_module_deps g incinfo thy
+                         (map #2 (#dependencies nI))) ()
+      | _ => raise Fail "compute_cachekey: expected a theory script"
+
 (* ----------------------------------------------------------------------
     decide_status
 
@@ -1606,12 +1614,9 @@ type g = GraphExtra.t HM_DepGraph.t
 fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                   {deps_unbuilt} =
     let
-      (* Where the group has a .dat, that node speaks for it: its
-         dependencies are the ones the cachekey stamp was computed over.
-         A starred-dep rule can put a node with quite different
-         dependencies into the same group (the EmitML pattern, where a
-         rule's target is a side effect of running a theory script). *)
-      val (repnode, rep) =
+      (* Use the .dat node for the stamp query where available. The
+         toolchain decides whether this key represents the producer. *)
+      val (_, rep) =
           case List.find (fn (_, nI) => is_theory_dat_node nI) nIs of
               SOME x => x
             | NONE => hd nIs
@@ -1654,11 +1659,12 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
           case HM_Cachekey.read_stamp (stamp_path thy) of
               NONE => (false, g)
             | SOME recorded =>
-              let val (ck, g') = HM_Cachekey.compute_for_node g repnode
+              let val (ck, g') = compute_cachekey g rep
               in
                 case ck of
                     HM_Cachekey.Key k => (k = recorded, g')
                   | HM_Cachekey.Missing _ => (false, g')
+                  | HM_Cachekey.Unavailable _ => (false, g')
               end
       (* A theory's compile products are written alongside the .dat by
          the same script, so under --rebuild=cachekey they inherit its
@@ -2578,7 +2584,7 @@ fun dispatch_built_graph depgraph =
        postmortem finish_logging outputfns (build_graph depgraph)
        handle e => die ("Exception: " ^ General.exnMessage e))
 
-fun dirs_work () =
+fun dirs_build_graph () =
     let
       val _ = case targets of
                   [] => die "--dirs given but no root directories supplied"
@@ -2602,9 +2608,13 @@ fun dirs_work () =
          contribute everything a project owns beneath them -- for a root
          that is a project's own top, the whole project including any
          projects nested in it. *)
-      val (depgraph, must_build) =
-          create_complete_graph_for_roots
-            roots (dirmode_roots hmd_targets) idmap0
+    in
+      create_complete_graph_for_roots roots (dirmode_roots hmd_targets) idmap0
+    end
+
+fun dirs_work () =
+    let
+      val (depgraph, must_build) = dirs_build_graph ()
       val depgraph =
           if toplevel_no_prereqs then
             mk_dirneeded tgtfatal (hmdir.curdir())
@@ -2657,17 +2667,19 @@ fun resolve_tgtname depgraph diep n =
         end
     end
 
+fun project_build_graph () =
+    create_complete_graph_for_roots
+      (map hm_extend (all_project_dirs()))
+      (dirmode_roots [hmdir.curdir()])
+      idmap0
+
 fun projects_work () =
     let
       (* there is no --dirs flag, so targets are derived from cwd's
          Holmakefile, or c/line.  With -r they are derived from every
          directory of the project cwd belongs to, and of every project
          nested inside it. *)
-      val (depgraph0, default_must_build) =
-          create_complete_graph_for_roots
-            (map hm_extend (all_project_dirs()))
-            (dirmode_roots [hmdir.curdir()])
-            idmap0
+      val (depgraph0, default_must_build) = project_build_graph ()
       val real_targets =
           case targets of
               [] => default_must_build
@@ -2764,7 +2776,10 @@ fun work() =
 fun do_cachekey thyname =
     let
       val dat_tgt = filestr_to_tgt (thyname ^ ".dat")
-      val (depgraph, _) = toplevel_build_graph()
+      val depgraph =
+          if cline_dirs then #1 (dirs_build_graph ())
+          else if modep_for cwd_abs_canon then #1 (project_build_graph ())
+          else #1 (toplevel_build_graph ())
       val node =
           case HM_DepGraph.target_node depgraph dat_tgt of
               SOME n => n
@@ -2780,7 +2795,7 @@ fun do_cachekey thyname =
               HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript _, _) => ()
             | _ => die ("--cachekey: " ^ thyname ^ " is not a theory target")
     in
-      case #1 (HM_Cachekey.compute_for_node depgraph node) of
+      case #1 (compute_cachekey depgraph nodeinfo) of
           HM_Cachekey.Key k => (print (k ^ "\n"); OS.Process.success)
         | HM_Cachekey.Missing ms =>
           let val first = hd ms
@@ -2788,6 +2803,7 @@ fun do_cachekey thyname =
             die ("--cachekey: dependency " ^ #name first ^
                  " (" ^ #path first ^ ") does not exist")
           end
+        | HM_Cachekey.Unavailable reason => die ("--cachekey: " ^ reason)
     end
 
 in

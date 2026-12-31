@@ -768,9 +768,9 @@ list. Explicit compiler recipes also keep their original order.
 HOL-first ordering can change which definition of a shadowed module
 loads.
 
-Poly/ML theory cache entries and local stamps use a new key format.
-A change that only reorders load records can still reuse an entry from
-the same format. Before upgrading or changing the ordering policy,
+Poly/ML theory cache entries and local stamps use a key format that
+distinguishes different orders of module load records. Before upgrading
+or changing the ordering policy,
 run `Holmake -r cleanAll` with project mode enabled from every
 participating root, including external projects. Then rebuild to
 regenerate the load lists.
@@ -1128,15 +1128,17 @@ subsequent invocation is interpreted relative to the previous, so
 SHA1 hash (cache key) for the given theory target, then exits.
 The hash is based on the contents of the theory's dependencies:
 source files and ancestor `.dat` (theory data) files.
-Dependencies on `.uo` and `.ui` files are excluded; where a
-dependency on a `Theory.uo` or `Theory.ui` file exists, the
-corresponding `.dat` file is used instead.  Dependencies are
-sorted by filename (with hash as a tiebreaker) to produce a
-canonical, machine-independent ordering.  All dependencies must
-already be built; the command will fail if any dependency file
-does not exist.  This option is intended for use in caching built
-theories in CI or similar workflows: if the cache key has not
-changed, the theory does not need to be rebuilt.
+The content hashes are sorted by filename, with hash as a tiebreaker.
+A dependency on a `Theory.uo` or `Theory.ui` contributes its
+corresponding `.dat` file.  On Poly/ML the key also includes the
+ordered `.uo` and `.ui` module load records.  On Moscow ML only the
+content hashes are used.
+The command fails if a required input is missing.  On Poly/ML it
+also fails if the same script can build its outputs with different
+inputs.  Holmake does not use the theory cache in that case.
+A shared cache hit also requires a complete theory bundle. If the
+reachable load records contain different data for the same parent
+theory, Holmake builds the theory locally.
 
 **`--dirs`** Treat the positional command-line arguments as
 *root directories* rather than build targets.  `Holmake` will

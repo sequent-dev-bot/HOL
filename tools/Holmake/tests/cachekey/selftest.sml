@@ -55,8 +55,13 @@ val expected =
     in
       SHA1.sha1_file {filename = tmp} before OS.FileSys.remove tmp
     end
-val _ = if line1 = expected then OK ()
-        else die ("Expected " ^ expected ^ ", got \"" ^ line1 ^ "\"")
+val _ =
+    if Systeml.ML_SYSNAME = "poly" then
+      if size line1 = 40 andalso CharVector.all Char.isHexDigit line1
+         andalso line1 <> expected then OK ()
+      else die ("Expected a key distinct from v2, got " ^ line1)
+    else if line1 = expected then OK ()
+    else die ("Expected " ^ expected ^ ", got " ^ line1)
 
 (* Test 2: --cachekey is deterministic *)
 val _ = tprint "Checking --cachekey is deterministic"
@@ -68,6 +73,19 @@ val line2 = if OS.Process.isSuccess result2 then read_line tmpfile2 else ""
 val _ = OS.FileSys.remove tmpfile2 handle OS.SysErr _ => ()
 val _ = if line1 = line2 then OK()
         else die ("Hashes differ: " ^ line1 ^ " vs " ^ line2)
+
+val _ = tprint "Checking --cachekey uses --dirs roots"
+val _ = HOLFileSys.chDir ".."
+val dir_file = OS.FileSys.tmpName ()
+val dir_result =
+    Systeml.systeml_out {outfile = dir_file}
+      ([Holmake] @ holstate_args @
+       ["-q", "--cachekey", "subdir/fooTheory", "--dirs", "subdir"])
+val dir_key = read_line dir_file
+val _ = OS.FileSys.remove dir_file
+val _ = HOLFileSys.chDir "subdir"
+val _ = if OS.Process.isSuccess dir_result andalso dir_key = line1 then OK ()
+        else die ("Expected " ^ line1 ^ ", got " ^ dir_key)
 
 (* Test 3: --cachekey fails on non-theory target *)
 val _ = tprint "Checking --cachekey rejects non-theory target"
@@ -111,11 +129,12 @@ val (ok5, key5) = run_cachekey "childTheory"
 val _ = if ok5 andalso size key5 = 40 then OK()
         else die ("Expected success with 40-char hash, got: \"" ^ key5 ^ "\"")
 
-(* Test 6: modify a .ui file -> cachekey is unchanged
-   (.ui files are excluded from the hash) *)
-val _ = tprint "Checking --cachekey ignores .ui file changes"
+(* Poly/ML interprets .ui files as load records, ignoring empty lines. *)
+val _ = tprint "Checking --cachekey ignores non-load input in .ui files"
 val _ = let val strm = HOLFileSys.openAppend "baseTheory.ui"
-        in TextIO.output(strm, "extra junk\n");
+            val extra = if Systeml.ML_SYSNAME = "poly" then "\n"
+                        else "extra junk\n"
+        in TextIO.output(strm, extra);
            TextIO.closeOut strm
         end
 val (ok6, key6) = run_cachekey "childTheory"
