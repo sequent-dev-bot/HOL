@@ -7765,6 +7765,9 @@ local
     ``zz_qf0_rel (f : num -> bool) (g : num -> bool) <=> (f 0 <=> g 0)``
   val _ = quotient "zz_qev" ``:num``
     ``zz_qev_rel (m : num) (n : num) <=> (EVEN m <=> EVEN n)``
+  val _ = quotient "zz_qft" ``:(num -> bool) # num # bool``
+    ``zz_qft_rel (p : (num -> bool) # num # bool)
+        (q : (num -> bool) # num # bool) <=> (SND (SND p) <=> SND (SND q))``
   val _ = Datatype.Datatype `zz_rtn = ZzRtN (num -> bool)`
   val _ = Define `zz_rtn_sel (ZzRtN f) = f`
   val _ = Datatype.Datatype `zz_rp = ZzRp ((num -> bool) # num)`
@@ -7796,6 +7799,16 @@ in
          [``!f g. (f 0 <=> g 0) ==> zz_qf0_abs f = zz_qf0_abs g``,
           ``!f g. zz_qf0_abs f = zz_qf0_abs g ==> (f 0 <=> g 0)``,
           ``!a b : zz_qn. (!n. zz_qn_rep a n <=> zz_qn_rep b n) ==> a = b``]))
+  val _ = mf_test "a quotient over a pair holding a function solves at card 4"
+    (fn () =>
+    let
+      val scope =
+        mf_short |> upd_card [(SOME ``:zz_qft``, [2]), (NONE, [4])]
+    in
+      genuine (refute scope ``!a b : zz_qft. a = b``) andalso
+      sound_and_solved
+        (refute scope ``!a. zz_qft_abs (zz_qft_rep a) = (a : zz_qft)``)
+    end)
   val _ = mf_test "a constructor of an atom's selectors is that atom" (fn () =>
     List.all (fn (true_goal, false_goal) =>
       never_wrong true_goal andalso genuine (refute mf false_goal))

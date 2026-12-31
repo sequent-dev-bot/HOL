@@ -46,6 +46,11 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
         SOME (name, _) => MFN.is_special_name name
       | NONE => false
 
+  fun is_atom_var term =
+    case Lib.total Term.dest_var term of
+        SOME (name, _) => MFN.is_atom_var_name name
+      | NONE => false
+
   fun ranges_over_atoms term =
     case Lib.total Term.dest_var term of
         SOME (name, _) => MFN.ranges_over_atoms name
@@ -2573,6 +2578,13 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
     MFH.with_sharing_memo (fn () =>
     let
       val original_vars = Term.all_vars original
+      (* neither an assignment nor a congruence: with atom variables, an
+         encoding axiom *)
+      val encoding_axiom =
+        case Lib.total boolSyntax.dest_eq (#2 (boolSyntax.strip_imp_only
+               (#2 (boolSyntax.strip_forall original)))) of
+            SOME (_, right) => not (Option.isSome (MFA.dest_assign right))
+          | NONE => true
       fun boxes_by_polarity polarity existential =
         polarity = Util.Neut orelse
         (polarity = Util.Pos andalso existential) orelse
@@ -2656,8 +2668,13 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
             case parameter_type variable of
                 SOME ty => ty
               | NONE =>
+                (* an encoding axiom's atom variable stands for a
+                   constructor field's value, so it is boxed as the field
+                   is *)
+                if is_atom_var variable andalso encoding_axiom then
+                  MFH.box_type context MFH.InConstrArg old_ty
                 (* a wide tuple is boxed (see [is_wide_tuple]) *)
-                if is_wide_tuple old_ty then
+                else if is_wide_tuple old_ty then
                   MFH.box_type context MFH.InPair old_ty
                 else if MFH.is_fun_type old_ty orelse
                    boxes_by_polarity polarity existential then
@@ -2685,7 +2702,7 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
               case MFA.dest_assign right of
                   SOME (MFA.Exact, _) => [left]
                 | SOME (_, body) => [left, body]
-                | NONE => [left]
+                | NONE => []
             (* Uncurrying packs parameters into tuples. *)
             fun find (argument, domain) =
               if Term.aconv variable argument then SOME domain
@@ -2815,9 +2832,11 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
             if (case Lib.total Term.dest_var candidate of
                     SOME (name, _) => MFN.is_quot_normal_name name
                   | NONE => false) then
+              (* boxed as a constructor field and an encoding axiom's atom
+                 variable are *)
               let
                 val (domain, _) = Type.dom_rng ty
-                val boxed = MFH.box_type context MFH.InFunLHS domain
+                val boxed = MFH.box_type context MFH.InConstrArg domain
               in Type.-->(boxed, boxed) end
             else if MFH.is_descr candidate andalso MFH.is_fun_type ty then
               let
@@ -2888,8 +2907,22 @@ structure Refute_ModelFinder_Preproc :> Refute_ModelFinder_Preproc = struct
              recurse environment polarity right)
           end
         else if Term.is_comb candidate then
-          let val (function, argument) = Term.dest_comb candidate
-          in application environment function argument end
+          let
+            val (function, argument) = Term.dest_comb candidate
+          in
+            (* [is_unknown] tests whether its operand has a value, so it
+               reads the operand as boxed *)
+            if MFH.is_named_const {Thy = "refute", Name = "is_unknown"}
+                 function then
+              let
+                val argument' = recurse environment Util.Neut argument
+              in
+                Term.mk_comb (Term.mk_thy_const
+                  {Thy = "refute", Name = "is_unknown",
+                   Ty = Type.-->(Term.type_of argument', Type.bool)}, argument')
+              end
+            else application environment function argument
+          end
         else if Term.is_abs candidate then
           let
             val (variable, body) = Term.dest_abs candidate

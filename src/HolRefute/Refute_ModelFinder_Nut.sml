@@ -1402,6 +1402,10 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
     | bound_name_is _ _ = false
   val is_atom_var = bound_name_is MFN.is_atom_var_name
   val ranges_over_atoms = bound_name_is MFN.ranges_over_atoms
+  (* an atom variable, or a quotient's normal form of one *)
+  fun denotes_atom (Op2 (Apply, _, _, ConstName (name, _, _), argument)) =
+        MFN.is_quot_normal_name name andalso is_atom_var argument
+    | denotes_atom nut = is_atom_var nut
 
   (* The constructor is looked up in the scope's
      map of constructors, not by a search through every data type. *)
@@ -2258,13 +2262,14 @@ structure Refute_ModelFinder_Nut :> Refute_ModelFinder_Nut = struct
                     else opt_opt_case ()
                 in
                   (* concreteness is of the scope *)
-                  (* Two atom variables denote their atoms' values, so
-                     they are equal exactly when the atoms are (README,
-                     "Encodings").  An assignment's parameters stand for
-                     every value of their atoms and compare as any term. *)
+                  (* Two atom variables, or normal forms of them, denote
+                     their atoms' values, so they are equal exactly when the
+                     atoms are (README, "Encodings").  An assignment's
+                     parameters stand for every value of their atoms and
+                     compare as any term. *)
                   if unsound orelse polarity = Util.Neg orelse
                      MFS.is_concrete_type scope true (type_of first) orelse
-                     (is_atom_var first andalso is_atom_var second) then
+                     (denotes_atom first andalso denotes_atom second) then
                     case (MFR.is_opt_rep (rep_of first'),
                           MFR.is_opt_rep (rep_of second')) of
                         (true, true) => opt_opt_case ()

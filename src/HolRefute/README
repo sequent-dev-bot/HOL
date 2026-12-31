@@ -1072,9 +1072,11 @@ binding one is refused.
   with known normal forms forces those to be equal.  So two atoms'
   representations are never related, and they are different classes.
   The `is_unknown` premises only weaken this where a normal form has no
-  value, which never holds at an atom's own representation.  Normal
-  forms are compared as atom variables, so these equations are exact
-  even where the representation type is not concrete.  `<abs>_CLASS S`
+  value, which never holds at an atom's own representation.  A normal
+  form of an atom variable is compared as an atom, so these equations
+  are exact even where the representation type is not concrete.  The
+  normal form and the atom variables are boxed like the constructor's
+  field, so no coercion sits between them.  `<abs>_CLASS S`
   unfolds to `Quot (normal ($@ S))`.  When `S` is no class, HOL leaves
   the abstraction open.  The choice congruences make its value a
   function of `S`, as the specification allows.  The value is unknown

@@ -138,6 +138,13 @@ struct
   fun reference_box context original =
     let
       val original_vars = Term.all_vars original
+      val encoding_axiom =
+        case Lib.total boolSyntax.dest_eq (#2 (boolSyntax.strip_imp_only
+               (#2 (boolSyntax.strip_forall original)))) of
+            SOME (_, right) => not (Option.isSome (MFA.dest_assign right))
+          | NONE => true
+      fun is_atom_var variable =
+        MFN.is_atom_var_name (#1 (Term.dest_var variable))
       fun positive_existential polarity existential =
         (polarity = Util.Pos andalso existential) orelse
         (polarity = Util.Neg andalso not existential)
@@ -201,7 +208,9 @@ struct
             case parameter_type variable of
                 SOME ty => ty
               | NONE =>
-                if is_wide_tuple old_ty then
+                if is_atom_var variable andalso encoding_axiom then
+                  MFH.box_type context MFH.InConstrArg old_ty
+                else if is_wide_tuple old_ty then
                   MFH.box_type context MFH.InPair old_ty
                 else if MFH.is_fun_type old_ty orelse
                    polarity = Util.Neut orelse
@@ -230,7 +239,7 @@ struct
               case MFA.dest_assign right of
                   SOME (MFA.Exact, _) => [left]
                 | SOME (_, body) => [left, body]
-                | NONE => [left]
+                | NONE => []
             (* Uncurrying packs parameters into tuples. *)
             fun find (argument, domain) =
               if Term.aconv variable argument then SOME domain
@@ -334,7 +343,7 @@ struct
                   | NONE => false) then
               let
                 val (domain, _) = Type.dom_rng ty
-                val boxed = MFH.box_type context MFH.InFunLHS domain
+                val boxed = MFH.box_type context MFH.InConstrArg domain
               in Type.-->(boxed, boxed) end
             else if MFH.is_descr candidate andalso MFH.is_fun_type ty then
               let
@@ -408,6 +417,16 @@ struct
           in boolSyntax.mk_disj
             (recurse environment polarity left,
              recurse environment polarity right)
+          end
+        else if Term.is_comb candidate andalso
+                MFH.is_named_const {Thy = "refute", Name = "is_unknown"}
+                  (Term.rator candidate) then
+          let
+            val argument' = recurse environment Util.Neut (Term.rand candidate)
+          in
+            Term.mk_comb (Term.mk_thy_const
+              {Thy = "refute", Name = "is_unknown",
+               Ty = Type.-->(Term.type_of argument', Type.bool)}, argument')
           end
         else if Term.is_comb candidate then
           let val (function, argument) = Term.dest_comb candidate

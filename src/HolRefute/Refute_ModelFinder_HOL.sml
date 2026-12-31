@@ -7083,8 +7083,6 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
       val a = Refute_ModelFinder_Names.mk_atom_var 0 qty
       val x = Refute_ModelFinder_Names.mk_atom_var 1 rty
       val y = Refute_ModelFinder_Names.mk_atom_var 2 rty
-      val n = Refute_ModelFinder_Names.mk_atom_var 3 rty
-      val m = Refute_ModelFinder_Names.mk_atom_var 4 rty
       val sel_a = select_nth_constr_arg context constructor a 0 rty
       val normal_x = Term.mk_comb (normal, x)
       val normal_y = Term.mk_comb (normal, y)
@@ -7093,26 +7091,22 @@ structure Refute_ModelFinder_HOL :> Refute_ModelFinder_HOL = struct
          Ty = Type.-->(rty, Type.bool)}
       fun unknown value = Term.mk_comb (is_unknown, value)
       fun relates left right = Term.list_mk_comb (relation, [left, right])
-      (* normal forms are compared as atom variables, so the equations
-         stay exact where [rty] is not concrete *)
+      (* a normal form of an atom variable is compared as an atom, so the
+         equations stay exact where [rty] is not concrete *)
       val fixed = boolSyntax.list_mk_forall ([a, x],
         boolSyntax.mk_imp (boolSyntax.mk_eq (x, sel_a),
           boolSyntax.mk_conj (boolSyntax.mk_neg (unknown normal_x),
-            boolSyntax.mk_forall (n, boolSyntax.mk_imp
-              (boolSyntax.mk_eq (n, normal_x), boolSyntax.mk_eq (n, x))))))
-      val respects = boolSyntax.list_mk_forall ([x, y, n, m],
+            boolSyntax.mk_eq (normal_x, x))))
+      val respects = boolSyntax.list_mk_forall ([x, y],
         boolSyntax.list_mk_imp
           ([boolSyntax.mk_neg (unknown normal_x),
-            boolSyntax.mk_neg (unknown normal_y),
-            boolSyntax.mk_eq (n, normal_x), boolSyntax.mk_eq (m, normal_y),
-            relates x y],
-           boolSyntax.mk_eq (n, m)))
-      val representative = boolSyntax.list_mk_forall ([x, n],
+            boolSyntax.mk_neg (unknown normal_y), relates x y],
+           boolSyntax.mk_eq (normal_x, normal_y)))
+      val representative = boolSyntax.mk_forall (x,
         boolSyntax.list_mk_imp
           ([boolSyntax.mk_neg (unknown normal_x),
-            boolSyntax.mk_eq (n, normal_x),
-            boolSyntax.mk_neg (boolSyntax.mk_eq (n, x))],
-           relates x n))
+            boolSyntax.mk_neg (boolSyntax.mk_eq (normal_x, x))],
+           relates x normal_x))
       val domain = boolSyntax.mk_forall (a, relates sel_a sel_a)
     in
       [fixed, respects, representative] @ (if partial then [domain] else [])
