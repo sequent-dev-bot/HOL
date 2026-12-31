@@ -40,8 +40,9 @@ sig
     (* mtime is the target file's modTime at the moment the node was
        added to the graph, or NONE if the file didn't exist or the
        target is phony.  Snapshot, not live: build jobs that run
-       later won't update it.  Diagnostic only -- not consulted by
-       any rebuild-decision code.
+       later won't update it.  A refreshed scan can force a rebuild
+       only for a pre-existing target. Another builder may have
+       produced a new target while we waited for its lock.
 
        local_parallelism_limit is SOME n when the node's directory's
        Holmakefile sets `LOCAL_PARALLELISM_LIMIT = n' (n > 0).  The
@@ -87,7 +88,7 @@ sig
      key walks, the load list, cache eligibility and rebuild decision. *)
   val refresh_imports : ((unit -> string) -> unit) ->
       node * 'a nodeInfo -> 'a t ->
-      'a t * dep list * {tracked:bool, changed:bool}
+      'a t * dep list * {tracked:bool, force:bool}
 
   val add_dependency : node -> (node * dep) -> 'a t -> 'a t
     (* Append (dep_node, dep_target) to `node`'s `#dependencies` list.

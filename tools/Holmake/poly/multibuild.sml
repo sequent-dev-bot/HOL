@@ -427,7 +427,7 @@ fun graphbuild optinfo g =
             val tag = if OS.Path.dir target_s = dir then OS.Path.file target_s
                       else target_s
             val _ = acquire_target_lock nI
-            val (g, deps, {tracked,changed}) =
+            val (g, deps, {tracked,force}) =
                 pushdir dir
                   (refresh_imports (fn f => diag (f ())) (n,nI)) g
             fun stdprocess() =
@@ -669,7 +669,7 @@ fun graphbuild optinfo g =
                                 g
                   end
           in
-            if not changed andalso not (#phony nI) andalso
+            if not force andalso not (#phony nI) andalso
                hm_target.tgtexists_readable (#target nI) andalso
                #seqnum nI = 0
                (* necessary to avoid dropping out of a multi-command execution

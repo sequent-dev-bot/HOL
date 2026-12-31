@@ -321,7 +321,7 @@ fun refresh_imports diag (n, nI : 'a nodeInfo) g =
     let
       open hm_target
       val deps = map #2 (#dependencies nI)
-      val unchanged = (g, deps, {tracked=true, changed=false})
+      val unchanged = (g, deps, {tracked=true, force=false})
       fun refresh src {preincludes,includes} =
           if not (exists_readable (fromFile src)) then unchanged
           else let
@@ -361,7 +361,8 @@ fun refresh_imports diag (n, nI : 'a nodeInfo) g =
                  untracked=unknown}
           in
             (if changed then updnode_fully (n,next) g else g,
-             ordered, {tracked=null unknown, changed=changed})
+             ordered, {tracked=null unknown,
+                       force=changed andalso isSome mtime})
           end
     in
       case (#command nI, holdep_arg (filepart (#target nI))) of

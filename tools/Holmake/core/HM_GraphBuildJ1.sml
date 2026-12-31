@@ -72,11 +72,11 @@ fun 'a graphbuildj1 static_info =
                 fun eProcessArticle s = ProcessArticle(s,extra)
                 val _ = hmdir.chdir (#dir nI)
                 val lh = acquire_for nI
-                val (g, deps, {tracked,changed}) =
+                val (g, deps, {tracked,force}) =
                     if Systeml.ML_SYSNAME = "poly" then
                       refresh_imports (diag "holdep") (n,nI) g
                     else (g, map #2 (#dependencies nI),
-                          {tracked=true, changed=false})
+                          {tracked=true, force=false})
                 val bc = build_command g
                 fun k upd res =
                   let
@@ -164,7 +164,7 @@ fun 'a graphbuildj1 static_info =
                       end
                     | NoCmd => k (upd1 n) true
               in
-                if not changed andalso not (#phony nI) andalso
+                if not force andalso not (#phony nI) andalso
                    hm_target.tgtexists_readable target_d andalso
                    #seqnum nI = 0
                 then
