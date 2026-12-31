@@ -69,7 +69,7 @@ fun source_content dep =
 (* The loader visits .ui before .uo, and may skip a module by name.
    Keep each ordered record, including references to modules already
    visited. A saved heap can skip a module and its children at runtime. *)
-fun load_inputs {script, interface, modules, load_path, preloaded} =
+fun load_inputs {script, interface, modules, startup, load_path, preloaded} =
     let
       val inputs = ref []
       fun emit s = inputs := Tag s :: !inputs
@@ -133,6 +133,7 @@ fun load_inputs {script, interface, modules, load_path, preloaded} =
                       (emit "unavailable"; emit name)
                     else missing_module path ui
           end
+      val _ = List.app visit startup
       val _ = if isSome interface then () else emit "absent"
       val _ = (Option.app record interface; List.app visit modules)
 
@@ -386,6 +387,12 @@ fun read_stamp path =
               in String.substring (s, 0, findEnd n) end
       in SOME (trim raw) end handle _ => NONE
     else NONE
+
+fun stamp_requires_rebuild g n =
+    case HM_DepGraph.stamp_check g n of
+        NONE => false
+      | SOME {expected = NONE, ...} => true
+      | SOME {path, expected = SOME k} => read_stamp path <> SOME k
 
 fun write_stamp path key =
     let val tmp = path ^ ".new"

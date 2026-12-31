@@ -6,6 +6,7 @@ sig
      files deposited in the relevant directories, it is necessarily 1-1 *)
   val lookup_holpath : {vname : string} -> string option
   val extend_db : {vname: string, path : string} -> unit
+  val with_db : (unit -> 'a) -> 'a  (* restore registrations on exit *)
   val db_vnames : unit -> string Binaryset.set (* domain of map *)
   val db_dirs : unit -> string Binaryset.set (* range of map *)
   val fold : ({vname:string,path:string} -> 'a -> 'a) -> 'a -> 'a

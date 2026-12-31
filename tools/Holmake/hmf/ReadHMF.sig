@@ -10,6 +10,7 @@ sig
                 string -> env -> env * ruledb * patrules * string option
 
   val find_includes : string -> string list
+  val find_includes_quiet : string -> string list
   val extend_path_with_includes :
       {verbosity : int, lpref : string list ref} -> unit
   val extend_path_with_includes_quietly : string list ref -> unit

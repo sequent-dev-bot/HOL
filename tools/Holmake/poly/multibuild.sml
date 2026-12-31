@@ -657,6 +657,7 @@ fun graphbuild optinfo g =
                   end
           in
             if not (#phony nI) andalso
+               not (HM_Cachekey.stamp_requires_rebuild g n) andalso
                hm_target.tgtexists_readable (#target nI) andalso
                #seqnum nI = 0
                (* necessary to avoid dropping out of a multi-command execution

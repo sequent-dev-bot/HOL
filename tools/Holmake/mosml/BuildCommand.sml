@@ -34,7 +34,7 @@ fun unquote_to intp file1 file2 =
 
 val failed_script_cache = ref (Binaryset.empty String.compare)
 
-fun cachekey _ g _ _ deps = HM_Cachekey.compute_for_deps g deps
+fun cachekey _ _ g _ _ deps = HM_Cachekey.compute_for_deps g deps
 
 fun make_build_command _ (buildinfo : HM_Cline.t buildinfo_t) = let
   val {optv,actual_overlay,SIGOBJ,outs,hmenv,...} = buildinfo

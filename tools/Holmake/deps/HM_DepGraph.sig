@@ -68,8 +68,8 @@ sig
        can thread the file-hash memo), a group of nodes to be decided
        together, and whether any dependency of any of them will be
        rebuilt; it returns the status the whole group takes.  The graph
-       it returns must differ only in that memo: adding or rewriting
-       nodes would invalidate the traversal in progress.  Nodes
+       it returns may update the file-hash memo and stamp checks.
+       Adding or rewriting nodes would invalidate the traversal. Nodes
        sharing a BIC_BuildScript command form one group, because a
        single script run writes all of its theory's products: deciding
        them separately allows a .sig to be called stale while the .dat
@@ -78,6 +78,12 @@ sig
        Statuses already decided -- placeholders for targets no
        directory in this build claims -- are left alone.  The
        theories_built count and file-hash memo are reset before build. *)
+  (* A recorded mismatch stays relevant when the scheduler rechecks
+     timestamps after taking the producer lock. *)
+  type stamp_check = {path : string, expected : string option}
+  val stamp_check : 'a t -> node -> stamp_check option
+  val set_stamp_check : 'a t -> node list -> stamp_check -> 'a t
+
   val updnode_tgtstatus : node * target_status -> 'a t -> 'a t
   val updnode_fully : node * 'a nodeInfo -> 'a t -> 'a t
 

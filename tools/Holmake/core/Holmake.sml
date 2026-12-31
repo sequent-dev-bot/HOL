@@ -1590,8 +1590,8 @@ fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
     case #command nI of
         BuiltInCmd (BIC_BuildScript thy, incinfo) =>
           pushdir (hmdir.toAbsPath (#dir nI))
-            (fn () => BuildCommand.cachekey order_module_deps g incinfo thy
-                         (map #2 (#dependencies nI))) ()
+            (fn () => BuildCommand.cachekey order_module_deps binfo g incinfo
+                         thy (map #2 (#dependencies nI))) ()
       | _ => raise Fail "compute_cachekey: expected a theory script"
 
 (* ----------------------------------------------------------------------
@@ -1627,10 +1627,7 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                       nIs
       val tgt = #target rep
       val dir = hm_target.dirpart tgt
-      (* Inlined into the guard below rather than bound here: under the
-         default mtime strategy the guard short-circuits before this,
-         and probing every group in the graph for nothing is the sort
-         of cost that does not announce itself. *)
+      (* Only cachekey decisions need to probe the whole group. *)
       fun all_exist () =
           List.all (fn (_, nI) => cached_tgtexists (#target nI)) nIs
       (* Which theory tgt is a product of, if any.  The script's own
@@ -1655,17 +1652,23 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
           in
             HM_Cachekey.stamp_path_for_datfile datFS
           end
-      fun stamp_matches g thy =
-          case HM_Cachekey.read_stamp (stamp_path thy) of
-              NONE => (false, g)
-            | SOME recorded =>
-              let val (ck, g') = compute_cachekey g rep
-              in
-                case ck of
-                    HM_Cachekey.Key k => (k = recorded, g')
-                  | HM_Cachekey.Missing _ => (false, g')
-                  | HM_Cachekey.Unavailable _ => (false, g')
-              end
+      fun stamp_stale g thy =
+          let val path = stamp_path thy in
+            case HM_Cachekey.read_stamp path of
+                NONE => (forced, g)
+              | SOME recorded =>
+                let
+                  val (ck, g') = compute_cachekey g rep
+                  val expected =
+                      case ck of HM_Cachekey.Key k => SOME k | _ => NONE
+                in
+                  if expected = SOME recorded then (false, g')
+                  else if Systeml.ML_SYSNAME = "poly" then
+                    (true, set_stamp_check g' (map #1 nIs)
+                                           {path = path, expected = expected})
+                  else (true, g')
+                end
+          end
       (* A theory's compile products are written alongside the .dat by
          the same script, so under --rebuild=cachekey they inherit its
          verdict instead of consulting mtimes that can race against
@@ -1682,26 +1685,34 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                    (case peeknode g n of
                         SOME {status = Succeeded, ...} => true
                       | _ => false))
-      val (uptodate, g) =
+      val (stale, g) =
           if cline_rebuild_strategy <> HM_Cachekey_dtype.Cachekey orelse
-             deps_unbuilt orelse not forced orelse not (all_exist ())
-          then (false, g)
+             deps_unbuilt
+          then (forced, g)
           else
             (case #command rep of
                  BuiltInCmd (BIC_BuildScript _, _) =>
+                   (* A prebuilt module's transitive load record may change
+                      without changing the graph's direct dependencies. *)
                    (case thy_of_tgt of
-                        SOME thy => stamp_matches g thy
-                      | NONE => (false, g))
-               | BuiltInCmd (BIC_Compile, _) => (theory_dat_succeeded g, g)
-               | _ => (false, g))
-      val _ = if uptodate then
+                        SOME thy =>
+                          if (forced orelse Systeml.ML_SYSNAME = "poly") andalso
+                             all_exist ()
+                          then stamp_stale g thy
+                          else (forced, g)
+                      | NONE => (forced, g))
+               | BuiltInCmd (BIC_Compile, _) =>
+                   (forced andalso
+                    not (all_exist () andalso theory_dat_succeeded g), g)
+               | _ => (forced, g))
+      val _ = if forced andalso not stale andalso not deps_unbuilt then
                 diag "builddepgraph"
                      (fn _ => tgt_toString tgt ^
                               ": cachekey matches stamp, up-to-date")
               else ()
     in
       (g,
-       if deps_unbuilt orelse (forced andalso not uptodate) then
+       if deps_unbuilt orelse stale then
          Pending {needed = false}
        else Succeeded)
     end

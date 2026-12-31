@@ -4,6 +4,7 @@ sig
   include HM_GraphBuildJ1
 
   val cachekey : (string -> File list -> File list) ->
+      HM_Cline.t buildinfo_t ->
       GraphExtra.t HM_DepGraph.t -> Holmake_tools.include_info ->
       string -> dep list ->
       HM_Cachekey.compute_result * GraphExtra.t HM_DepGraph.t

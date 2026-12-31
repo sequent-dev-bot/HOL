@@ -216,14 +216,71 @@ fun sibling_cache_deps g thy =
           else NONE
     end
 
-fun script_cachekey g thy inputs =
-    case sibling_cache_deps g thy of
-        NONE =>
+fun script_preloads ({optv, quit_on_failure, ...} : HM_Cline.t buildinfo_t)
+                    extras =
+    let
+      val core = #core optv
+      val wrappers =
+          if #poly_not_hol optv then []
+          else if #interactive core then [SIGOBJ ++ "holmake_interactive.uo"]
+          else [SIGOBJ ++ "holmake_not_interactive.uo"]
+      val build_mode =
+          if #fast core then ["fastbuild.uo"]
+          else if quit_on_failure then []
+          else ["holmakebuild.uo"]
+    in
+      wrappers @ extras @ build_mode
+    end
+
+(* hol run loads forced operands before positional operands. Options that
+   could change the loader's context, or pass it executable sources, have
+   no ordered module-record key. *)
+exception UnsupportedStartup
+
+fun startup_modules (buildinfo : HM_Cline.t buildinfo_t) args =
+    let
+      open GetOpt
+      val quiet_options = ["dbg", "quiet", "noconfig"]
+      val options =
+          [{short = "f", long = [], desc = ReqArg (SOME, "file.uo"),
+            help = ""},
+           {short = "Fq", long = quiet_options, desc = NoArg (fn () => NONE),
+            help = ""}]
+      val _ = List.app
+          (fn s => if String.isPrefix "--" s andalso
+                      not (List.exists (fn opt => "--" ^ opt = s) quiet_options)
+                   then raise UnsupportedStartup
+                   else ()) args
+      val (forced, positional) =
+          getOpt {argOrder = Permute, options = options,
+                  errFn = fn _ => raise UnsupportedStartup} args
+      fun module_name s =
+          case Path.splitBaseExt s of
+              {base, ext = SOME "uo"} => base
+            | {base, ext = NONE} => base
+            | _ => raise UnsupportedStartup
+      val threads =
+          if isSome (#multithread (#optv buildinfo))
+          then ["poly_decide_threadcount.uo"] else []
+    in
+      SOME (map module_name
+                (threads @ List.mapPartial (fn f => f) forced @ positional @
+                 script_preloads buildinfo []))
+    end handle UnsupportedStartup => NONE
+
+fun script_cachekey buildinfo args g thy inputs =
+    case (startup_modules buildinfo args, sibling_cache_deps g thy) of
+        (NONE, _) =>
+          ((HM_Cachekey.Unavailable
+              "cannot determine Poly/ML loads from POLY_CLINE_OPTIONS",
+            fn _ => NONE),
+           g)
+      | (_, NONE) =>
           ((HM_Cachekey.Unavailable
               (OS.Path.file thy ^ "Theory outputs have different build inputs"),
             fn _ => NONE),
            g)
-      | SOME deps =>
+      | (SOME startup, SOME deps) =>
           let
             val (compile_deps, modules) = inputs ()
             val script = thy ^ "Script"
@@ -231,36 +288,58 @@ fun script_cachekey g thy inputs =
                 if has_interface (Script thy) compile_deps
                 then SOME (script ^ ".ui") else NONE
             val cwd = FileSys.getDir ()
-            val load_path =
-                let
-                  val paths = ref [SIGOBJ]
-                  val _ = ReadHMF.extend_path_with_includes_quietly paths
-                  val project_dirs =
-                      case HMProject.find_root {start = cwd} of
-                          NONE => []
-                        | SOME root =>
-                            (let val cfg = HMProject.load {root = root}
-                             in (if #holmake cfg
-                                 then HMProject.discover_dirs cfg
-                                 else []) @ #external_includes cfg
-                             end handle Fail _ => [])
-                in cwd :: (project_dirs @ !paths) end
+            val project_dirs =
+                case HMProject.find_root {start = cwd} of
+                    NONE => []
+                  | SOME root =>
+                      (let val cfg = HMProject.load {root = root}
+                       in (if #holmake cfg
+                           then HMProject.discover_dirs cfg
+                           else []) @ #external_includes cfg
+                       end handle Fail _ => [])
           in
-            HM_Cachekey.compute_for_loads g deps
-              {script = OS.Path.file script, interface = interface,
-               modules = modules, load_path = load_path,
-               preloaded = polyBootstrapModules}
+            holpathdb.with_db (fn () =>
+              let
+                val paths = ref [SIGOBJ]
+                val _ = ReadHMF.extend_path_with_includes_quietly paths
+                val extensions =
+                    holpathdb.search_for_extensions ReadHMF.find_includes_quiet
+                      {starter_dirs = [cwd],
+                       skip = Binaryset.empty String.compare}
+                val _ = List.app holpathdb.extend_db extensions
+              in
+                HM_Cachekey.compute_for_loads g deps
+                  {script = OS.Path.file script, interface = interface,
+                   modules = modules, startup = startup,
+                   load_path = cwd :: (project_dirs @ !paths),
+                   preloaded = polyBootstrapModules}
+              end)
           end
 
-fun cachekey order_deps g {preincludes, includes} thy deps =
+fun cachekey order_deps buildinfo g {preincludes, includes} thy deps =
     let
       val file = SML (Script thy)
-      val ((key, _), g') =
-          script_cachekey g thy
-            (fn () => compile_inputs (fn _ => ()) (order_deps (fromFile file))
-                                     file (preincludes @ includes) deps [])
+      val name = fromFile file
     in
-      (key, g')
+      if exists_readable name then
+        let
+          val args = #envlist buildinfo "POLY_CLINE_OPTIONS"
+          val ((key, _), g') =
+              script_cachekey buildinfo args g thy
+                (fn () => compile_inputs (fn _ => ()) (order_deps name)
+                                         file (preincludes @ includes) deps [])
+        in (key, g') end
+      else
+        let
+          val absolute =
+              Path.mkAbsolute {path = name, relativeTo = FileSys.getDir ()}
+          val path =
+              case HFS_NameMunge.HOLtoFS absolute of
+                  SOME {fullfile, ...} => fullfile
+                | NONE => absolute
+        in
+          (HM_Cachekey.Missing [{name = OS.Path.file name, path = path}], g)
+        end
     end
 
 fun poly_compile warn diag quietp file (deps, modules) = let
@@ -323,15 +402,13 @@ type 'a build_command = 'a HM_DepGraph.t ->
                         File -> bool
 
 fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
-  val {optv,actual_overlay,envlist,quit_on_failure,outs,...} =
+  val {optv,actual_overlay,envlist,outs,...} =
       buildinfo
   val hmenv = #hmenv buildinfo
   val {warn,diag,tgtfatal,...} = outs
   val keep_going = #keep_going (#core optv)
   val debug = #debug (#core optv)
   val opentheory = #opentheory (#core optv)
-  val allfast = #fast (#core optv)
-  val polynothol = #poly_not_hol optv
   val relocbuild = #relocbuild optv orelse
                    (case OS.Process.getEnv Systeml.build_after_reloc_envvar of
                         SOME "1" => true
@@ -344,7 +421,6 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
           NONE => []
         | SOME {objroot, srcroot} =>
           ["--objroot=" ^ objroot, "--srcroot=" ^ srcroot]
-  val interactive_flag = #interactive (#core optv)
   val quiet_flag = #quiet (#core optv)
   val cmdl_HOLSTATE = #holstate optv
   val jobs = #jobs (#core optv)
@@ -416,22 +492,12 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
           else [scriptuo, script ^ ".ui"]
       val _ = isSuccess status orelse raise CompileFailed
       val _ = info ("Linking "^scriptuo^" to produce theory-builder executable")
-      val objectfiles0 =
-          if allfast then ["fastbuild.uo", scriptuo]
-          else if quit_on_failure then [scriptuo]
-          else ["holmakebuild.uo", scriptuo]
-      val objectfiles0 = extras @ objectfiles0
-      val objectfiles =
-        if polynothol then
-          objectfiles0
-        else if interactive_flag then
-          (SIGOBJ ++ "holmake_interactive.uo") :: objectfiles0
-        else (SIGOBJ ++ "holmake_not_interactive.uo") :: objectfiles0
+      val objectfiles = script_preloads buildinfo extras @ [scriptuo]
     in
         ((script, intermediates), objectfiles, inputs)
     end
     fun run_script fetch_cache g (extra:GraphExtra.t) (script, intermediates)
-                   objectfiles expecteds on_success =
+                   poly_args objectfiles expecteds on_success =
       let
         fun safedelete s =
             (diag (fn _ => "cleaning up " ^ s ^ " for script " ^ script);
@@ -482,7 +548,7 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
                | SOME i => ["--mt=" ^ Int.toString i]) @
             (case #holheap extra of NONE => "--poly"
                                   | SOME d => "--holstate="^tgt_toString d) ::
-            extra_poly_cline() @
+            poly_args @
             ((if isSome debug then ["--dbg"] else []) @ objectfiles) @
             ["-e",
              "  check that export_theory call exists, and that new_theory\n\
@@ -540,6 +606,7 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
         | BuildScript (s, deps, extra : GraphExtra.t) =>
           let
             val (scriptetc,objectfiles,inputs) = setup_script s deps []
+            val poly_args = extra_poly_cline ()
             (* When the script run succeeds, record the cachekey of its
                inputs to <thy>Theory.cachekey so that a subsequent
                Holmake invocation under --rebuild=cachekey can decide
@@ -554,7 +621,7 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)
             val ((ck, load_parent), _) =
-                script_cachekey g s (fn () => inputs)
+                script_cachekey buildinfo poly_args g s (fn () => inputs)
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
@@ -601,8 +668,8 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
                                                    cache_files outs)
                   | NONE => ()
           in
-            run_script fetch_cache g extra scriptetc objectfiles expected
-                       (fn () => (write_stamp(); write_cache()))
+            run_script fetch_cache g extra scriptetc poly_args objectfiles
+                       expected (fn () => (write_stamp(); write_cache()))
           end
         | BuildArticle (s0, deps : dep list, extra) =>
           let
@@ -624,7 +691,8 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
                 setup_script s deps loggingextras
           in
             run_script (fn () => false) g extra
-                       (script,fakescript_str :: inters) objectfiles
+                       (script,fakescript_str :: inters) (extra_poly_cline ())
+                       objectfiles
                        [s] (fn () => ())
           end
         | ProcessArticle (s,extra) =>

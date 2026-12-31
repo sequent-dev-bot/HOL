@@ -93,10 +93,13 @@ fun command_compare (NoCmd, NoCmd) = EQUAL
    [dep] identifier the graph uses for target_map.  Plain dict, no
    ref: updates return a new graph in the existing functional
    style. *)
+type stamp_check = {path : string, expected : string option}
+
 type 'a t = { nodes : (node, 'a nodeInfo) Map.dict,
               target_map : (dep,node) Map.dict,
               command_map : (dir * command,node list) Map.dict,
               file_hashes : (dep, string) Map.dict,
+              stamp_checks : (node, stamp_check) Map.dict,
               theories_built : int }
 
 
@@ -108,12 +111,13 @@ fun empty() : 'a t =
       target_map = Map.mkDict hm_target.compare,
       command_map = Map.mkDict (pair_compare(hmdir.compare, command_compare)),
       file_hashes = Map.mkDict hm_target.compare,
+      stamp_checks = Map.mkDict node_compare,
       theories_built = 0 }
 fun fupd_nodes f ({nodes, target_map, command_map, file_hashes,
-                   theories_built}: 'a t) : 'a t =
+                   stamp_checks, theories_built}: 'a t) : 'a t =
   {nodes = f nodes, target_map = target_map,
    command_map = command_map, file_hashes = file_hashes,
-   theories_built = theories_built}
+   stamp_checks = stamp_checks, theories_built = theories_built}
 
 fun theories_built (g : 'a t) = #theories_built g
 
@@ -127,7 +131,14 @@ fun set_file_hash (g : 'a t) d h : 'a t =
     {nodes = #nodes g, target_map = #target_map g,
      command_map = #command_map g,
      file_hashes = Map.insert (#file_hashes g, d, h),
-     theories_built = #theories_built g}
+     stamp_checks = #stamp_checks g, theories_built = #theories_built g}
+
+fun stamp_check (g : 'a t) n = Map.peek (#stamp_checks g, n)
+fun set_stamp_check (g : 'a t) nodes check : 'a t =
+    {nodes = #nodes g, target_map = #target_map g, command_map = #command_map g,
+     file_hashes = #file_hashes g, theories_built = #theories_built g,
+     stamp_checks = List.foldl (fn (n, m) => Map.insert (m, n, check))
+                               (#stamp_checks g) nodes}
 
 fun find_nodes_by_command (g : 'a t) dc =
   case Map.peek (#command_map g, dc) of
@@ -165,7 +176,7 @@ fun add_node (nI : 'a nodeInfo) (g :'a t) =
         ({ nodes = Map.insert(#nodes g,n,nI),
            target_map = Map.insert(#target_map g, #target nI, n),
            command_map = extend_map_list (#command_map g) (#dir nI,copt) n,
-           file_hashes = #file_hashes g,
+           file_hashes = #file_hashes g, stamp_checks = #stamp_checks g,
            theories_built = #theories_built g },
          n)
       end
@@ -185,6 +196,7 @@ fun bump_built_count (old_nI, new_st) g =
        is_theory_dat_node old_nI
     then {nodes = #nodes g, target_map = #target_map g,
           command_map = #command_map g, file_hashes = #file_hashes g,
+          stamp_checks = #stamp_checks g,
           theories_built = #theories_built g + 1}
     else g
 
@@ -229,6 +241,7 @@ fun updnode_fully (n, nInfo) (g : 'a t) : 'a t =
                    command_map =
                      reindex_command (n, old_nI, nInfo) (#command_map g),
                    file_hashes = #file_hashes g,
+                   stamp_checks = #stamp_checks g,
                    theories_built = #theories_built g}
         in
           bump_built_count (old_nI, #status nInfo)
@@ -679,8 +692,7 @@ fun assign_statuses decide (g0 : 'a t) =
             val (g', st) =
                 decide g nIs {deps_unbuilt = List.exists (unbuilt g) ods}
           in
-            (* `decide' only threads the file-hash memo, so the records
-               read above are still current. *)
+            (* `decide' updates no nodes, so these records are current. *)
             List.foldl
               (fn ((n, nI), g) =>
                   fupd_nodes (fn m => Map.insert(m, n, setStatus st nI)) g)
@@ -717,7 +729,7 @@ fun assign_statuses decide (g0 : 'a t) =
       {nodes = #nodes g, target_map = #target_map g,
        command_map = #command_map g,
        file_hashes = Map.mkDict hm_target.compare,
-       theories_built = 0}
+       stamp_checks = #stamp_checks g, theories_built = 0}
     end
 
 fun successor_map g =

@@ -161,6 +161,7 @@ fun 'a graphbuildj1 static_info =
                     | NoCmd => k (upd1 n) true
               in
                 if not (#phony nI) andalso
+                   not (HM_Cachekey.stamp_requires_rebuild g n) andalso
                    hm_target.tgtexists_readable target_d andalso
                    #seqnum nI = 0
                 then

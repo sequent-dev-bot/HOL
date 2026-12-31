@@ -44,6 +44,15 @@ fun extend_db {vname, path} =
                      rng = Binaryset.add(rng, path)}
     end
 
+fun with_db f =
+    let
+      val saved = !holpath_db
+      val result = f () handle e => (holpath_db := saved; raise e)
+    in
+      holpath_db := saved;
+      result
+    end
+
 fun db_vnames() = #dom (!holpath_db)
 fun db_dirs() = #rng (!holpath_db)
 

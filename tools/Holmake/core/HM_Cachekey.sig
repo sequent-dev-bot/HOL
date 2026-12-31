@@ -23,7 +23,8 @@ sig
   val compute_for_loads :
       'a HM_DepGraph.t -> Holmake_tools.dep list ->
       {script : string, interface : string option, modules : string list,
-       load_path : string list, preloaded : string list} ->
+       startup : string list, load_path : string list,
+       preloaded : string list} ->
       (compute_result * (string -> DatHeader.resolution option)) *
       'a HM_DepGraph.t
 
@@ -35,5 +36,8 @@ sig
   val read_stamp  : string -> string option
   val write_stamp : string -> string -> unit
   val remove_stamp : string -> unit
+
+  (* Recheck a known stamp mismatch once the scheduler owns the lock. *)
+  val stamp_requires_rebuild : 'a HM_DepGraph.t -> HM_DepGraph.node -> bool
 
 end
