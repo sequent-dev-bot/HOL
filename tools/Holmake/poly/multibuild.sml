@@ -61,7 +61,7 @@ fun is_multitree gdi =
 
 fun graphbuild optinfo g =
   let
-    val { build_command,
+    val { build_command, stamp_requires_rebuild,
           mosml_build_command : GraphExtra.t mosml_build_command,
           diag,
           keep_going, quiet, hmenv, jobs, time_limit, maxheap,
@@ -657,7 +657,6 @@ fun graphbuild optinfo g =
                   end
           in
             if not (#phony nI) andalso
-               not (HM_Cachekey.stamp_requires_rebuild g n) andalso
                hm_target.tgtexists_readable (#target nI) andalso
                #seqnum nI = 0
                (* necessary to avoid dropping out of a multi-command execution
@@ -670,9 +669,11 @@ fun graphbuild optinfo g =
                        (fn (_, d) => depforces_update_of(d,#target nI))
                        (#dependencies nI)
                  of
-                    NONE => (diag ("Can skip work on "^target_s);
-                             release_target_lock nI;
-                             genjob sctx (updnode (n, Succeeded) g, true))
+                    NONE =>
+                      if stamp_requires_rebuild g nI then stdprocess()
+                      else (diag ("Can skip work on "^target_s);
+                            release_target_lock nI;
+                            genjob sctx (updnode (n, Succeeded) g, true))
                   | SOME (_,d) =>
                     (diag ("Dependency " ^ tgt_toString d ^
                            " forces rebuild of "^ target_s);

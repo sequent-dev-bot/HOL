@@ -1348,8 +1348,57 @@ val binfo : HM_Cline.t BuildCommand.buildinfo_t =
      SIGOBJ = SIGOBJ}
 val order_module_deps = order_module_deps
     (HMProject.abs_relative_to (hmdir.toAbsPath original_dir) HOLDIR)
+type g = GraphExtra.t HM_DepGraph.t
+
+fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
+    case #command nI of
+        HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript thy, incinfo) =>
+          pushdir (hmdir.toAbsPath (#dir nI))
+            (fn () => BuildCommand.cachekey order_module_deps binfo g incinfo
+                         thy (map #2 (#dependencies nI))) ()
+      | _ => raise Fail "compute_cachekey: expected a theory script"
+
+fun target_theory tgt =
+    case hm_target.filepart tgt of
+        SML (Theory s) => SOME s
+      | SIG (Theory s) => SOME s
+      | DAT s => SOME s
+      | UO (Theory s) => SOME s
+      | UI (Theory s) => SOME s
+      | _ => NONE
+
+fun check_script_stamp g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
+    case (#command nI, target_theory (#target nI)) of
+        (HM_DepGraph.BuiltInCmd (HM_DepGraph.BIC_BuildScript thy, _), SOME _) =>
+          let
+            val dat = OS.Path.mkAbsolute
+                        {path = thy ^ "Theory.dat",
+                         relativeTo = hmdir.toAbsPath (#dir nI)}
+            val datFS =
+                case HFS_NameMunge.HOLtoFS dat of
+                    SOME {fullfile, ...} => fullfile
+                  | NONE => dat
+          in
+            case HM_Cachekey.read_stamp
+                   (HM_Cachekey.stamp_path_for_datfile datFS) of
+                NONE => NONE
+              | SOME recorded =>
+                  let val (computed, g') = compute_cachekey g nI
+                  in SOME (computed <> HM_Cachekey.Key recorded, g') end
+          end
+      | _ => NONE
+
+(* Schedulers recheck before skipping work, once prerequisites are ready. *)
+fun stamp_requires_rebuild g nI =
+    cline_rebuild_strategy = HM_Cachekey_dtype.Cachekey andalso
+    Systeml.ML_SYSNAME = "poly" andalso
+    (case check_script_stamp g nI of
+         SOME (stale, _) => stale
+       | NONE => false)
+
 val {extra_impl_deps,build_graph} =
     BuildCommand.make_build_command order_module_deps binfo
+                                    stamp_requires_rebuild
 
 val _ = let
 in
@@ -1583,17 +1632,6 @@ fun read_foreign_depfile tgt =
               end
         end
 
-(* is run in a directory at a time *)
-type g = GraphExtra.t HM_DepGraph.t
-
-fun compute_cachekey g (nI : GraphExtra.t HM_DepGraph.nodeInfo) =
-    case #command nI of
-        BuiltInCmd (BIC_BuildScript thy, incinfo) =>
-          pushdir (hmdir.toAbsPath (#dir nI))
-            (fn () => BuildCommand.cachekey order_module_deps binfo g incinfo
-                         thy (map #2 (#dependencies nI))) ()
-      | _ => raise Fail "compute_cachekey: expected a theory script"
-
 (* ----------------------------------------------------------------------
     decide_status
 
@@ -1633,42 +1671,7 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
       (* Which theory tgt is a product of, if any.  The script's own
          products (.sml/.sig/.dat) are checked against its stamp; the
          compile products (.uo/.ui) inherit the .dat's verdict. *)
-      val thy_of_tgt =
-          case hm_target.filepart tgt of
-              SML (Theory s) => SOME s
-            | SIG (Theory s) => SOME s
-            | DAT s => SOME s
-            | UO (Theory s) => SOME s
-            | UI (Theory s) => SOME s
-            | _ => NONE
-      fun stamp_path thy =
-          let
-            val datHOL_s =
-                OS.Path.concat (hmdir.toAbsPath dir, thy ^ "Theory.dat")
-            val datFS =
-                case HFS_NameMunge.HOLtoFS datHOL_s of
-                    SOME {fullfile, ...} => fullfile
-                  | NONE => datHOL_s
-          in
-            HM_Cachekey.stamp_path_for_datfile datFS
-          end
-      fun stamp_stale g thy =
-          let val path = stamp_path thy in
-            case HM_Cachekey.read_stamp path of
-                NONE => (forced, g)
-              | SOME recorded =>
-                let
-                  val (ck, g') = compute_cachekey g rep
-                  val expected =
-                      case ck of HM_Cachekey.Key k => SOME k | _ => NONE
-                in
-                  if expected = SOME recorded then (false, g')
-                  else if Systeml.ML_SYSNAME = "poly" then
-                    (true, set_stamp_check g' (map #1 nIs)
-                                           {path = path, expected = expected})
-                  else (true, g')
-                end
-          end
+      val thy_of_tgt = target_theory tgt
       (* A theory's compile products are written alongside the .dat by
          the same script, so under --rebuild=cachekey they inherit its
          verdict instead of consulting mtimes that can race against
@@ -1695,10 +1698,11 @@ fun decide_status (g : g) (nIs : (node * GraphExtra.t nodeInfo) list)
                    (* A prebuilt module's transitive load record may change
                       without changing the graph's direct dependencies. *)
                    (case thy_of_tgt of
-                        SOME thy =>
-                          if (forced orelse Systeml.ML_SYSNAME = "poly") andalso
-                             all_exist ()
-                          then stamp_stale g thy
+                        SOME _ =>
+                          if (forced orelse Systeml.ML_SYSNAME = "poly")
+                             andalso all_exist ()
+                          then Option.getOpt (check_script_stamp g rep,
+                                              (forced, g))
                           else (forced, g)
                       | NONE => (forced, g))
                | BuiltInCmd (BIC_Compile, _) =>

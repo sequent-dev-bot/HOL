@@ -237,21 +237,30 @@ fun script_preloads ({optv, quit_on_failure, ...} : HM_Cline.t buildinfo_t)
    no ordered module-record key. *)
 exception UnsupportedStartup
 
+datatype startup_option = Forced of string | ThreadCount | Ignored
+
 fun startup_modules (buildinfo : HM_Cline.t buildinfo_t) args =
     let
       open GetOpt
       val quiet_options = ["dbg", "quiet", "noconfig"]
+      fun thread_option NONE = ThreadCount
+        | thread_option (SOME s) =
+            if isSome (Int.fromString s) then ThreadCount else Ignored
       val options =
-          [{short = "f", long = [], desc = ReqArg (SOME, "file.uo"),
+          [{short = "f", long = [], desc = ReqArg (Forced, "file.uo"),
             help = ""},
-           {short = "Fq", long = quiet_options, desc = NoArg (fn () => NONE),
+           {short = "Fq", long = quiet_options, desc = NoArg (fn () => Ignored),
+            help = ""},
+           {short = "", long = ["mt"], desc = OptArg (thread_option, "c"),
             help = ""}]
+      fun supported_long s =
+          List.exists (fn opt => "--" ^ opt = s) quiet_options orelse
+          s = "--mt" orelse String.isPrefix "--mt=" s
       val _ = List.app
-          (fn s => if String.isPrefix "--" s andalso
-                      not (List.exists (fn opt => "--" ^ opt = s) quiet_options)
+          (fn s => if String.isPrefix "--" s andalso not (supported_long s)
                    then raise UnsupportedStartup
                    else ()) args
-      val (forced, positional) =
+      val (opts, positional) =
           getOpt {argOrder = Permute, options = options,
                   errFn = fn _ => raise UnsupportedStartup} args
       fun module_name s =
@@ -259,12 +268,22 @@ fun startup_modules (buildinfo : HM_Cline.t buildinfo_t) args =
               {base, ext = SOME "uo"} => base
             | {base, ext = NONE} => base
             | _ => raise UnsupportedStartup
+      val optv = #optv buildinfo
+      val core = #core optv
       val threads =
-          if isSome (#multithread (#optv buildinfo))
+          if isSome (#multithread optv) orelse
+             List.exists (fn ThreadCount => true | _ => false) opts
           then ["poly_decide_threadcount.uo"] else []
+      (* Only the parallel built-in runner exports Holmake's --thmsrc. *)
+      val thmsrc =
+          case if #jobs core = 1 then NONE else #thmsrc core of
+              NONE => OS.Process.getEnv "HOL_THMSRC"
+            | source => source
+      val trace = if thmsrc = SOME "tr" then ["ThmSrc_tr.uo"] else []
+      val forced = List.mapPartial (fn Forced s => SOME s | _ => NONE) opts
     in
       SOME (map module_name
-                (threads @ List.mapPartial (fn f => f) forced @ positional @
+                (trace @ threads @ forced @ positional @
                  script_preloads buildinfo []))
     end handle UnsupportedStartup => NONE
 
@@ -401,7 +420,8 @@ type 'a build_command = 'a HM_DepGraph.t ->
                         (dep,'a) Holmake_tools.buildcmds ->
                         File -> bool
 
-fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
+fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t)
+                       stamp_requires_rebuild = let
   val {optv,actual_overlay,envlist,outs,...} =
       buildinfo
   val hmenv = #hmenv buildinfo
@@ -799,6 +819,7 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
             graphbuildj1 {
               build_command = (fn g => fn ii => fn cmds => fn f =>
                                   build_command g ii cmds f |> interpret_bres),
+              stamp_requires_rebuild = stamp_requires_rebuild,
               mosml_build_command = mosml_build_command,
               outs = outs,
               keep_going = keep_going,
@@ -809,6 +830,8 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t) = let
       else
         (fn g =>
             multibuild.graphbuild { build_command = build_command,
+                                    stamp_requires_rebuild =
+                                      stamp_requires_rebuild,
                                     relocbuild = relocbuild,
                                     thmsrc = thmsrc,
                                     mosml_build_command = mosml_build_command,

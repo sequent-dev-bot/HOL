@@ -37,7 +37,8 @@ fun 'a graphbuildj1 static_info =
   let
     val {build_command : 'a build_command,
          mosml_build_command : 'a mosml_build_command, outs, keep_going,
-         quiet, hmenv, strict_outputs, system} = static_info
+         quiet, hmenv, strict_outputs, system,
+         stamp_requires_rebuild} = static_info
     val {warn,diag,tgtfatal,info,...} = (outs : Holmake_tools.output_functions)
     val diagK = diag "graphbuildj1" o (fn x => fn _ => x)
     fun build_graph g =
@@ -161,7 +162,6 @@ fun 'a graphbuildj1 static_info =
                     | NoCmd => k (upd1 n) true
               in
                 if not (#phony nI) andalso
-                   not (HM_Cachekey.stamp_requires_rebuild g n) andalso
                    hm_target.tgtexists_readable target_d andalso
                    #seqnum nI = 0
                 then
@@ -172,8 +172,10 @@ fun 'a graphbuildj1 static_info =
                            (fn (_, d) => depforces_update_of(d,#target nI))
                            (#dependencies nI)
                      of
-                        NONE => (diagK ("Can skip work on "^target_s);
-                                 k (upd1 n) true)
+                        NONE =>
+                          if stamp_requires_rebuild g nI then stdprocess()
+                          else (diagK ("Can skip work on "^target_s);
+                                k (upd1 n) true)
                       | SOME (_,d) =>
                         (diagK ("Dependency " ^ tgt_toString d ^
                                 " forces rebuild of "^target_s);

@@ -38,6 +38,5 @@ sig
   val remove_stamp : string -> unit
 
   (* Recheck a known stamp mismatch once the scheduler owns the lock. *)
-  val stamp_requires_rebuild : 'a HM_DepGraph.t -> HM_DepGraph.node -> bool
 
 end

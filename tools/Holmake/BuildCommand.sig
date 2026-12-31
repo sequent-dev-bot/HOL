@@ -12,6 +12,8 @@ sig
   val make_build_command :
       (string -> File list -> File list) ->
       HM_Cline.t buildinfo_t ->
+      (GraphExtra.t HM_DepGraph.t ->
+       GraphExtra.t HM_DepGraph.nodeInfo -> bool) ->
       {extra_impl_deps : dep list,
        build_graph : GraphExtra.t HM_DepGraph.t ->
                      OS.Process.status * GraphExtra.t HM_DepGraph.t}

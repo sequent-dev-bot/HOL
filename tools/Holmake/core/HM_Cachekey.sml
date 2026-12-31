@@ -59,6 +59,7 @@ fun resolve_dat_path dep holpath =
 datatype load_input = Tag of string | Source of dep
 
 exception Unreadable of {name : string, path : string}
+exception StartupScript of string
 
 fun source_content dep =
     case hm_target.filepart dep of
@@ -75,8 +76,8 @@ fun load_inputs {script, interface, modules, startup, load_path, preloaded} =
       fun emit s = inputs := Tag s :: !inputs
       val seen = ref (Binarymap.mkDict (lex_compare String.compare))
       val available = ref (Binaryset.empty String.compare)
-      val skip = Binaryset.addList (Binaryset.empty String.compare,
-                                    script :: preloaded)
+      val preloaded = Binaryset.addList (Binaryset.empty String.compare,
+                                          preloaded)
       val resolve = memoise String.compare (fn file =>
           Option.map OS.Path.mkCanonical
             (List.find (fn p => FileSys.access (p, []))
@@ -102,16 +103,19 @@ fun load_inputs {script, interface, modules, startup, load_path, preloaded} =
                   SOME "sig" => use (source entry)
                 | SOME "sml" => use (source entry)
                 | _ => load entry) (read_record path)
-      fun record path =
+      fun record startup path =
           (emit "record";
-           read_entries (fn dep => inputs := Source dep :: !inputs) visit path;
+           read_entries (fn dep => inputs := Source dep :: !inputs)
+                        (visit startup) path;
            emit "end")
-      and visit path =
+      and visit startup path =
           let
             val path = holpathdb.subst_pathvars path
             val name = OS.Path.file path
           in
-            if Binaryset.member (skip, name) then ()
+            if name = script then
+              if startup then raise StartupScript script else ()
+            else if Binaryset.member (preloaded, name) then ()
             else
               case module_paths path of
                   (SOME ui, SOME uo) =>
@@ -124,7 +128,7 @@ fun load_inputs {script, interface, modules, startup, load_path, preloaded} =
                                      (!seen, key, Binarymap.numItems (!seen));
                            available := Binaryset.add (!available, name);
                            emit "module"; emit name;
-                           record ui; record uo)
+                           record startup ui; record startup uo)
                     end
                 | (ui, _) =>
                     (* A manifest can repeat a name at a path without object
@@ -133,9 +137,10 @@ fun load_inputs {script, interface, modules, startup, load_path, preloaded} =
                       (emit "unavailable"; emit name)
                     else missing_module path ui
           end
-      val _ = List.app visit startup
+      val _ = List.app (visit true) startup
       val _ = if isSome interface then () else emit "absent"
-      val _ = (Option.app record interface; List.app visit modules)
+      val _ = (Option.app (record false) interface;
+               List.app (visit false) modules)
 
     in
       rev (!inputs)
@@ -360,6 +365,9 @@ fun compute_for_loads g deps loads =
       ((result, resolve), g')
     end
     handle Unreadable missing => ((Missing [missing], fn _ => NONE), g)
+         | StartupScript script =>
+             ((Unavailable (script ^ " is loaded during startup"),
+               fn _ => NONE), g)
 
 (* --------------------------------------------------------------------
    Stamp files.  For a theory-target foo, the stamp sits next to the
@@ -387,12 +395,6 @@ fun read_stamp path =
               in String.substring (s, 0, findEnd n) end
       in SOME (trim raw) end handle _ => NONE
     else NONE
-
-fun stamp_requires_rebuild g n =
-    case HM_DepGraph.stamp_check g n of
-        NONE => false
-      | SOME {expected = NONE, ...} => true
-      | SOME {path, expected = SOME k} => read_stamp path <> SOME k
 
 fun write_stamp path key =
     let val tmp = path ^ ".new"

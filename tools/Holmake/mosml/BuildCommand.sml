@@ -36,7 +36,8 @@ val failed_script_cache = ref (Binaryset.empty String.compare)
 
 fun cachekey _ _ g _ _ deps = HM_Cachekey.compute_for_deps g deps
 
-fun make_build_command _ (buildinfo : HM_Cline.t buildinfo_t) = let
+fun make_build_command _ (buildinfo : HM_Cline.t buildinfo_t)
+                       stamp_requires_rebuild = let
   val {optv,actual_overlay,SIGOBJ,outs,hmenv,...} = buildinfo
   val {warn,tgtfatal,info,chatty,diag,...} = outs
   val debug = #debug (#core optv)
@@ -203,6 +204,8 @@ fun make_build_command _ (buildinfo : HM_Cline.t buildinfo_t) = let
   fun mosml_build_command _ _ _ _ = NONE
   val build_graph = graphbuildj1 { build_command = build_command,
                                    mosml_build_command = mosml_build_command,
+                                   stamp_requires_rebuild =
+                                     stamp_requires_rebuild,
                                    outs = outs,
                                    keep_going = keep_going,
                                    quiet = quiet_flag,

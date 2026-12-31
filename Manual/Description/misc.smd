@@ -1135,9 +1135,9 @@ ordered `.uo` and `.ui` module load records, including modules loaded
 before the theory script. On Moscow ML only the content hashes are used.
 The command fails if a required input is missing.  On Poly/ML it
 also fails if the same script can build its outputs with different
-inputs or `POLY_CLINE_OPTIONS` prevent Holmake from determining the
-ordered module inputs. Holmake does not use the theory cache in those
-cases.
+inputs, if startup loads the theory script before its usual position,
+or if `POLY_CLINE_OPTIONS` prevent Holmake from determining the ordered
+module inputs. These cases disable theory cache reuse.
 A shared cache hit also requires a complete theory bundle. If the
 reachable load records contain different data for the same parent
 theory, Holmake builds the theory locally.
