@@ -7,12 +7,13 @@ sig
        Key k      : the cachekey is k.
        Missing ds : at least one dependency file does not exist or is
                     unreadable; ds lists them (each as {name, path}).
-       Unavailable reason : the script has no single key.
+       Unavailable : the script has no single key, which may be
+                     because its startup loads could not be modelled.
      Both failure results require building without a cache key. *)
   datatype compute_result =
            Key of string
          | Missing of {name : string, path : string} list
-         | Unavailable of string
+         | Unavailable of {reason : string, startup : bool}
 
   (* Both functions memoise per-dependency file hashes on the returned graph. *)
   val compute_for_deps :
@@ -29,14 +30,12 @@ sig
       'a HM_DepGraph.t
 
   (* Filesystem helpers for cachekey stamp files.  Each theory-target
-     .dat file has a sibling .cachekey file recording the cachekey of
-     the inputs that produced it, written after a successful build.
+     .dat file can have a sibling .cachekey file written after a
+     successful build. It records the input key or an unknown startup.
      All paths here are real FS paths, not HOL paths. *)
   val stamp_path_for_datfile : string -> string
   val read_stamp  : string -> string option
   val write_stamp : string -> string -> unit
   val remove_stamp : string -> unit
-
-  (* Recheck a known stamp mismatch once the scheduler owns the lock. *)
 
 end

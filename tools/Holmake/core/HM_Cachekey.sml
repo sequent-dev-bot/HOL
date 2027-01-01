@@ -6,7 +6,7 @@ datatype rebuild_strategy = datatype HM_Cachekey_dtype.rebuild_strategy
 datatype compute_result =
          Key of string
        | Missing of {name : string, path : string} list
-       | Unavailable of string
+       | Unavailable of {reason : string, startup : bool}
 
 open Holmake_tools
 structure FileSys = HOLFileSys
@@ -366,7 +366,8 @@ fun compute_for_loads g deps loads =
     end
     handle Unreadable missing => ((Missing [missing], fn _ => NONE), g)
          | StartupScript script =>
-             ((Unavailable (script ^ " is loaded during startup"),
+             ((Unavailable {reason = script ^ " is loaded during startup",
+                            startup = true},
                fn _ => NONE), g)
 
 (* --------------------------------------------------------------------

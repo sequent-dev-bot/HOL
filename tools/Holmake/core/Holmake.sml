@@ -2818,7 +2818,8 @@ fun do_cachekey thyname =
             die ("--cachekey: dependency " ^ #name first ^
                  " (" ^ #path first ^ ") does not exist")
           end
-        | HM_Cachekey.Unavailable reason => die ("--cachekey: " ^ reason)
+        | HM_Cachekey.Unavailable {reason, ...} =>
+            die ("--cachekey: " ^ reason)
     end
 
 in

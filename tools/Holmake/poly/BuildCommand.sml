@@ -291,12 +291,16 @@ fun script_cachekey buildinfo args g thy inputs =
     case (startup_modules buildinfo args, sibling_cache_deps g thy) of
         (NONE, _) =>
           ((HM_Cachekey.Unavailable
-              "cannot determine Poly/ML loads from POLY_CLINE_OPTIONS",
+              {reason =
+                 "cannot determine Poly/ML loads from POLY_CLINE_OPTIONS",
+               startup = true},
             fn _ => NONE),
            g)
       | (_, NONE) =>
           ((HM_Cachekey.Unavailable
-              (OS.Path.file thy ^ "Theory outputs have different build inputs"),
+              {reason = OS.Path.file thy ^
+                        "Theory outputs have different build inputs",
+               startup = false},
             fn _ => NONE),
            g)
       | (SOME startup, SOME deps) =>
@@ -627,10 +631,8 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t)
           let
             val (scriptetc,objectfiles,inputs) = setup_script s deps []
             val poly_args = extra_poly_cline ()
-            (* When the script run succeeds, record the cachekey of its
-               inputs to <thy>Theory.cachekey so that a subsequent
-               Holmake invocation under --rebuild=cachekey can decide
-               the target is up-to-date without re-running the script. *)
+            (* Record the input key after success. A startup we could not
+               model must never match a later key. *)
             val datFS =
                 case HFS_NameMunge.HOLtoFS (s ^ "Theory.dat") of
                     SOME {fullfile, ...} => fullfile
@@ -645,8 +647,9 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t)
             fun write_stamp () =
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
-                  | HM_Cachekey.Missing _ => ()
-                  | HM_Cachekey.Unavailable _ => ()
+                  | HM_Cachekey.Unavailable {startup = true, ...} =>
+                      HM_Cachekey.write_stamp stamp_path "startup-unavailable"
+                  | _ => ()
             val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
             val expected = [s^"Theory.sml", s^"Theory.sig", s^"Theory.dat"]
             val cache_targets = let

@@ -1137,7 +1137,9 @@ The command fails if a required input is missing.  On Poly/ML it
 also fails if the same script can build its outputs with different
 inputs, if startup loads the theory script before its usual position,
 or if `POLY_CLINE_OPTIONS` prevent Holmake from determining the ordered
-module inputs. These cases disable theory cache reuse.
+module inputs. These cases disable shared cache reuse. If a theory
+build succeeds with unknown startup loads, the next
+`--rebuild=cachekey` check rebuilds it.
 A shared cache hit also requires a complete theory bundle. If the
 reachable load records contain different data for the same parent
 theory, Holmake builds the theory locally.
