@@ -636,10 +636,13 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t)
                   | NONE => s ^ "Theory.dat"
             val stamp_path = HM_Cachekey.stamp_path_for_datfile datFS
             val startup_stamp = "startup-unavailable"
-            (* Keep the marker while another scan can see the old outputs. *)
+            (* Keep a stale stamp until the replacement finishes. *)
             val _ =
-                if HM_Cachekey.read_stamp stamp_path = SOME startup_stamp
-                then () else HM_Cachekey.remove_stamp stamp_path
+                case HM_Cachekey.read_stamp stamp_path of
+                    NONE => ()
+                  | SOME previous =>
+                      if previous = startup_stamp then ()
+                      else HM_Cachekey.write_stamp stamp_path "rebuild-pending"
             (* Discard the cache-updated graph: this code runs inside
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)

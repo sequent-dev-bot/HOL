@@ -56,9 +56,12 @@ fun resolve_dat_path dep holpath =
           | _ => fspath
     end
 
-datatype load_input = Tag of string | Source of dep
+datatype load_input = Tag of string | Source of {startup : bool, dep : dep}
 
-exception Unreadable of {name : string, path : string}
+type missing_input = {name : string, path : string}
+
+exception Unreadable of missing_input
+exception UnreadableStartup of missing_input
 exception StartupScript of string
 
 fun source_content dep =
@@ -105,7 +108,9 @@ fun load_inputs {script, interface, modules, startup, load_path, preloaded} =
                 | _ => load entry) (read_record path)
       fun record startup path =
           (emit "record";
-           read_entries (fn dep => inputs := Source dep :: !inputs)
+           read_entries
+               (fn dep => inputs := Source {startup = startup, dep = dep}
+                                    :: !inputs)
                         (visit startup) path;
            emit "end")
       and visit startup path =
@@ -138,6 +143,7 @@ fun load_inputs {script, interface, modules, startup, load_path, preloaded} =
                     else missing_module path ui
           end
       val _ = List.app (visit true) startup
+                  handle Unreadable missing => raise UnreadableStartup missing
       val _ = if isSome interface then () else emit "absent"
       val _ = (Option.app (record false) interface;
                List.app (visit false) modules)
@@ -304,7 +310,7 @@ fun compute g raw_deps ordered =
             fun field s = Int.toString (size s) ^ ":" ^ s
             fun hash_input (Tag s, (acc, g, parents)) =
                   (field ("t" ^ s) :: acc, g, parents)
-              | hash_input (Source dep, (acc, g, parents)) =
+              | hash_input (Source {startup, dep}, (acc, g, parents)) =
                 let
                   val file = hm_target.filepart dep
                   (* Bind each generated source to its own theory data. *)
@@ -312,9 +318,14 @@ fun compute g raw_deps ordered =
                   val path = resolve_dat_path content (tgt_toString content)
                   val name = fromFile file
                   val _ = OS.FileSys.access (path, [OS.FileSys.A_READ]) orelse
-                          raise Unreadable
-                            {name = fromFile (hm_target.filepart content),
-                             path = path}
+                          let
+                            val missing =
+                                {name = fromFile (hm_target.filepart content),
+                                 path = path}
+                          in
+                            raise (if startup then UnreadableStartup missing
+                                   else Unreadable missing)
+                          end
                   val (h, g') = hash_file content path g
                   val parents =
                       case file of
@@ -356,10 +367,10 @@ fun compute_for_deps g deps =
 fun compute_for_loads g {theory, startup, load_path, preloaded, compile} =
     let
       fun no_key result = ((result, fn _ => NONE), g)
-      fun different_inputs () =
-          no_key (Unavailable
-            {reason = theory ^ "Theory outputs have different build inputs",
-             startup = false})
+      val different_inputs =
+          theory ^ "Theory outputs have different build inputs"
+      fun unavailable startup reason =
+          no_key (Unavailable {startup = startup, reason = reason})
       fun ordered_key deps ordered =
           let
             val (result, g', parents) = compute g deps (SOME ordered)
@@ -383,16 +394,19 @@ fun compute_for_loads g {theory, startup, load_path, preloaded, compile} =
              preloaded = preloaded}
       in
         case compile of
-            NONE => different_inputs ()
+            NONE => unavailable false different_inputs
           | SOME {deps, interface = _, modules = _} =>
               ordered_key deps ordered
       end handle Unreadable missing =>
                    if isSome compile then no_key (Missing [missing])
-                   else different_inputs ()
+                   else unavailable false different_inputs
+               | UnreadableStartup {name, path} =>
+                   unavailable true
+                     (if isSome compile then
+                        "dependency " ^ name ^ " (" ^ path ^ ") does not exist"
+                      else different_inputs)
                | StartupScript script =>
-                   no_key (Unavailable
-                     {reason = script ^ " is loaded during startup",
-                      startup = true})
+                   unavailable true (script ^ " is loaded during startup")
     end
 
 (* --------------------------------------------------------------------
