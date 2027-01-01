@@ -70,6 +70,22 @@ fun source_content dep =
       | SIG (Theory s) => hm_target.setFile (DAT s) dep
       | _ => dep
 
+fun readable_content startup dep =
+    let
+      (* Bind each generated source to its own theory data. *)
+      val content = source_content dep
+      val path = resolve_dat_path content (tgt_toString content)
+    in
+      if OS.FileSys.access (path, [OS.FileSys.A_READ]) then (content, path)
+      else
+        let val missing = {name = fromFile (hm_target.filepart content),
+                           path = path}
+        in
+          raise (if startup then UnreadableStartup missing
+                 else Unreadable missing)
+        end
+    end
+
 (* The loader visits .ui before .uo, and may skip a module by name.
    Keep each ordered record, including references to modules already
    visited. A saved heap can skip a module and its children at runtime. *)
@@ -107,12 +123,16 @@ fun load_inputs {script, interface, modules, startup, load_path, preloaded} =
                 | SOME "sml" => use (source entry)
                 | _ => load entry) (read_record path)
       fun record startup path =
-          (emit "record";
-           read_entries
-               (fn dep => inputs := Source {startup = startup, dep = dep}
-                                    :: !inputs)
-                        (visit startup) path;
-           emit "end")
+          let
+            fun use dep =
+                (* Check startup even if no key can be computed. *)
+                (if startup then ignore (readable_content true dep) else ();
+                 inputs := Source {startup = startup, dep = dep} :: !inputs)
+          in
+            emit "record";
+            read_entries use (visit startup) path;
+            emit "end"
+          end
       and visit startup path =
           let
             val path = holpathdb.subst_pathvars path
@@ -313,19 +333,8 @@ fun compute g raw_deps ordered =
               | hash_input (Source {startup, dep}, (acc, g, parents)) =
                 let
                   val file = hm_target.filepart dep
-                  (* Bind each generated source to its own theory data. *)
-                  val content = source_content dep
-                  val path = resolve_dat_path content (tgt_toString content)
+                  val (content, path) = readable_content startup dep
                   val name = fromFile file
-                  val _ = OS.FileSys.access (path, [OS.FileSys.A_READ]) orelse
-                          let
-                            val missing =
-                                {name = fromFile (hm_target.filepart content),
-                                 path = path}
-                          in
-                            raise (if startup then UnreadableStartup missing
-                                   else Unreadable missing)
-                          end
                   val (h, g') = hash_file content path g
                   val parents =
                       case file of
