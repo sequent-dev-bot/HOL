@@ -20,12 +20,14 @@ sig
       'a HM_DepGraph.t -> Holmake_tools.dep list ->
       compute_result * 'a HM_DepGraph.t
 
-  (* Return the ordered key and resolve parents from its load records. *)
+  (* Return the ordered key and resolve parents from its load records.
+     Without common dependencies, inspect startup alone. *)
   val compute_for_loads :
-      'a HM_DepGraph.t -> Holmake_tools.dep list ->
-      {script : string, interface : string option, modules : string list,
-       startup : string list, load_path : string list,
-       preloaded : string list} ->
+      'a HM_DepGraph.t ->
+      {theory : string, startup : string list, load_path : string list,
+       preloaded : string list,
+       compile : {deps : Holmake_tools.dep list, interface : string option,
+                  modules : string list} option} ->
       (compute_result * (string -> DatHeader.resolution option)) *
       'a HM_DepGraph.t
 

@@ -353,22 +353,47 @@ fun compute_for_deps g deps =
     let val (result, g', _) = compute g deps NONE
     in (result, g') end
 
-fun compute_for_loads g deps loads =
+fun compute_for_loads g {theory, startup, load_path, preloaded, compile} =
     let
-      val (result, g', parents) = compute g deps (SOME (load_inputs loads))
-      fun resolve thy =
-          case Binarymap.peek (parents, thy) of
-              NONE => NONE
-            | SOME (Single (path, _)) => SOME (DatHeader.Artifact path)
-            | SOME (Competing paths) => SOME (DatHeader.Ambiguous paths)
+      fun no_key result = ((result, fn _ => NONE), g)
+      fun different_inputs () =
+          no_key (Unavailable
+            {reason = theory ^ "Theory outputs have different build inputs",
+             startup = false})
+      fun ordered_key deps ordered =
+          let
+            val (result, g', parents) = compute g deps (SOME ordered)
+            fun resolve thy =
+                case Binarymap.peek (parents, thy) of
+                    NONE => NONE
+                  | SOME (Single (path, _)) => SOME (DatHeader.Artifact path)
+                  | SOME (Competing paths) => SOME (DatHeader.Ambiguous paths)
+          in
+            ((result, resolve), g')
+          end
     in
-      ((result, resolve), g')
+      let
+        val (interface, modules) =
+            case compile of
+                NONE => (NONE, [])
+              | SOME {deps = _, interface, modules} => (interface, modules)
+        val ordered = load_inputs
+            {script = theory ^ "Script", interface = interface,
+             modules = modules, startup = startup, load_path = load_path,
+             preloaded = preloaded}
+      in
+        case compile of
+            NONE => different_inputs ()
+          | SOME {deps, interface = _, modules = _} =>
+              ordered_key deps ordered
+      end handle Unreadable missing =>
+                   if isSome compile then no_key (Missing [missing])
+                   else different_inputs ()
+               | StartupScript script =>
+                   no_key (Unavailable
+                     {reason = script ^ " is loaded during startup",
+                      startup = true})
     end
-    handle Unreadable missing => ((Missing [missing], fn _ => NONE), g)
-         | StartupScript script =>
-             ((Unavailable {reason = script ^ " is loaded during startup",
-                            startup = true},
-               fn _ => NONE), g)
 
 (* --------------------------------------------------------------------
    Stamp files.  For a theory-target foo, the stamp sits next to the

@@ -288,28 +288,25 @@ fun startup_modules (buildinfo : HM_Cline.t buildinfo_t) args =
     end handle UnsupportedStartup => NONE
 
 fun script_cachekey buildinfo args g thy inputs =
-    case (startup_modules buildinfo args, sibling_cache_deps g thy) of
-        (NONE, _) =>
+    case startup_modules buildinfo args of
+        NONE =>
           ((HM_Cachekey.Unavailable
               {reason =
                  "cannot determine Poly/ML loads from POLY_CLINE_OPTIONS",
                startup = true},
             fn _ => NONE),
            g)
-      | (_, NONE) =>
-          ((HM_Cachekey.Unavailable
-              {reason = OS.Path.file thy ^
-                        "Theory outputs have different build inputs",
-               startup = false},
-            fn _ => NONE),
-           g)
-      | (SOME startup, SOME deps) =>
+      | SOME startup =>
           let
-            val (compile_deps, modules) = inputs ()
-            val script = thy ^ "Script"
-            val interface =
-                if has_interface (Script thy) compile_deps
-                then SOME (script ^ ".ui") else NONE
+            val compile =
+                Option.map (fn deps =>
+                  let
+                    val (compile_deps, modules) = inputs ()
+                    val interface =
+                        if has_interface (Script thy) compile_deps
+                        then SOME (thy ^ "Script.ui") else NONE
+                  in {deps = deps, interface = interface, modules = modules}
+                  end) (sibling_cache_deps g thy)
             val cwd = FileSys.getDir ()
             val project_dirs =
                 case HMProject.find_root {start = cwd} of
@@ -331,9 +328,9 @@ fun script_cachekey buildinfo args g thy inputs =
                        skip = Binaryset.empty String.compare}
                 val _ = List.app holpathdb.extend_db extensions
               in
-                HM_Cachekey.compute_for_loads g deps
-                  {script = OS.Path.file script, interface = interface,
-                   modules = modules, startup = startup,
+                HM_Cachekey.compute_for_loads g
+                  {theory = OS.Path.file thy, compile = compile,
+                   startup = startup,
                    load_path = cwd :: (project_dirs @ !paths),
                    preloaded = polyBootstrapModules}
               end)
@@ -638,7 +635,11 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t)
                     SOME {fullfile, ...} => fullfile
                   | NONE => s ^ "Theory.dat"
             val stamp_path = HM_Cachekey.stamp_path_for_datfile datFS
-            val _ = HM_Cachekey.remove_stamp stamp_path
+            val startup_stamp = "startup-unavailable"
+            (* Keep the marker while another scan can see the old outputs. *)
+            val _ =
+                if HM_Cachekey.read_stamp stamp_path = SOME startup_stamp
+                then () else HM_Cachekey.remove_stamp stamp_path
             (* Discard the cache-updated graph: this code runs inside
                a forked child whose graph state isn't visible to
                anyone after the build completes. *)
@@ -648,8 +649,8 @@ fun make_build_command order_deps (buildinfo : HM_Cline.t buildinfo_t)
                 case ck of
                     HM_Cachekey.Key k => HM_Cachekey.write_stamp stamp_path k
                   | HM_Cachekey.Unavailable {startup = true, ...} =>
-                      HM_Cachekey.write_stamp stamp_path "startup-unavailable"
-                  | _ => ()
+                      HM_Cachekey.write_stamp stamp_path startup_stamp
+                  | _ => HM_Cachekey.remove_stamp stamp_path
             val cache_upload_dir = hmdir.toAbsPath (hmdir.curdir())
             val expected = [s^"Theory.sml", s^"Theory.sig", s^"Theory.dat"]
             val cache_targets = let
