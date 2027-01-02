@@ -4899,7 +4899,6 @@ val _ = block (fn () =>
   let
     val label = "CPC selector collapse on a constructed pair"
     val _ = testutils.tprint label
-    val ty = ``:int # int``
     val goal = ``(case ((x:int) + y,z:int) of (a,b) => a) = x + y``
     fun check reverse =
       let
@@ -4907,15 +4906,11 @@ val _ = block (fn () =>
           (boolSyntax.rhs goal,boolSyntax.lhs goal) else goal
         fun steps translation =
           let
-            val (types,names) = SmtLib.translation_dicts translation
-            val (constructor,selector) = case SmtLib.datatype_constructor_infos
-                ty (Redblackmap.find (types,ty)) of
-                [(_,constructor,(selector,_)::_)] => (constructor,selector)
-              | _ => die "expected one pair constructor with selectors"
+            val (_,names) = SmtLib.translation_dicts translation
             fun name v = Redblackmap.find (names,(v,0))
             val field = "(+ " ^ name ``x:int`` ^ " " ^ name ``y:int`` ^ ")"
-            val select = "(" ^ selector ^ " (" ^ constructor ^ " " ^ field ^
-              " " ^ name ``z:int`` ^ "))"
+            val select = "(sel_Prod_Int_Int_ctor_Prod_Int_Int___0 " ^
+              "(ctor_Prod_Int_Int__ " ^ field ^ " " ^ name ``z:int`` ^ "))"
             val equation = "(= " ^
               (if reverse then field ^ " " ^ select else select ^ " " ^ field) ^ ")"
           in
