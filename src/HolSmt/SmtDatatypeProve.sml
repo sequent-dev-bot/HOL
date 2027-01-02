@@ -1021,9 +1021,62 @@ struct
       if not fallback then raise primary
       else with_exported_rewrites (fn ss => prove ss thms)
 
-  fun datatype_simp_with_rewrites rewrites fallback t =
+  (* A constructor projection only needs one case law and head beta.
+     Leave the supplied field and the other constructor operands alone. *)
+  fun selector_equality t =
     let
-      val _ = admit t
+      fun recognize operation input =
+        operation input handle Feedback.HOL_ERR error =>
+          if SmtResource.is_limit error then raise Feedback.HOL_ERR error
+          else raise Conv.UNCHANGED
+      fun project selector field =
+        let
+          val (case_head,scrutinee,clauses) =
+            recognize TypeBase.dest_case selector
+          val _ = if constructor_headed scrutinee then ()
+            else raise Conv.UNCHANGED
+          val (constructor,fields) = boolSyntax.strip_comb scrutinee
+          fun selects (pattern,body) =
+            let val (head,variables) = boolSyntax.strip_comb pattern in
+              Term.same_const head constructor andalso Term.is_var body
+              andalso length variables = length fields andalso
+              (* If names shadow, the last binder supplies the field. *)
+              (case List.find (fn (v,_) => Term.aconv v body)
+                 (rev (ListPair.zip (variables,fields))) of
+                 SOME (_,value) => Term.aconv value field
+               | NONE => false)
+            end
+          val _ = if List.exists selects clauses then ()
+            else raise Conv.UNCHANGED
+          fun matches law =
+            let
+              val (_,body) = boolSyntax.strip_forall (Thm.concl law)
+              val (head,args) = boolSyntax.strip_comb (boolSyntax.lhs body)
+            in case args of
+                operand::_ => Term.same_const head case_head andalso
+                  Term.same_const (#1 (boolSyntax.strip_comb operand))
+                    constructor
+              | [] => false
+            end handle Feedback.HOL_ERR _ => false
+          val laws = conjuncts
+            (recognize TypeBase.case_def_of (Term.type_of scrutinee))
+          val law = case List.find matches laws of
+              SOME law => Drule.SPEC_ALL law
+            | NONE => raise Conv.UNCHANGED
+          val _ = if fitting law then () else raise Conv.UNCHANGED
+          val applied = recognize (Conv.REWR_CONV law) selector
+          val _ = admit_conversion applied
+        in Drule.RIGHT_LIST_BETA applied end
+      val (left,right) = recognize boolSyntax.dest_eq t
+      val theorem = project left right handle Conv.UNCHANGED =>
+        Thm.SYM (project right left)
+      val _ = admit_conversion theorem
+    in
+      if Term.aconv (Thm.concl theorem) t then theorem else raise Conv.UNCHANGED
+    end
+
+  fun datatype_simp_with_enums rewrites fallback t =
+    let
       (* Enum disjointness needs only two small representation equations,
          not the entire set of constructor case laws or a failed size proof.
          Discover checked local rewrites before generic simplification. The
@@ -1043,6 +1096,11 @@ struct
       else (simpLib.SIMP_PROVE numLib.std_ss enums t
         handle Feedback.HOL_ERR _ => ordinary ())
     end
+
+  fun datatype_simp_with_rewrites rewrites fallback t =
+    (admit t;
+     profile "datatype(selector)" selector_equality t
+     handle Conv.UNCHANGED => datatype_simp_with_enums rewrites fallback t)
 
   fun nchotomy_for_term tm =
     let

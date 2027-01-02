@@ -4897,6 +4897,44 @@ fun replay_cpc_fixture (assumptions, goal) make_steps =
 
 val _ = block (fn () =>
   let
+    val label = "CPC selector collapse on a constructed pair"
+    val _ = testutils.tprint label
+    val ty = ``:int # int``
+    val goal = ``(case ((x:int) + y,z:int) of (a,b) => a) = x + y``
+    fun check reverse =
+      let
+        val target = if reverse then boolSyntax.mk_eq
+          (boolSyntax.rhs goal,boolSyntax.lhs goal) else goal
+        fun steps translation =
+          let
+            val (types,names) = SmtLib.translation_dicts translation
+            val (constructor,selector) = case SmtLib.datatype_constructor_infos
+                ty (Redblackmap.find (types,ty)) of
+                [(_,constructor,(selector,_)::_)] => (constructor,selector)
+              | _ => die "expected one pair constructor with selectors"
+            fun name v = Redblackmap.find (names,(v,0))
+            val field = "(+ " ^ name ``x:int`` ^ " " ^ name ``y:int`` ^ ")"
+            val select = "(" ^ selector ^ " (" ^ constructor ^ " " ^ field ^
+              " " ^ name ``z:int`` ^ "))"
+            val equation = "(= " ^
+              (if reverse then field ^ " " ^ select else select ^ " " ^ field) ^ ")"
+          in
+            "(assume @neg (not " ^ equation ^ "))" ^
+            "(step @eq " ^ equation ^ " :rule dt-collapse-selector :args (" ^
+            equation ^ "))" ^
+            "(step @end false :rule contra :premises (@eq @neg))"
+          end
+        val theorem = replay_cpc_fixture ([], target) steps
+        val _ = check_oracle_tags label theorem
+      in
+        if Term.aconv (Thm.concl theorem) target andalso null (Thm.hyp theorem)
+        then () else die "wrong selector collapse sequent"
+      end
+    val _ = List.app check [false,true]
+  in testutils.OK () end)
+
+val _ = block (fn () =>
+  let
     val p = ``p:bool``
     val premise = ``(p \/ p) \/ (p \/ p)``
     fun alias translation variable =
