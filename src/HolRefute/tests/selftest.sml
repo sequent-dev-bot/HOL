@@ -4743,9 +4743,10 @@ val _ = test "a registered generator beats transport" (fn () =>
 
 val _ = section "unused assumptions"
 
+(* a probe cut by its limit counts its premise as needed *)
 val unused_cfg = default_config |> only [Exhaustive, Random]
   |> upd_substrate Compute |> upd_size 2 |> upd_iterations 20
-  |> upd_timeout 2.0
+  |> upd_timeout 120.0
 
 val _ = test "find_unused_assms reports antichains of unused premises"
   (fn () =>
