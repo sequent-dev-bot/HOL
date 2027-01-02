@@ -2208,8 +2208,9 @@ Theorem smtfp_word_add_finite_path:
 Proof
   strip_tac >>
   REPEAT (pairLib.LET_INTRO_TAC >> DISCH_TAC) >>
+  qmatch_assum_rename_tac `bias = words$INT_MAX (:'w)` >>
   mp_tac (Q.INST
-    [`B` |-> `B'`, `shape` |-> `ARB : 'd word`]
+    [`B` |-> `bias`, `shape` |-> `ARB : 'd word`]
     smtfp_word_add_finite_core) >>
   impl_tac >-
     (rpt conj_tac >>
